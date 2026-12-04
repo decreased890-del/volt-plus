@@ -37,7 +37,7 @@ pub fn modrinth_icon_url(key: &'static str) -> Option<String> {
                 let agent = ureq::AgentBuilder::new()
                     .timeout(std::time::Duration::from_secs(6))
                     .build();
-                let ua = "VoltPlus/1.0 (https://github.com/entitybrian69-bit/volt-plus)";
+                let ua = "VoltPlus/1.0 (https://github.com/decreased890-del/volt-plus)";
                 for m in chunk {
                     let mut found: Option<String> = None;
                     for &slug in m.modrinth_slugs {

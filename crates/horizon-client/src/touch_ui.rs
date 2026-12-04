@@ -767,7 +767,8 @@ impl TouchUi {
 
     /// Computes whether the virtual mouse pointer should be visible for the current state:
     /// - If `controls.editor.is_some()`, always returns false (never show cursor over Control Editor).
-    /// - If `settings.virtual_mouse_enabled` is false, always returns false.
+    /// - If `settings.virtual_mouse_enabled` is false, always returns false, whatever the
+    ///   input host, menu state or GoyControl toggle says.
     /// - When the Floating Menu is open, returns true.
     /// - In MCPE mode: hidden when MCPE gameplay controls are visible; automatically visible
     ///   when MCPE controls are hidden (menus, inventory, HUD hidden, or all controls hidden).
@@ -781,6 +782,11 @@ impl TouchUi {
         captured: bool,
     ) -> bool {
         self.pointer_off = !controls.settings.virtual_mouse_enabled;
+        // The player's switch is final: nothing below may show the pointer again.
+        if !controls.settings.virtual_mouse_enabled {
+            self.goy_in_game_mouse = false;
+            return false;
+        }
         if controls.editor.is_some() {
             return false;
         }
@@ -811,10 +817,6 @@ impl TouchUi {
             || self.volt_waypoint_manager
             || self.volt_block_outline_color_modal
         {
-            return false;
-        }
-        if !controls.settings.virtual_mouse_enabled {
-            self.goy_in_game_mouse = false;
             return false;
         }
         match controls.settings.control_style {
@@ -1456,6 +1458,22 @@ const MOUSE_AND_ACTION_ITEMS: &[(&str, &str)] = &[
     ("Action: Debug Info (F3)", "action:key.debug.overlay"),
     ("Action: Perspective (F5)", "action:key.togglePerspective"),
     ("Action: Advancements (L)", "action:key.advancements"),
+    (
+        "Drawer: Toggle Group 1",
+        "action:horizon.toggle_drawer:drawer_1",
+    ),
+    (
+        "Drawer: Toggle Group 2",
+        "action:horizon.toggle_drawer:drawer_2",
+    ),
+    (
+        "Drawer: Toggle Group 3",
+        "action:horizon.toggle_drawer:drawer_3",
+    ),
+    (
+        "Drawer: Toggle Groups 1+2",
+        "action:horizon.toggle_drawer:drawer_1,drawer_2",
+    ),
 ];
 
 fn draw_input_picker_modal(
@@ -8242,7 +8260,7 @@ pub fn draw_hud_editor(
     if ed.props_open {
         ui.fill(0.0, 0.0, w, h, rgba(4, 7, 15, 208));
         let dw = (w - 16.0).clamp(350.0, 640.0);
-        let dh = (h - 12.0).clamp(256.0, 384.0);
+        let dh = (h - 12.0).clamp(300.0, 424.0);
         let dx = (w - dw) * 0.5;
         let dy = (h - dh) * 0.5;
 
@@ -9568,6 +9586,39 @@ pub fn draw_hud_editor(
                         st_cyan,
                         "Preset Vis All",
                     );
+
+                    // Drawer group: buttons sharing a group open/close together from one
+                    // trigger button, so a single button can show or hide a whole chosen set.
+                    if let Some(group) = ed
+                        .selected_custom
+                        .and_then(|idx| tc.settings.custom_buttons.get(idx))
+                        .and_then(|b| b.drawer_group())
+                    {
+                        let dr_y = vy + 38.0;
+                        ui.rounded(wx + 12.0, dr_y, ww - 24.0, 30.0, 7.0, st_cyan_soft);
+                        ui.border(wx + 12.0, dr_y, ww - 24.0, 30.0, 7.0, st_cyan);
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            9.6,
+                            [wx + 18.0, dr_y, ww - 36.0, 30.0],
+                            st_cyan,
+                            &format!(
+                                "{} — tap to change. Give the trigger button a 'Drawer: Toggle Group' action.",
+                                crate::touch::drawer_group_label(group)
+                            ),
+                        );
+                    } else if ed.selected_custom.is_some() {
+                        let dr_y = vy + 38.0;
+                        ui.rounded(wx + 12.0, dr_y, ww - 24.0, 30.0, 7.0, st_card);
+                        ui.border(wx + 12.0, dr_y, ww - 24.0, 30.0, 7.0, st_border);
+                        ui.centered_fit(
+                            Face::SemiBold,
+                            9.6,
+                            [wx + 18.0, dr_y, ww - 36.0, 30.0],
+                            st_muted,
+                            "Drawer Group: None — tap to join Drawer 1",
+                        );
+                    }
                 }
             }
         }
@@ -10648,7 +10699,7 @@ pub fn touch_hud_editor(
         // 3. If Component Property Inspector Dialog is open (Studio Layout matching `90511.png`):
         if ed.props_open {
             let dw = (w - 16.0).clamp(350.0, 640.0);
-            let dh = (h - 12.0).clamp(256.0, 384.0);
+            let dh = (h - 12.0).clamp(300.0, 424.0);
             let dx = (w - dw) * 0.5;
             let dy = (h - dh) * 0.5;
 
@@ -11392,6 +11443,30 @@ pub fn touch_hud_editor(
                         tc.clicked = true;
                         return false;
                     }
+                    // Drawer group assignment for the selected custom button.
+                    if let Some(idx) = ed.selected_custom
+                        && inside([wx + 12.0, vy + 38.0, ww - 24.0, 30.0])
+                    {
+                        push_undo_snapshot(&mut ed, &tc.settings);
+                        if let Some(btn) = tc.settings.custom_buttons.get_mut(idx) {
+                            let next = match btn.drawer_group() {
+                                None => Some(0),
+                                Some(g) if g + 1 < crate::touch::DRAWER_GROUPS => Some(g + 1),
+                                Some(_) => None,
+                            };
+                            btn.set_drawer_group(next);
+                            ed.status_msg = Some(match next {
+                                Some(g) => format!(
+                                    "Button joined {}. Use a 'Drawer: Toggle Group' action to open/close it.",
+                                    crate::touch::drawer_group_label(g)
+                                ),
+                                None => "Button left its drawer group.".to_owned(),
+                            });
+                        }
+                        tc.settings.save_async();
+                        tc.clicked = true;
+                        return false;
+                    }
                 }
             }
             return false;
@@ -11810,6 +11885,18 @@ mod tests {
         controls.settings.virtual_mouse_enabled = false;
         assert!(!ui.compute_virtual_mouse_visibility(&controls, true, false, true, false));
         assert!(!ui.compute_virtual_mouse_visibility(&controls, false, true, true, false));
+
+        // ...including menus while a physical mouse reports `touch_active == false`, which
+        // used to force the pointer back on and ignore the player's switch.
+        ui.goy_in_game_mouse = true;
+        assert!(!ui.compute_virtual_mouse_visibility(&controls, true, false, false, false));
+        assert!(ui.pointer_off);
+        assert!(!ui.goy_in_game_mouse);
+
+        // With the switch on, a physical mouse still gets the menu pointer.
+        controls.settings.virtual_mouse_enabled = true;
+        assert!(ui.compute_virtual_mouse_visibility(&controls, true, false, false, false));
+        controls.settings.virtual_mouse_enabled = false;
     }
     #[test]
     fn menu_mouse_buttons_share_ownership_and_release_outside_their_bounds() {

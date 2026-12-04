@@ -283,6 +283,10 @@ pub fn tiled_sized(
     size: [f32; 2],
     color: u32,
 ) {
+    if batch.nexora_menu_background && matches!(sprite, "gui/tab_header_background" | "gui/menu_background" | "gui/menu_list_background") {
+        batch.fill(atlas, x, y, w, h, rgba(12, 0, 5, 130));
+        return;
+    }
     let Some(r) = atlas.sprites.get(sprite).copied() else {
         return;
     };
@@ -514,6 +518,10 @@ pub fn menu_background(
     h: f32,
     in_world: bool,
 ) {
+    if batch.nexora_menu_background && !in_world {
+        batch.fill(atlas, x, y, w, h, rgba(10, 0, 4, 110));
+        return;
+    }
     let sprite = if in_world {
         "gui/inworld_menu_background"
     } else {
@@ -573,6 +581,10 @@ pub fn list_background(
     bottom: f32,
     in_world: bool,
 ) {
+    if batch.nexora_menu_background && !in_world {
+        batch.fill(atlas, 0.0, top, batch.width, bottom - top, rgba(10, 0, 4, 55));
+        return;
+    }
     let sprite = if in_world {
         "gui/inworld_menu_list_background"
     } else {
@@ -1427,6 +1439,23 @@ mod tests {
     }
     fn faithful(json: &str) -> NineSlice {
         parse_nine_slice(&serde_json::from_str(json).unwrap()).unwrap()
+    }
+    #[test]
+    fn nexora_menu_surfaces_are_translucent_but_vanilla_is_unchanged() {
+        let atlas = HudAtlas::boot();
+        let mut menu = HudBatch::new([640, 480]);
+        menu.nexora_menu_background = true;
+        menu_background(&mut menu, &atlas, 0.0, 0.0, 100.0, 80.0, false);
+        assert_eq!(menu.vertices[0].color >> 24, 110);
+        list_background(&mut menu, &atlas, 10.0, 70.0, false);
+        assert_eq!(menu.vertices[6].color >> 24, 55);
+        let mut normal = HudBatch::new([640, 480]);
+        menu_background(&mut normal, &atlas, 0.0, 0.0, 100.0, 80.0, false);
+        assert_ne!(normal.vertices[0].color >> 24, 110);
+        let mut world = HudBatch::new([640, 480]);
+        world.nexora_menu_background = true;
+        menu_background(&mut world, &atlas, 0.0, 0.0, 100.0, 80.0, true);
+        assert_ne!(world.vertices[0].color >> 24, 110);
     }
     #[test]
     fn centered_label_matches_vanilla_integer_center() {

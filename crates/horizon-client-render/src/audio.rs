@@ -1355,9 +1355,48 @@ impl Audio {
         self.play(event, at, volume, pitch);
         self.capture = capture;
     }
-    /// Plays synthesized PCM samples (`setup::fishing` / `build_mining` mini-games).
-    pub fn play_samples(&mut self, _samples: Vec<f32>, _rate: u32, _volume: f32) {
-        self.play_button_click();
+    /// Plays synthesized PCM samples (`setup::fishing` / `build_mining` mini-games):
+    /// mono `f32` at `rate` hertz, a channel of their own with no registry entry.
+    /// Returns the channel, for [`Audio::stop_samples`].
+    pub fn play_samples(&mut self, samples: Vec<f32>, rate: u32, volume: f32) -> Option<ChannelId> {
+        self.play_samples_looping(samples, rate, volume, false)
+    }
+    /// [`Audio::play_samples`], starting over at the end while `looping`.
+    pub fn play_samples_looping(
+        &mut self,
+        samples: Vec<f32>,
+        rate: u32,
+        volume: f32,
+        looping: bool,
+    ) -> Option<ChannelId> {
+        if samples.is_empty() || rate == 0 {
+            return None;
+        }
+        // The channel is created `Initial`, as a registry sound's is before its
+        // file decodes; `attach` then starts it on the samples directly.
+        let channel = self.backend.create(false)?;
+        attach(
+            &self.backend.mixer,
+            channel,
+            Some((Arc::new(samples), rate)),
+            looping,
+        );
+        self.backend.with(channel, |c| c.gain = volume);
+        Some(channel)
+    }
+    /// Ends a channel [`Audio::play_samples`] started.
+    pub fn stop_samples(&mut self, channel: ChannelId) {
+        self.backend.with(channel, |c| c.state = State::Stopped);
+        self.backend.destroy(channel);
+    }
+    /// Whether a channel [`Audio::play_samples`] started still plays.
+    pub fn samples_playing(&self, channel: ChannelId) -> bool {
+        self.backend
+            .mixer
+            .lock()
+            .ok()
+            .and_then(|m| m.channels.get(&channel).map(|c| c.state == State::Playing))
+            .unwrap_or(false)
     }
     /// `AbstractWidget.playButtonClickSound`: an unseeded, relative UI sound.
     pub fn play_button_click(&mut self) {

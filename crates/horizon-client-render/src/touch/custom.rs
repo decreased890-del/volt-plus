@@ -21,6 +21,16 @@ pub struct CustomButton {
     pub hidden: bool,
     pub layouts: [Placement; 3],
 }
+/// Drawer groups are the player-facing name for `layer_id`: a trigger button and
+/// every button that belongs to the same group form one drawer, like the Aerix
+/// launcher's group button. Six groups is enough to organise a full HUD.
+pub const DRAWER_GROUPS: usize = 6;
+pub fn drawer_group_id(group: usize) -> String {
+    format!("drawer_{}", group + 1)
+}
+pub fn drawer_group_label(group: usize) -> String {
+    format!("Drawer {}", group + 1)
+}
 impl CustomButton {
     pub fn new(key: String, index: usize) -> Self {
         Self {
@@ -58,6 +68,7 @@ impl CustomButton {
             || token.starts_with("action:horizon.switch_layer:")
             || token.starts_with("action:horizon.show_layer:")
             || token.starts_with("action:horizon.hide_layer:")
+            || token.starts_with("action:horizon.toggle_drawer:")
             || token.starts_with("action:horizon.send_text:")
             || token
                 .strip_prefix("action:")
@@ -80,6 +91,20 @@ impl CustomButton {
         self.second_key.clear();
         self.third_key.clear();
         self.fourth_key.clear();
+    }
+    /// 0-based drawer group index, or `None` when the button is not a drawer member.
+    pub fn drawer_group(&self) -> Option<usize> {
+        let id = self.layer_id.trim();
+        (0..DRAWER_GROUPS).find(|g| drawer_group_id(*g) == id)
+    }
+    pub fn set_drawer_group(&mut self, group: Option<usize>) {
+        self.layer_id = match group {
+            Some(g) if g < DRAWER_GROUPS => drawer_group_id(g),
+            _ => String::new(),
+        };
+        if group.is_none() {
+            self.hidden = false;
+        }
     }
     pub fn event_slot(&self, slot: usize) -> &str {
         match slot {
@@ -195,6 +220,7 @@ pub fn friendly_token_name(token: &str) -> String {
         _ if token.starts_with("action:horizon.switch_layer:") => "Layer".into(),
         _ if token.starts_with("action:horizon.show_layer:") => "Show Layer".into(),
         _ if token.starts_with("action:horizon.hide_layer:") => "Hide Layer".into(),
+        _ if token.starts_with("action:horizon.toggle_drawer:") => "Drawer Toggle".into(),
         _ if token.starts_with("action:horizon.send_text:") => "Send Text".into(),
         _ => {
             if let Some(name) = token.strip_prefix("action:") {
@@ -363,6 +389,10 @@ impl TouchControls {
         if self.editor.is_some() {
             return true;
         }
+        if self.settings.gesture_controls {
+            // Gesture Control hides every on-screen button; the gestures replace them.
+            return false;
+        }
         if btn.hidden {
             return false;
         }
@@ -370,8 +400,9 @@ impl TouchControls {
             return false;
         }
         if in_menu {
-            // Custom gameplay buttons remain available in GUIs as well. Hidden
-            // drawer members and explicitly disabled buttons stay hidden.
+            // Custom gameplay buttons remain available in GUIs as well. Buttons the
+            // player only assigned to menus stay menu-only. Hidden drawer members and
+            // explicitly disabled buttons stay hidden.
             p.visible_in_game || p.visible_in_menu
         } else {
             p.visible_in_game
@@ -412,6 +443,27 @@ impl TouchControls {
             }
         }
     }
+    /// Opens or closes every button belonging to the comma-separated drawer groups
+    /// as one unit, so a single trigger button shows/hides a chosen set of buttons.
+    pub fn toggle_drawer_group(&mut self, ids: &str) {
+        let targets: Vec<&str> = ids
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        let any_visible = self.settings.custom_buttons.iter().any(|b| {
+            targets.iter().any(|t| b.layer_id == *t) && !b.hidden
+        });
+        let open = !any_visible;
+        for b in &mut self.settings.custom_buttons {
+            if targets.iter().any(|t| b.layer_id == *t) {
+                b.hidden = !open;
+            }
+        }
+    }
     fn is_instant_custom_token(tok: &str) -> bool {
         matches!(
             tok,
@@ -420,6 +472,7 @@ impl TouchControls {
                 | "action:horizon.open_menu"
                 | "action:horizon.toggle_controls"
         ) || tok.starts_with("action:horizon.switch_layer:")
+            || tok.starts_with("action:horizon.toggle_drawer:")
             || tok.starts_with("action:horizon.show_layer:")
             || tok.starts_with("action:horizon.hide_layer:")
             || tok.starts_with("action:horizon.send_text:")
@@ -462,14 +515,14 @@ impl TouchControls {
                 if tok == "action:horizon.toggle_controls" {
                     self.hide_non_always_visible = !self.hide_non_always_visible;
                     local_handled = true;
-                } else if let Some(ids) = tok.strip_prefix("action:horizon.switch_layer:") {
-                    for target in ids.split(',').filter(|s| !s.is_empty()) {
-                        for b in &mut self.settings.custom_buttons {
-                            if b.layer_id == target {
-                                b.hidden = !b.hidden;
-                            }
-                        }
-                    }
+                } else if let Some(ids) = tok
+                    .strip_prefix("action:horizon.switch_layer:")
+                    .or_else(|| tok.strip_prefix("action:horizon.toggle_drawer:"))
+                {
+                    // Toggle the *whole group* at once: if any member is visible the
+                    // drawer closes, otherwise it opens. Toggling member-by-member
+                    // desynchronises a partially visible group.
+                    self.toggle_drawer_group(ids);
                     local_handled = true;
                 } else if let Some(ids) = tok.strip_prefix("action:horizon.show_layer:") {
                     for target in ids.split(',').filter(|s| !s.is_empty()) {
@@ -494,6 +547,7 @@ impl TouchControls {
             let has_non_local = active.iter().any(|t| {
                 t != "action:horizon.toggle_controls"
                     && !t.starts_with("action:horizon.switch_layer:")
+                    && !t.starts_with("action:horizon.toggle_drawer:")
                     && !t.starts_with("action:horizon.show_layer:")
                     && !t.starts_with("action:horizon.hide_layer:")
             });

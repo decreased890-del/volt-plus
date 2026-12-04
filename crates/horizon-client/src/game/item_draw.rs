@@ -266,7 +266,9 @@ impl Game<'_> {
             .clone()
             .map(|(dimension, pos)| GlobalPos { dimension, pos });
         if let (Some((slot, ticks)), Some(stack)) = (self.using, stack)
-            && self.stack_in(slot) == Some(stack)
+            && self
+                .stack_in(slot)
+                .is_some_and(|used| used.item == stack.item)
         {
             // Use the duration established when this item use started. The
             // render-model components may omit kinetic_weapon, in which case

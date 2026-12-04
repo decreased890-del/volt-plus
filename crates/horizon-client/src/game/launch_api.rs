@@ -80,6 +80,11 @@ pub const OPTIONS: &[LaunchOption] = &[
         None,
         "Prints the reply below and exits 0, before anything else runs.",
     ),
+    option(
+        "--nexora",
+        None,
+        "Nexora: the launcher's \\\"Launch with Nexora\\\" switch was on. Nexora's loading screen, logo reveal and title screen (the clips in `nexora/`) replace Horizon's; off, nothing differs.",
+    ),
 ];
 
 /// How the game ends, for the launcher that started it.

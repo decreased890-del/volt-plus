@@ -178,6 +178,16 @@ pub fn graphics_api() -> crate::graphics::GraphicsApi {
         crate::graphics::GraphicsApi::Auto
     }
 }
+static SHADER_COMPAT: AtomicBool = AtomicBool::new(true);
+/// Mobile Shader Compatibility: render shader packs through the safe built-in
+/// fallback on Android instead of installing an untested pipeline. A pack that
+/// cannot compile on the device must never take the game down with it.
+pub fn configure_shader_compat(enabled: bool) {
+    SHADER_COMPAT.store(enabled, Ordering::Relaxed);
+}
+pub fn shader_compat() -> bool {
+    SHADER_COMPAT.load(Ordering::Relaxed)
+}
 pub fn configure_gpu(batching: bool) {
     GPU_BATCHING.store(batching, Ordering::Relaxed);
 }

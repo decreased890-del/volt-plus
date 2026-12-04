@@ -10455,6 +10455,10 @@ mod tests {
             order(GraphicsApi::Auto, "linux"),
             [Backends::VULKAN, Backends::GL]
         );
+        assert_eq!(
+            order(GraphicsApi::Auto, "android"),
+            [Backends::VULKAN, Backends::GL]
+        );
         assert_eq!(order(GraphicsApi::Dx12, "linux"), [Backends::VULKAN]);
         assert_eq!(order(GraphicsApi::OpenGl, "linux"), [Backends::GL]);
         // WGPU_BACKEND picks the backends itself; macOS has Metal only.

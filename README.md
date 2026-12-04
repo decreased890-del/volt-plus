@@ -10,20 +10,20 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/entitybrian69-bit/volt-plus/releases"><img src="https://img.shields.io/github/downloads/entitybrian69-bit/volt-plus/total?style=for-the-badge&label=Downloads&logo=github&logoColor=white" alt="Total downloads" /></a>
-  <a href="https://github.com/entitybrian69-bit/volt-plus/releases/latest"><img src="https://img.shields.io/github/v/release/entitybrian69-bit/volt-plus?style=for-the-badge&label=Release&logo=github&logoColor=white" alt="Latest release" /></a>
-  <a href="https://github.com/entitybrian69-bit/volt-plus/releases"><img src="https://img.shields.io/github/downloads/entitybrian69-bit/volt-plus/latest/total?style=for-the-badge&label=Latest%20APK%20downloads&logo=android&logoColor=white" alt="Downloads of the latest release" /></a>
+  <a href="https://github.com/decreased890-del/volt-plus/releases"><img src="https://img.shields.io/github/downloads/decreased890-del/volt-plus/total?style=for-the-badge&label=Downloads&logo=github&logoColor=white" alt="Total downloads" /></a>
+  <a href="https://github.com/decreased890-del/volt-plus/releases/latest"><img src="https://img.shields.io/github/v/release/decreased890-del/volt-plus?style=for-the-badge&label=Release&logo=github&logoColor=white" alt="Latest release" /></a>
+  <a href="https://github.com/decreased890-del/volt-plus/releases"><img src="https://img.shields.io/github/downloads/decreased890-del/volt-plus/latest/total?style=for-the-badge&label=Latest%20APK%20downloads&logo=android&logoColor=white" alt="Downloads of the latest release" /></a>
 </p>
 
 <p align="center">
   <a href="https://discord.gg/pSVVJ7PbrJ"><img src="https://img.shields.io/badge/Join%20the%20Discord-pSVVJ7PbrJ-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Volt Plus Discord" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-4527A0?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="License: MIT" /></a>
-  <a href="https://github.com/entitybrian69-bit/volt-plus"><img src="https://img.shields.io/badge/Minecraft%20Java-26.3-5D9C3F?style=for-the-badge&logo=curseforge&logoColor=white" alt="Minecraft Java 26.3" /></a>
-  <a href="https://github.com/entitybrian69-bit/volt-plus"><img src="https://img.shields.io/badge/Android-API%2028--35-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 9.0+" /></a>
+  <a href="https://github.com/decreased890-del/volt-plus"><img src="https://img.shields.io/badge/Minecraft%20Java-26.3-5D9C3F?style=for-the-badge&logo=curseforge&logoColor=white" alt="Minecraft Java 26.3" /></a>
+  <a href="https://github.com/decreased890-del/volt-plus"><img src="https://img.shields.io/badge/Android-API%2028--35-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android 9.0+" /></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/entitybrian69-bit/volt-plus/releases/latest"><b>⬇ Download the latest APK</b></a>
+  <a href="https://github.com/decreased890-del/volt-plus/releases/latest"><b>⬇ Download the latest APK</b></a>
   &nbsp;·&nbsp;
   <a href="https://discord.gg/pSVVJ7PbrJ"><b>💬 Discord</b></a>
   &nbsp;·&nbsp;
@@ -39,11 +39,11 @@
 ## Watch the intro
 
 <p align="center">
-  <a href="https://github.com/entitybrian69-bit/volt-plus/blob/android/packaging/android/media/intro.mp4?raw=true" title="Play the intro with sound">
+  <a href="https://github.com/decreased890-del/volt-plus/blob/Volt-plus/packaging/android/media/intro.mp4?raw=true" title="Play the intro with sound">
     <img src="docs/media/volt-plus/intro.gif" width="720" alt="Volt Plus intro animation — click to play with sound" />
   </a>
   <br />
-  <a href="https://github.com/entitybrian69-bit/volt-plus/blob/android/packaging/android/media/intro.mp4?raw=true"><b>▶ Play the intro with sound</b></a>
+  <a href="https://github.com/decreased890-del/volt-plus/blob/Volt-plus/packaging/android/media/intro.mp4?raw=true"><b>▶ Play the intro with sound</b></a>
   <br />
   <sub>The same 5-second clip the launcher plays on first start (<code>packaging/android/media/intro.mp4</code>, 1080p60, 4.2 MB).</sub>
 </p>
@@ -139,5 +139,23 @@ Contributions, bug reports and optimisations are welcome.
 
 <p align="center">
   <b>Volt Plus</b> is built and maintained by its owner.<br />
-  Questions, bug reports and builds: <a href="https://discord.gg/pSVVJ7PbrJ">Discord</a> · <a href="https://github.com/entitybrian69-bit/volt-plus">GitHub</a>
+  Questions, bug reports and builds: <a href="https://discord.gg/pSVVJ7PbrJ">Discord</a> · <a href="https://github.com/decreased890-del/volt-plus">GitHub</a>
 </p>
+
+### Nexora assets
+
+The launcher’s Nexora toggle starts the game with `--nexora`; leaving it off
+keeps the normal Volt+ experience. The baked clips and loading image are in
+`crates/horizon-client/assets/nexora`. For desktop distribution, copy that
+folder to `nexora` beside the game version, or to the launcher's data directory
+as `nexora`. The Android build packages this folder as `nexora.zip` and unpacks
+it into app storage.
+
+To regenerate the assets from the original videos, install Python 3 and ffmpeg,
+then run:
+
+```sh
+python3 tools/nexora_assets.py --intro intro.mp4 --background creature.mp4 \
+  --loading design/nexora/loading-screen.png \
+  --out crates/horizon-client/assets/nexora --intro-fps 30 --width 854
+```

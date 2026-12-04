@@ -3,7 +3,7 @@ run-name: Volt Plus Debug · ${{ github.sha }}
 
 on:
   push:
-    branches: [android, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus]
+    branches: [android, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus, arena/f1f1bff4-volt-plus, arena/db2f6b54-volt-plus]
     paths:
       - 'crates/**'
       - 'Cargo.toml'
@@ -40,7 +40,7 @@ concurrency:
 jobs:
   build:
     # Only trusted branches can use the CI signing identity; never PRs.
-    if: (github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus' || github.ref == 'refs/heads/arena/d8a7f449-volt-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: (github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus' || github.ref == 'refs/heads/arena/d8a7f449-volt-plus' || github.ref == 'refs/heads/arena/f1f1bff4-volt-plus' || github.ref == 'refs/heads/arena/db2f6b54-volt-plus' || github.ref == 'refs/heads/arena/0d71fa46-volt-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -152,16 +152,13 @@ jobs:
           log = Path(os.environ['RUNNER_TEMP']) / 'volt-debug-build.log'
           if log.is_file():
               lines = log.read_text(errors='replace').splitlines()
-              hits = [i for i, l in enumerate(lines) if 'error[' in l or l.lstrip().startswith('error:') or 'FAILURE:' in l or '.java:' in l]
-              out = []
-              for idx in hits[:4]:
-                  for j in range(max(0, idx), min(len(lines), idx + 6)):
-                      if lines[j] not in out:
-                          out.append(lines[j])
-              if not out:
-                  out = lines[-10:]
-              for line in out[:10]:
-                  print(f'::error::{line}')
+              hits = [i for i, l in enumerate(lines) if 'error[' in l or l.lstrip().startswith('error:') or 'FAILURE:' in l or '.java:' in l or 'Debug APK failed' in l or 'Traceback (most recent call last)' in l]
+              if not hits:
+                  hits = [max(0, len(lines) - 10)]
+              for idx in hits[:40]:
+                  message = '\n'.join(lines[idx:min(len(lines), idx + 9)])
+                  message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                  print(f'::error::{message}')
           PY
       - name: Collect debug APK and public metadata
         env:
@@ -194,9 +191,19 @@ jobs:
                   'Installs side-by-side with the main `Volt Plus` app for isolated testing.\n'
               )
           PY
+      - name: Say which bit-ness the artifact is
+        env:
+          ABI: ${{ matrix.abi }}
+        run: |
+          case "$ABI" in
+            arm64-v8a) label=arm64-v8a-64-bit ;;
+            armeabi-v7a) label=armeabi-v7a-32-bit ;;
+            *) label="$ABI-both" ;;
+          esac
+          echo "ABI_LABEL=$label" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: volt-plus-debug-${{ github.run_number }}-${{ matrix.abi }}
+          name: volt-plus-debug-${{ github.run_number }}-${{ env.ABI_LABEL }}
           path: dist/
           if-no-files-found: error
           retention-days: 14

@@ -10180,17 +10180,9 @@ fn use_ends_click(info: &horizon_client::items::ItemInfo, fall_flying: bool) -> 
     item_has_use(info) || (fall_flying && &*info.id == "minecraft:firework_rocket")
 }
 
-/// Whether `Item.use` usually acts on this item (eats, drinks, equips, raises,
-/// throws, shoots, fills or places), which ends `Minecraft.startUseItem` at
-/// its hand. Tools and materials pass, and the off hand gets its turn. The
-/// server decides; this is the client's guess of whether to go on.
-pub(super) fn item_has_use(info: &horizon_client::items::ItemInfo) -> bool {
-    let id = info.id.trim_start_matches("minecraft:");
-    id.ends_with("_spear")
-        || info.consumable.is_some()
-        || info.equip_slot.is_some()
-        || info.blocks_attacks.is_some()
-        || horizon_client::items::bucket_contents(&info.id).is_some()
+fn item_id_has_use_action(item: &str) -> bool {
+    let id = item.trim_start_matches("minecraft:");
+    horizon_client::spear::is_spear_item(item)
         || id.ends_with("_boat")
         || id.ends_with("_raft")
         || id.ends_with("_bundle")
@@ -10222,6 +10214,18 @@ pub(super) fn item_has_use(info: &horizon_client::items::ItemInfo) -> bool {
                 | "carrot_on_a_stick"
                 | "warped_fungus_on_a_stick"
         )
+}
+
+/// Whether `Item.use` usually acts on this item (eats, drinks, equips, raises,
+/// throws, shoots, fills or places), which ends `Minecraft.startUseItem` at
+/// its hand. Tools and materials pass, and the off hand gets its turn. The
+/// server decides; this is the client's guess of whether to go on.
+pub(super) fn item_has_use(info: &horizon_client::items::ItemInfo) -> bool {
+    item_id_has_use_action(&info.id)
+        || info.consumable.is_some()
+        || info.equip_slot.is_some()
+        || info.blocks_attacks.is_some()
+        || horizon_client::items::bucket_contents(&info.id).is_some()
 }
 
 /// The view distance a client asks for: its render distance, which Horizon
@@ -10480,6 +10484,23 @@ fn client_millis() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::synced_local_use;
+
+    #[test]
+    fn spears_are_held_use_items_under_the_spear_classifier() {
+        for item in [
+            "minecraft:spear",
+            "minecraft:wooden_spear",
+            "example:spear",
+            "example:iron_spear",
+        ] {
+            assert!(
+                horizon_client::spear::Kinetic::of(item).is_some(),
+                "{item} should be a spear"
+            );
+            assert!(super::item_id_has_use_action(item), "{item} should hold-use");
+        }
+        assert!(!super::item_id_has_use_action("minecraft:spearman"));
+    }
 
     #[test]
     fn the_server_stopping_the_use_lowers_the_shield() {

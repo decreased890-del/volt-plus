@@ -2199,6 +2199,24 @@ pub fn client_command(tag: &str) -> Command {
     let _ = fs::create_dir_all(&home);
     let mut cmd = Command::new(client_program(tag));
     cmd.current_dir(home).arg("--resources").arg(resources(tag));
+    // "Launch with Nexora": the game runs with `--nexora`, and finds this launcher's
+    // wardrobe (Nexora's Customize panel lists its skins and capes) by its home.
+    let settings = Settings::load();
+    if settings.launch_with_nexora {
+        cmd.arg("--nexora");
+    }
+    // Nexora's clips: beside the game (`<version>/nexora`, as a release ships them), else the
+    // launcher's own `nexora/` folder, where a player may put them.
+    let nexora = version_dir(tag).join("nexora");
+    let nexora = if nexora.join("manifest.json").is_file() {
+        nexora
+    } else {
+        data_dir().join("nexora")
+    };
+    if nexora.join("manifest.json").is_file() {
+        cmd.env("HORIZON_NEXORA_DIR", nexora);
+    }
+    cmd.env("HORIZON_LAUNCHER_HOME", data_dir());
     // How the game asks for a renewed session (`account session`) while it runs.
     if let Ok(exe) = std::env::current_exe() {
         cmd.env("HORIZON_LAUNCHER_EXE", exe);
@@ -3290,6 +3308,11 @@ pub struct Settings {
     /// comes from the player's own install. Off by default, and absent from the file while off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dev_offline: bool,
+    /// "Launch with Nexora" beside Play: the game starts with `--nexora`, Nexora's loading screen,
+    /// logo reveal and title screen in place of Horizon's. Off, the game is as it is. Off by
+    /// default, and absent from the file while off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub launch_with_nexora: bool,
 }
 
 impl Settings {

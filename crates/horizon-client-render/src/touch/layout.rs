@@ -595,6 +595,10 @@ pub struct Settings {
     pub virtual_mouse_enabled: bool,
     #[serde(default)]
     pub disable_game_animations: bool,
+    /// Gesture Control: the touch HUD is hidden, dragging on the movement half
+    /// walks, dragging elsewhere aims, and a tap interacts with the world.
+    #[serde(default)]
+    pub gesture_controls: bool,
     #[serde(default = "default_true")]
     pub zero_latency_touch: bool,
     #[serde(default = "default_res_scale")]
@@ -768,6 +772,7 @@ impl Default for Settings {
             inventory_controls: false,
             virtual_mouse_enabled: false,
             disable_game_animations: false,
+            gesture_controls: false,
             zero_latency_touch: true,
             resolution_scale_percent: default_res_scale(),
             virtual_mouse_sensitivity: 1.0,
@@ -1606,6 +1611,7 @@ impl Settings {
         let prev_zero_latency = self.zero_latency_touch;
         let prev_resolution_scale = self.resolution_scale_percent;
         let prev_disable_game_animations = self.disable_game_animations;
+        let prev_gesture_controls = self.gesture_controls;
         let mut loaded = Self::load_preset(game_home, style, id);
         let clean = loaded.preset_id.clone();
         loaded.active_mcpe_preset = if style == ControlStyle::Mcpe {
@@ -1636,6 +1642,7 @@ impl Settings {
         loaded.zero_latency_touch = prev_zero_latency;
         loaded.resolution_scale_percent = prev_resolution_scale;
         loaded.disable_game_animations = prev_disable_game_animations;
+        loaded.gesture_controls = prev_gesture_controls;
         *self = loaded;
         let _ = self.save_to(&game_home.join("horizon-touch.json"));
     }
@@ -1682,6 +1689,7 @@ impl Settings {
         let prev_zero_latency = self.zero_latency_touch;
         let prev_resolution_scale = self.resolution_scale_percent;
         let prev_disable_game_animations = self.disable_game_animations;
+        let prev_gesture_controls = self.gesture_controls;
         let mut loaded = Self::load_preset(game_home, target, &target_preset_id);
         loaded.control_style = target;
         loaded.active_mcpe_preset = prev_mcpe;
@@ -1704,6 +1712,7 @@ impl Settings {
         loaded.zero_latency_touch = prev_zero_latency;
         loaded.resolution_scale_percent = prev_resolution_scale;
         loaded.disable_game_animations = prev_disable_game_animations;
+        loaded.gesture_controls = prev_gesture_controls;
         *self = loaded;
         let _ = self.save_to(&game_home.join("horizon-touch.json"));
     }
@@ -2460,6 +2469,7 @@ impl Settings {
         loaded.vibrate = active.vibrate;
         loaded.auto_jump = active.auto_jump;
         loaded.zero_latency_touch = active.zero_latency_touch;
+        loaded.gesture_controls = active.gesture_controls;
         match loaded.control_style {
             ControlStyle::Mcpe => loaded.active_mcpe_preset = loaded.preset_id.clone(),
             ControlStyle::GoyControl => loaded.active_goy_preset = loaded.preset_id.clone(),
@@ -2484,9 +2494,10 @@ impl Settings {
         Ok(exported)
     }
     pub fn crosshair(&self) -> bool {
-        self.control_style == ControlStyle::GoyControl
-            || self.mode == Mode::Crosshair
-            || self.split_controls
+        !self.gesture_controls
+            && (self.control_style == ControlStyle::GoyControl
+                || self.mode == Mode::Crosshair
+                || self.split_controls)
     }
     /// Toggles split-touch (crosshair aiming vs tap-anywhere interaction) across all movement modes.
     pub fn toggle_split_touch(&mut self) {

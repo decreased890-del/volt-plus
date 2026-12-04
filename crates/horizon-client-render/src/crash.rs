@@ -89,6 +89,32 @@ fn contained_panic(info: &std::panic::PanicHookInfo) -> bool {
     true
 }
 
+/// Where a pack frame's pass breadcrumbs go: the app installs a sink that writes them next to
+/// the shader-pack marker, so a GPU that never finishes a frame still leaves the pass it
+/// stopped in on disk. Every mark is a file write, so it is only open for a few frames.
+static TRACE_SINK: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+static TRACE_ON: AtomicBool = AtomicBool::new(false);
+
+/// Sets the sink for `trace`; called once, at startup.
+pub fn install_trace_sink(sink: fn(&str)) {
+    let _ = TRACE_SINK.set(sink);
+}
+
+/// Opens or closes the per-pass breadcrumb window.
+pub fn trace_window(open: bool) {
+    TRACE_ON.store(open, Ordering::Relaxed);
+}
+
+/// Says which part of the frame is running, while a window is open.
+pub fn trace(mark: &str) {
+    if !TRACE_ON.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Some(sink) = TRACE_SINK.get() {
+        sink(mark);
+    }
+}
+
 /// Sets one line of the report's details (replacing the last value under `key`).
 pub fn set_detail(key: &'static str, value: impl Into<String>) {
     let mut details = DETAILS.lock().unwrap_or_else(|e| e.into_inner());

@@ -306,10 +306,10 @@ pub fn load_or_fetch_preview(
         let stem = item.filename.strip_suffix(".mp4").unwrap_or(item.filename);
         let urls = [
             format!(
-                "https://raw.githubusercontent.com/entitybrian69-bit/volt-plus/arena/16c8aaea-volt-plus/wallpapers/previews/{stem}.jpg"
+                "https://raw.githubusercontent.com/decreased890-del/volt-plus/Volt-plus/wallpapers/previews/{stem}.jpg"
             ),
             format!(
-                "https://raw.githubusercontent.com/entitybrian69-bit/volt-plus/android/wallpapers/previews/{stem}.jpg"
+                "https://cdn.jsdelivr.net/gh/decreased890-del/volt-plus@Volt-plus/wallpapers/previews/{stem}.jpg"
             ),
         ];
         let agent = ureq::AgentBuilder::new()
@@ -394,19 +394,15 @@ pub fn download(home: &Path, index: usize) -> Result<String, String> {
     let tmp = target.with_extension("mp4.part");
     let urls = [
         format!(
-            "https://raw.githubusercontent.com/entitybrian69-bit/volt-plus/arena/16c8aaea-volt-plus/wallpapers/{}",
+            "https://raw.githubusercontent.com/decreased890-del/volt-plus/Volt-plus/wallpapers/{}",
             item.filename
         ),
         format!(
-            "https://raw.githubusercontent.com/entitybrian69-bit/volt-plus/android/wallpapers/{}",
+            "https://cdn.jsdelivr.net/gh/decreased890-del/volt-plus@Volt-plus/wallpapers/{}",
             item.filename
         ),
         format!(
-            "https://cdn.jsdelivr.net/gh/entitybrian69-bit/volt-plus@arena/16c8aaea-volt-plus/wallpapers/{}",
-            item.filename
-        ),
-        format!(
-            "https://github.com/entitybrian69-bit/volt-plus/raw/android/wallpapers/{}",
+            "https://github.com/decreased890-del/volt-plus/raw/Volt-plus/wallpapers/{}",
             item.filename
         ),
     ];

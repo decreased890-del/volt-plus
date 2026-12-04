@@ -1149,6 +1149,9 @@ pub struct HudBatch {
     pub controls_at: Option<u32>,
     /// Player object profiles encountered while painting text this frame.
     pub inline_profiles: Vec<serde_json::Value>,
+    /// Draw translucent menu backgrounds over the Nexora title video. Only
+    /// set on title-menu batches; world and vanilla batches remain unchanged.
+    pub nexora_menu_background: bool,
 }
 /// How a run of HUD vertices blends and tests depth.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1219,6 +1222,7 @@ impl HudBatch {
             blur_at: 0,
             controls_at: None,
             inline_profiles: Vec::new(),
+            nexora_menu_background: false,
         }
     }
     /// Draw the vertices added since `start` with the inverting blend.
@@ -3431,6 +3435,7 @@ mod tests {
                 blur_at: 0,
                 controls_at: None,
                 inline_profiles: Vec::new(),
+            nexora_menu_background: false,
             };
             for (image_width, image_height) in [(195, 136), (176, 166), (176, 222)] {
                 assert_eq!(

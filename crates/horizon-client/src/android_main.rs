@@ -252,6 +252,7 @@ fn android_main(app: AndroidApp) {
     }
     let _exit_guard = ProcessExitGuard;
     let engine_data = app.asset_manager().open(c"engine-data.zip");
+    let nexora_assets = app.asset_manager().open(c"nexora.zip");
     APP.with(|slot| *slot.borrow_mut() = Some(app));
     let Some(cache) = platform::cache_dir() else {
         log::error!("Android supplied no application cache directory");
@@ -290,6 +291,28 @@ fn android_main(app: AndroidApp) {
         })();
         if let Err(error) = copied {
             log::error!("Cannot unpack engine data: {error}");
+        }
+    }
+    // Nexora's clips (the APK's `nexora.zip`) go to `files/nexora/` once, and
+    // the game is told where they are: the launcher's "Launch with Nexora" uses them.
+    if let Some(mut data) = nexora_assets {
+        let archive = home.join("nexora.zip");
+        let copied = (|| -> std::io::Result<()> {
+            let mut file = std::fs::File::create(home.join("nexora.partial"))?;
+            std::io::copy(&mut data, &mut file)?;
+            drop(file);
+            std::fs::rename(home.join("nexora.partial"), &archive)
+        })();
+        match copied.and_then(|()| {
+            horizon_client::nexora::assets::unpack_if_changed(&archive, &home.join("nexora"))
+        }) {
+            Ok(changed) => {
+                if changed {
+                    log::info!("Nexora: assets unpacked to {}/nexora", home.display());
+                }
+                horizon_client::nexora::set_assets_dir(Some(home.join("nexora")));
+            }
+            Err(error) => log::warn!("Nexora: cannot unpack the assets: {error}"),
         }
     }
     let mut launcher = launcher::Launcher::new(home.clone());

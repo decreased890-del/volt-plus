@@ -67,6 +67,15 @@ pub const REACH: Reach = Reach {
     mob_factor: 0.5,
 };
 
+/// Whether an item is a spear at all: the vanilla tiers, data-pack spears such
+/// as `minecraft:spear`, and modded `*_spear` items. Without this, a spear that
+/// is not one of the seven built-in tiers never starts a use, so it also never
+/// shows the charging pose.
+pub fn is_spear_item(item: &str) -> bool {
+    let path = item.split_once(':').map_or(item, |(_, path)| path);
+    path == "spear" || path.ends_with("_spear")
+}
+
 impl Kinetic {
     /// The `kinetic_weapon` of a spear item (`Item.Properties.spear`).
     pub fn of(item: &str) -> Option<Self> {
@@ -81,6 +90,7 @@ impl Kinetic {
             "minecraft:golden_spear" => (0.95, 0.7, 0.7, (3.5, 13.0), (8.5, 5.1), (13.75, 4.6)),
             "minecraft:diamond_spear" => (1.05, 1.075, 0.5, (3.0, 10.0), (6.5, 5.1), (10.0, 4.6)),
             "minecraft:netherite_spear" => (1.15, 1.2, 0.4, (2.5, 9.0), (5.5, 5.1), (8.75, 4.6)),
+            _ if is_spear_item(item) => (0.95, 0.95, 0.6, (2.5, 11.0), (6.75, 5.1), (11.25, 4.6)),
             _ => return None,
         };
         let wood = item == "minecraft:wooden_spear";
@@ -528,5 +538,48 @@ mod tests {
             |_, _| None,
         );
         assert_eq!(inside_hits, vec![(7, Vec3d::new(1.5, 1.0, 0.0))]);
+    }
+}
+
+#[cfg(test)]
+mod spear_tier_tests {
+    use super::*;
+
+    #[test]
+    fn every_known_tier_has_kinetic_numbers() {
+        for tier in [
+            "wooden", "stone", "copper", "iron", "golden", "diamond", "netherite",
+        ] {
+            assert!(
+                Kinetic::of(&format!("minecraft:{tier}_spear")).is_some(),
+                "{tier}_spear"
+            );
+        }
+    }
+
+    #[test]
+    fn data_pack_and_modded_spears_still_charge() {
+        for id in [
+            "minecraft:spear",
+            "horizon:spear",
+            "mymod:obsidian_spear",
+            "othermod:spear",
+        ] {
+            assert!(is_spear_item(id), "{id}");
+            assert!(Kinetic::of(id).is_some(), "{id}");
+        }
+    }
+
+    #[test]
+    fn non_spears_are_not_kinetic_weapons() {
+        for id in [
+            "minecraft:trident",
+            "minecraft:iron_sword",
+            "minecraft:spear_head",
+            "minecraft:carrot_on_a_stick",
+        ] {
+            assert!(!is_spear_item(id), "{id}");
+            assert!(Kinetic::of(id).is_none(), "{id}");
+        }
     }
 }

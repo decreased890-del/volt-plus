@@ -87,6 +87,13 @@ class ReleaseAuditTests(unittest.TestCase):
         report = self.inspect(extra={'assets/another.mp4': original})
         self.assertIn('unexpected_asset', {f['kind'] for f in report['findings']})
 
+    def test_nexora_archive_is_allowed_but_still_inspected(self):
+        media = archive({'manifest.json': b'{}', 'intro/00001.jpg': b'image'})
+        self.assertEqual(self.inspect(extra={'assets/nexora.zip': media})['findings'], [])
+        private = archive({'accounts.json': b'{}'})
+        findings = self.inspect(extra={'assets/nexora.zip': private})['findings']
+        self.assertIn('private_file', {finding['kind'] for finding in findings})
+
     def test_nested_player_data_and_unexpected_asset_are_rejected(self):
         report = self.inspect({'profiles/account.json': b'{}'}, {'assets/settings.json': b'{}'})
         self.assertEqual({f['kind'] for f in report['findings']}, {'private_file', 'unexpected_asset'})

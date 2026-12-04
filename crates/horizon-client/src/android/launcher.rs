@@ -126,6 +126,9 @@ pub(super) struct Launcher {
     pub(super) pending_world: Option<String>,
     pub(super) pending_server: Option<String>,
     pub(super) diagnostics_modal_open: bool,
+    /// The last run's crash report, when there is one to read, and whether it is on screen.
+    pub(super) last_run: Option<Vec<String>>,
+    pub(super) last_run_open: bool,
     focus: Option<usize>,
     diagnostic_export: Option<mpsc::Receiver<std::result::Result<String, String>>>,
     pub(super) cached_game_settings: Option<(PathBuf, horizon_client::settings::Settings)>,
@@ -647,6 +650,91 @@ impl Launcher {
                 catalog.status = "Vulkan startup was interrupted repeatedly on this GPU. Switched to OpenGL ES for stability; you can change Rendering mode in Settings.".into();
             }
         }
+        // A shader pack that killed the previous game start is turned off here instead
+        // of being launched again: a shader pack must never be able to close the game.
+        let shader_home = catalog.config.game_home(&home);
+        // The last run's report also goes on the screen, because the text on the clipboard is
+        // only useful to a player who knows to look for it.
+        let mut last_run_report: Option<Vec<String>> = None;
+        // A run that ended badly leaves the report on the clipboard even when no pack took the
+        // blame: the marker only survives a death inside the pack's own loading, and the rest of
+        // the ways a run can end are worth the same text.
+        if let Some((pack, stage)) = horizon_client::shader_guard::pending(&shader_home)
+            && crate::diagnostics::previous_unclean(&home)
+            && !horizon_client::shader_guard::is_blocked(&shader_home, &pack)
+        {
+            let report = format!(
+                "renderer: {}\n{}",
+                catalog.config.renderer.label(),
+                horizon_client::shader_guard::crash_report(&home, &pack, &stage)
+            );
+            use horizon_client::clipboard::Clipboard;
+            let mut board = horizon_client::clipboard::SystemClipboard::default();
+            board.set(&report);
+            last_run_report = Some(report.lines().map(str::to_owned).collect());
+        }
+        if let Some((pack, stage)) = horizon_client::shader_guard::take_pending(&shader_home) {
+            // Android's own account of the death, when it left one: a native crash in the
+            // driver and an ANR look the same on the screen and are not the same bug.
+            let why = match horizon_client::shader_guard::last_exit(&home) {
+                Some(why) => {
+                    log::warn!("shader pack {pack}: previous game run ended ({why})");
+                    format!(" Android reports: {why}.")
+                }
+                None => String::new(),
+            };
+            // A crash report the player can actually hand over: the stage, Android's reason, and
+            // the pack's own lines from the last run, on the clipboard, because a snackbar is
+            // read once and gone.
+            // The backend belongs in the report: the same pack can die on OpenGL ES and run on
+            // Vulkan, and that is the first thing to know.
+            let report = format!(
+                "renderer: {}\n{}",
+                catalog.config.renderer.label(),
+                horizon_client::shader_guard::crash_report(&home, &pack, &stage)
+            );
+            {
+                use horizon_client::clipboard::Clipboard;
+                let mut board = horizon_client::clipboard::SystemClipboard::default();
+                board.set(&report);
+                last_run_report = Some(report.lines().map(str::to_owned).collect());
+            }
+            let stage = horizon_client::shader_guard::stage_label(&stage);
+            // Turn Off Heavy Packs, the safeguard as a switch (Settings, Shaders): on, the pack
+            // is turned off and stays off until it is picked again; off, it stays picked and
+            // the next start tries it once more, as the player asked.
+            if !catalog.config.shader_pack_guard {
+                log::warn!(
+                    "shader pack {pack}: closed the game {stage}; it stays picked (Turn Off Heavy Packs is off)"
+                );
+                catalog.status = format!(
+                    "Shader pack '{pack}' closed the game {stage}. Turn Off Heavy Packs is off, so it stays picked and the next start tries it again.{why} The report is on your clipboard."
+                );
+            } else {
+                // Turning the pick off only lasts until the player selects the pack again;
+                // the block keeps every launch safe in between, and picking the pack again
+                // is what lifts it (shader_catalog::install).
+                horizon_client::shader_guard::block(&shader_home, &pack);
+                let options = shader_home.join("options.txt");
+                let mut settings = horizon_client::settings::Settings::load(&options);
+                if !settings.horizon.shader_pack.trim().is_empty() {
+                    settings.horizon.shader_pack.clear();
+                    settings.save(&options);
+                }
+                let mut changed = false;
+                if !catalog.config.shader_compatibility {
+                    catalog.config.shader_compatibility = true;
+                    changed = true;
+                }
+                if changed && let Err(error) = catalog.config.save(&home) {
+                    log::warn!("Could not save shader compatibility: {error}");
+                }
+                horizon_client::android_runtime::configure_shader_compat(true);
+                catalog.status = format!(
+                    "Shader pack '{pack}' closed the game {stage}, so it stays off. To keep it on, turn off Turn Off Heavy Packs in Settings. Mobile Shader Compatibility is on; pick a pack in Shaders to try one (the same pack included).{why} The report is on your clipboard."
+                );
+            }
+        }
         crate::configure_input_mode(catalog.config.input_host);
         crate::device_runtime::configure(catalog.config.device);
         catalog.config.apply_experimental_to_game(&home);
@@ -877,6 +965,8 @@ impl Launcher {
             pending_world: None,
             pending_server: None,
             diagnostics_modal_open: false,
+            last_run_open: last_run_report.is_some(),
+            last_run: last_run_report,
             focus: None,
             diagnostic_export: None,
             cached_game_settings: None,
@@ -1007,6 +1097,9 @@ impl Launcher {
             }));
         }
         self.invalidate_settings_cache();
+        // The game returned normally (or recovered from a panic), so a pending
+        // shader-launch marker no longer means a crash: do not turn the pack off.
+        horizon_client::shader_guard::clear_pending(&self.catalog.config.game_home(&self.home));
         self.wardrobe.preview();
         crate::game::android_reset_bundled_mods();
         crate::document_store::set_game_active(false);
@@ -1245,6 +1338,10 @@ impl Launcher {
             self.dismiss_dashboard_tutorial();
             return;
         }
+        if self.last_run_open {
+            self.last_run_open = false;
+            return;
+        }
         if self.diagnostics_modal_open {
             self.diagnostics_modal_open = false;
         } else if self.exit_confirmation {
@@ -1445,7 +1542,7 @@ impl Launcher {
             }
             self.wardrobe
                 .prepare_game(&self.catalog.config.name, &game_home)?;
-            let extra_arguments = if crate::PUBLIC_BUILD {
+            let mut extra_arguments = if crate::PUBLIC_BUILD {
                 Vec::new()
             } else {
                 match std::fs::read(self.home.join("android-launch.json")) {
@@ -1454,6 +1551,15 @@ impl Launcher {
                     Err(e) => return Err(e.into()),
                 }
             };
+            // "Launch with Nexora": the game runs with `--nexora`, and finds this
+            // launcher's wardrobe (the Customize panel's skins and capes) by its home.
+            if self.catalog.config.launch_with_nexora {
+                extra_arguments.push("--nexora".into());
+            }
+            // The game runs in this process: tell Nexora's Customize where the
+            // wardrobe is, whatever the switch says (so turning it on later is enough).
+            horizon_client::nexora::platform::set_launcher_home(&self.home);
+            horizon_client::nexora::platform::set_game_home(&self.catalog.config.game_home(&self.home));
 
             self.audio = None;
             self.error = None;
@@ -1509,6 +1615,13 @@ impl Launcher {
                 open_gl: self.catalog.config.renderer == crate::catalog::RendererMode::OpenGl,
                 gpu_batching: self.catalog.config.renderer == crate::catalog::RendererMode::Vulkan,
             };
+            // Remember which shader pack this launch uses: if the process dies while its
+            // pipelines are built, the next launcher start turns that pack off.
+            let guard_home = self.catalog.config.game_home(&self.home);
+            let pack = horizon_client::settings::Settings::load(&guard_home.join("options.txt"))
+                .horizon
+                .shader_pack;
+            horizon_client::shader_guard::mark_pending(&guard_home, &pack);
             // Flush any debounced launcher/settings/touch saves before handing off to the game.
             self.flush_pending_saves(true);
             let can_reuse_renderer = self

@@ -870,6 +870,10 @@ pub fn paint(batch: &mut HudBatch, atlas: &HudAtlas, draws: &[Draw]) {
                 let key = texture
                     .trim_start_matches("textures/")
                     .trim_end_matches(".png");
+                if batch.nexora_menu_background && matches!(key, "gui/menu_background" | "gui/menu_list_background" | "gui/tab_header_background") {
+                    batch.fill(atlas, *x as f32, *y as f32, *w as f32, *h as f32, crate::hud::rgba(10, 0, 4, 60));
+                    continue;
+                }
                 let key = if atlas.sprites.contains_key(key) {
                     key
                 } else {

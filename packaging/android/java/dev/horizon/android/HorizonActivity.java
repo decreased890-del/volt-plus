@@ -744,14 +744,14 @@ public final class HorizonActivity extends android.app.NativeActivity {
     public static boolean openUpdateUrl(android.content.Context context, String url) {
         if (context == null || url == null) return false;
         String trimmed = url.trim();
-        if (!trimmed.startsWith("https://github.com/entitybrian69-bit/volt-plus/")
-                && !trimmed.startsWith("https://entitybrian69-bit.github.io/volt-plus/")) {
+        if (!trimmed.startsWith("https://github.com/decreased890-del/volt-plus/")
+                && !trimmed.startsWith("https://decreased890-del.github.io/volt-plus/")) {
             return false;
         }
         String[] candidates = new String[] {
             trimmed,
-            "https://entitybrian69-bit.github.io/volt-plus/#downloads",
-            "https://github.com/entitybrian69-bit/volt-plus/releases/latest"
+            "https://decreased890-del.github.io/volt-plus/#downloads",
+            "https://github.com/decreased890-del/volt-plus/releases/latest"
         };
         for (String target : candidates) {
             if (target == null || target.isEmpty()) continue;

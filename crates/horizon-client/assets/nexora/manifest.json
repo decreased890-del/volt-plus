@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "loading": {
+    "image": "loading.png",
+    "bar": [
+      0.16148325358851676,
+      0.5526036131774708,
+      0.7625598086124402,
+      0.5791710945802337
+    ],
+    "label": [
+      0.7697368421052632,
+      0.5526036131774708,
+      0.8283492822966507,
+      0.5791710945802337
+    ]
+  },
+  "intro": {
+    "dir": "intro",
+    "fps": 30.0,
+    "width": 854,
+    "height": 480,
+    "frames": 240,
+    "audio": "intro/audio.f32",
+    "audio_rate": 24000,
+    "loop": false
+  },
+  "background": {
+    "dir": "background",
+    "fps": 30.0,
+    "width": 854,
+    "height": 480,
+    "frames": 389,
+    "audio": "background/audio.f32",
+    "audio_rate": 24000,
+    "loop": true
+  }
+}

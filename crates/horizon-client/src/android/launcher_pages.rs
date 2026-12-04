@@ -522,12 +522,18 @@ pub(super) enum Action {
     // Animation & Diagnostics Modal actions
     ToggleLauncherAnimations,
     ToggleGameAnimations,
+    ToggleGestureControls,
+    ToggleShaderCompatibility,
+    ToggleShaderPackGuard,
     ToggleDiscordPresence,
     CloseDiagnosticsSummary,
+    CloseLastRun,
     OpenReportsFolder,
     // Experimental settings actions
     ToggleSuperPerf,
     ToggleBatteryPerf,
+    /// The dashboard's "Launch with Nexora" switch, beside Play.
+    ToggleNexora,
     ToggleMaxFpsMode,
     ToggleZeroLatencyTouch,
     ToggleFastChunkUpload,
@@ -2235,6 +2241,27 @@ impl Launcher {
                     Action::ToggleDiscordPresence,
                     dp_on,
                 );
+                // "Launch with Nexora", beside Play: a pill at the Play row's right end when
+                // it fits beside the Play button, else under the Discord button at the left.
+                let nexora_on = self.catalog.config.launch_with_nexora;
+                let play_right = play_rect[0] + play_rect[2];
+                let room = (gx - 8.0 - play_right - 8.0).max(0.0);
+                let nexora_rect = if room >= 118.0 {
+                    [play_right + 8.0, play_rect[1] + 4.0, room.min(160.0), play_rect[3] - 8.0]
+                } else {
+                    [12.0, h - 120.0, 232.0, 32.0]
+                };
+                let (nx, ny, nw, nh) = (nexora_rect[0], nexora_rect[1], nexora_rect[2], nexora_rect[3]);
+                ui.rounded(nx, ny, nw, nh, 16.0, if nexora_on { my3_accent_soft() } else { my3_surface() });
+                ui.border(nx, ny, nw, nh, 16.0, if nexora_on { my3_accent() } else { my3_border() });
+                ui.centered_fit(
+                    Face::SemiBold,
+                    11.5,
+                    [nx + 8.0, ny, nw - 16.0, nh],
+                    my3_text(),
+                    &format!("Nexora: {}", if nexora_on { "ON" } else { "OFF" }),
+                );
+                self.targets.push((nexora_rect, Action::ToggleNexora));
             }
         } else if page == Page::Skins {
             self.wardrobe.draw(
@@ -3374,6 +3401,9 @@ impl Launcher {
         }
         if !self.hide_ui && self.diagnostics_modal_open {
             self.draw_diagnostics_summary_modal(&mut ui, w, h);
+        }
+        if !self.hide_ui && self.last_run_open {
+            self.draw_last_run_modal(&mut ui, w, h);
         }
         if !self.hide_ui {
             self.draw_update_fullscreen_ui(&mut ui, w, h);
@@ -7662,6 +7692,71 @@ impl Launcher {
         );
     }
 
+    /// The last run's crash report, in full and on the screen: a snackbar is gone before it can
+    /// be read twice, and after a game that froze the phone this text is the only account of it
+    /// the player can hand over without a cable.
+    fn draw_last_run_modal(&mut self, ui: &mut Ui, w: f32, h: f32) {
+        let Some(lines) = self.last_run.clone() else {
+            self.last_run_open = false;
+            return;
+        };
+        self.targets.clear();
+        self.list_targets.clear();
+        self.list_view = None;
+
+        let modal_t = self.anim.modal_anim.clamp(0.25, 1.0);
+        ui.rounded(
+            0.0,
+            0.0,
+            w,
+            h,
+            0.0,
+            horizon_client::hud::rgba(4, 6, 14, (198.0 * modal_t) as u8),
+        );
+
+        let mw = (w - 28.0).clamp(300.0, 560.0);
+        let line_h = 15.5;
+        let shown: Vec<&String> = lines.iter().take(16).collect();
+        let mh = (92.0 + shown.len() as f32 * line_h).clamp(180.0, (h - 32.0).max(180.0));
+        let mx = (w - mw) * 0.5;
+        let my = (h - mh) * 0.5;
+
+        ui.rounded(mx, my, mw, mh, 12.0, my3_surface());
+        ui.border(mx, my, mw, mh, 12.0, my3_accent());
+        ui.text(
+            Face::SemiBold,
+            16.0,
+            mx + 16.0,
+            my + 13.0,
+            my3_text(),
+            "Last run",
+        );
+        ui.text(
+            Face::Regular,
+            10.5,
+            mx + 16.0,
+            my + 33.0,
+            my3_muted(),
+            "What the game was doing when it ended. Screenshot this to report it.",
+        );
+
+        let mut y = my + 54.0;
+        for line in shown {
+            let fitted = ui.fit_text(Face::Mono, 10.2, line, mw - 32.0);
+            ui.text(Face::Mono, 10.2, mx + 16.0, y, my3_text(), &fitted);
+            y += line_h;
+        }
+
+        button(
+            ui,
+            &mut self.targets,
+            [mx + 16.0, my + mh - 46.0, mw - 32.0, 34.0],
+            "Close",
+            Action::CloseLastRun,
+            false,
+        );
+    }
+
     fn draw_diagnostics_summary_modal(&mut self, ui: &mut Ui, w: f32, h: f32) {
         self.targets.clear();
         self.list_targets.clear();
@@ -8530,16 +8625,16 @@ impl Launcher {
             }
             SettingsCategory::Launcher => {
                 let c = &self.catalog.config;
-                let count = 12;
+                let count = 14;
                 let extra_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
                 let max_scroll =
                     (count as f32 * step_y + extra_ime - (list_bottom - list_top)).max(0.0);
                 if self.catalog.editing == Some("server")
                     && let Some(ime_y) = ime_top_dp
                 {
-                    let server_y = list_top + 9.0 * step_y - self.catalog.scroll;
+                    let server_y = list_top + 11.0 * step_y - self.catalog.scroll;
                     if server_y + card_h > ime_y - 12.0 {
-                        self.catalog.scroll = (list_top + 9.0 * step_y + card_h - (ime_y - 16.0))
+                        self.catalog.scroll = (list_top + 11.0 * step_y + card_h - (ime_y - 16.0))
                             .clamp(0.0, max_scroll);
                     }
                 }
@@ -8565,8 +8660,9 @@ impl Launcher {
                     c.server.clone()
                 };
                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
+                let gesture_on = c.gesture_controls || touch_cfg.gesture_controls;
 
-                let rows: [(&str, &str, SettingControl<'_>); 12] = [
+                let rows: [(&str, &str, SettingControl<'_>); 15] = [
                     (
                         "Launcher UI scale (Phone DPI)",
                         "Adapts launcher cards, text and buttons to your screen DPI",
@@ -8584,6 +8680,27 @@ impl Launcher {
                         "Disable In-Game Animations",
                         "Turn off animated block textures, chunk fade, view bobbing & HUD animations in-game",
                         SettingControl::Toggle(game_anim_off, Action::ToggleGameAnimations),
+                    ),
+                    (
+                        "Gesture Control",
+                        "Hide the whole touch HUD and play by touching the world: drag the screen to look, tap to interact and hold to mine. Turn off to get the buttons back",
+                        SettingControl::Toggle(gesture_on, Action::ToggleGestureControls),
+                    ),
+                    (
+                        "Mobile Shader Compatibility",
+                        "Render shader packs with the safe built-in mobile shader instead of device GPU programs, so a pack can never close the game",
+                        SettingControl::Toggle(
+                            c.shader_compatibility,
+                            Action::ToggleShaderCompatibility,
+                        ),
+                    ),
+                    (
+                        "Turn Off Heavy Packs",
+                        "If the GPU gives up with a shader pack on, turn it off and keep it off until you pick it again. Off: the pack stays picked and is tried again",
+                        SettingControl::Toggle(
+                            c.shader_pack_guard,
+                            Action::ToggleShaderPackGuard,
+                        ),
                     ),
                     (
                         "Enable Discord Rich Presence",
@@ -10719,6 +10836,16 @@ impl Launcher {
                 });
             }
             // Experimental settings mutations
+            Some(Action::ToggleNexora) => {
+                self.catalog.config.launch_with_nexora = !self.catalog.config.launch_with_nexora;
+                self.mark_config_dirty();
+                self.catalog.status = if self.catalog.config.launch_with_nexora {
+                    "Launch with Nexora: Play starts Nexora (its loading screen, logo and title)."
+                } else {
+                    "Launch with Nexora off: Play starts the game as it is."
+                }
+                .into();
+            }
             Some(Action::ToggleSuperPerf) => {
                 self.catalog.config.super_perf_mode = !self.catalog.config.super_perf_mode;
                 if self.catalog.config.super_perf_mode {
@@ -12062,6 +12189,9 @@ impl Launcher {
             Some(Action::CloseDiagnosticsSummary) => {
                 self.diagnostics_modal_open = false;
             }
+            Some(Action::CloseLastRun) => {
+                self.last_run_open = false;
+            }
             Some(Action::OpenReportsFolder) => {
                 self.diagnostics_modal_open = false;
                 self.catalog.status = if crate::platform::open_documents("reports") {
@@ -12095,6 +12225,42 @@ impl Launcher {
                     "In-game animations disabled (static textures, instant FOV/menus, no view bobbing)."
                 } else {
                     "In-game animations enabled."
+                }
+                .into();
+            }
+            Some(Action::ToggleGestureControls) => {
+                let next = !self.catalog.config.gesture_controls;
+                self.catalog.config.gesture_controls = next;
+                self.mark_config_dirty();
+                self.modify_touch_settings(|t| t.gesture_controls = next);
+                self.catalog.status = if next {
+                    "Gesture Control is on: no on-screen buttons. Drag to look, drag the left half to walk, tap the world to interact and hold to mine."
+                } else {
+                    "Gesture Control is off: the touch controls are shown again."
+                }
+                .into();
+            }
+            Some(Action::ToggleShaderCompatibility) => {
+                let next = !self.catalog.config.shader_compatibility;
+                self.catalog.config.shader_compatibility = next;
+                horizon_client::android_runtime::configure_shader_compat(next);
+                self.mark_config_dirty();
+                self.catalog.status = if next {
+                    "Mobile Shader Compatibility is on: shader packs use the safe built-in mobile shader."
+                } else {
+                    "Mobile Shader Compatibility is off: shader packs build their own GPU programs. A pack that cannot compile may close the game."
+                }
+                .into();
+            }
+            Some(Action::ToggleShaderPackGuard) => {
+                let next = !self.catalog.config.shader_pack_guard;
+                self.catalog.config.shader_pack_guard = next;
+                self.mark_config_dirty();
+                self.apply_experimental_in_memory();
+                self.catalog.status = if next {
+                    "Turn Off Heavy Packs is on: a pack that closes the game stays off until you pick it again."
+                } else {
+                    "Turn Off Heavy Packs is off: a pack that closes the game stays picked and is tried again at the next start."
                 }
                 .into();
             }
@@ -13236,6 +13402,7 @@ impl Launcher {
             } else if !cfg.super_perf_mode {
                 settings.horizon.upload_budget_kib = 2048;
             }
+            settings.horizon.shader_pack_guard = cfg.shader_pack_guard;
             settings.horizon.cave_culling = true;
             settings.horizon.entity_culling = true;
             if !(cfg.render_scale.percent() == 100 && settings.horizon.resolution_scale > 100) {

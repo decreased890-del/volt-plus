@@ -413,6 +413,11 @@ pub struct Graphics {
     /// pack uniforms still match. Off by default: vanilla loaders redraw every frame
     /// (or every `shadowInterval`), and a hit with a stale key shows old shadows.
     pub shadow_cache: bool,
+    /// Turn Off Heavy Packs: when a start is killed with a shader pack picked (the launcher
+    /// finds the pack still pending), the pack is turned off and stays off until it is picked
+    /// again. Off: it stays picked and the next start tries it once more. On by default, and
+    /// saved only when off, so a fresh options file keeps the safeguard.
+    pub shader_pack_guard: bool,
     /// The graphics API (Windows only; see `GraphicsApi`).
     pub api: GraphicsApi,
     /// The shader pack picked in `shaderpacks/` (`shader_pack_list`); empty: none. Its key is
@@ -453,6 +458,7 @@ impl Default for Graphics {
             hdr_key: "key.keyboard.unknown".into(),
             battery: false,
             shadow_cache: false,
+            shader_pack_guard: true,
             api: GraphicsApi::Auto,
             shader_pack: String::new(),
         }
@@ -556,6 +562,7 @@ impl Graphics {
                 "hdrKey" if value.starts_with("key.") => g.hdr_key = value.to_owned(),
                 "batteryMode" => g.battery = flag(g.battery),
                 "shadowCache" => g.shadow_cache = flag(g.shadow_cache),
+                "shaderPackGuard" => g.shader_pack_guard = flag(g.shader_pack_guard),
                 "graphicsApi" => g.api = GraphicsApi::from_name(value).unwrap_or_default(),
                 "pickedShaderPack" => g.shader_pack = value.to_owned(),
                 "overlay" => {
@@ -571,7 +578,7 @@ impl Graphics {
         g
     }
     pub fn serialize(&self) -> String {
-        format!(
+        let mut text = format!(
             "preset:{}\nlodDistance:{}\nfarDetail:{}\ncaveCulling:{}\nentityCulling:{}\nchunkUpdates:{}\nuploadBudgetKiB:{}\ntextureBudgetMiB:{}\nsky:{}\nfog:{}\nweather:{}\nanimatedTextures:{}\nditherCutoutMips:{}\npresentMode:{}\nframePacing:{}\nworkers:{}\noverlay:{}\nresolutionScale:{}\nfxaa:{}\ntaa:{}\nupscaling:{}\nscreenshotQuality:{}\nhdr:{}\nhdrPaperWhite:{}\nhdrPeak:{}\nhdrBlackLevel:{}\nhdrUiBrightness:{}\nhdrKey:{}\nbatteryMode:{}\nshadowCache:{}\ngraphicsApi:{}\npickedShaderPack:{}\n",
             self.preset.name(),
             self.lod_distance,
@@ -612,7 +619,13 @@ impl Graphics {
             bool_text(self.shadow_cache),
             self.api.name(),
             self.shader_pack,
-        )
+        );
+        // Turn Off Heavy Packs is on unless the player turned it off: only that is written, so
+        // a file that never mentions it keeps the safeguard.
+        if !self.shader_pack_guard {
+            text.push_str("shaderPackGuard:false\n");
+        }
+        text
     }
     /// Binds Horizon's graphics key `name` (`HDR_KEY`); false for another name.
     pub fn set_key(&mut self, name: &str, value: String) -> bool {
@@ -769,11 +782,16 @@ mod tests {
             hdr_key: "key.keyboard.h".into(),
             battery: true,
             shadow_cache: true,
+            shader_pack_guard: false,
             api: GraphicsApi::Dx12,
             shader_pack: "Golden Hour".into(),
         };
         assert_eq!(Graphics::parse(&g.serialize()), g);
         assert_eq!(Graphics::parse(""), Graphics::default());
+        // Turn Off Heavy Packs is on unless the player turned it off, and only off is written.
+        assert!(Graphics::default().shader_pack_guard);
+        assert!(!Graphics::default().serialize().contains("shaderPackGuard"));
+        assert!(!Graphics::parse("shaderPackGuard:false\n").shader_pack_guard);
         // 0 is Auto; anything else is a peak the slider reaches.
         assert_eq!(Graphics::parse("hdrPeak:0\n").hdr_peak, 0);
         assert_eq!(Graphics::parse("hdrPeak:50\n").hdr_peak, 200);

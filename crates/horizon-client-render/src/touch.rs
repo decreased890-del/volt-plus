@@ -31,7 +31,7 @@ pub fn set_current_hud_opacity_scale(scale: f32) {
 pub mod custom;
 pub mod editor;
 pub mod java_import;
-pub use custom::CustomButton;
+pub use custom::{CustomButton, DRAWER_GROUPS, drawer_group_id, drawer_group_label};
 pub use editor::{Editor, EditorDragKind, PickerStep};
 pub mod layout;
 pub use layout::{
@@ -198,6 +198,10 @@ pub struct TouchControls {
     pub in_menu: bool,
     /// True when an inventory or container screen (`Screen::Inventory | Screen::Creative`) is open.
     pub in_inventory: bool,
+    /// True when a GUI is open over a live world (inventory, chat, pause or
+    /// options), as opposed to the title screen. Gameplay controls stay usable
+    /// there; on the title screen only menu-visible controls are shown.
+    pub in_game_gui: bool,
     /// True when `touch_ui::draw_goy_hud` renders GoyControl with `Ui::mobile` so `TouchControls::draw` skips duplicate boxy drawing.
     pub goy_rendered_by_ui: bool,
     pub hide_non_always_visible: bool,
@@ -251,6 +255,7 @@ impl Default for TouchControls {
             inventory_shift: false,
             in_menu: false,
             in_inventory: false,
+            in_game_gui: false,
             goy_rendered_by_ui: false,
             hide_non_always_visible: false,
             editor: None,
@@ -463,24 +468,55 @@ impl TouchControls {
         if !self.visible(c) {
             return false;
         }
-        if self.editor.is_some() || self.inventory_mode {
+        if self.editor.is_some() {
+            return true;
+        }
+        if self.settings.gesture_controls {
+            // Gesture Control hides the whole HUD; taps replace the buttons.
+            return false;
+        }
+        if self.inventory_mode {
             return true;
         }
         let p = self.placement(c);
         if in_menu {
-            if self.settings.overlay_show_controls_in_menus {
-                return p.visible_in_game || p.visible_in_menu;
-            }
+            // A control the player placed for gameplay stays usable while a GUI is
+            // open instead of silently vanishing (Sneak/Inventory are always kept
+            // during a full inventory screen).
             if self.in_inventory
                 && self.settings.control_style == ControlStyle::Mcpe
                 && matches!(c, Control::Sneak | Control::Inventory)
             {
                 return true;
             }
-            p.visible_in_menu
+            if self.in_game_gui {
+                p.visible_in_game || p.visible_in_menu
+            } else {
+                p.visible_in_menu
+            }
         } else {
             p.visible_in_game
         }
+    }
+    /// True when any on-screen control would be drawn while a GUI is open, so the
+    /// HUD layer must be composed on top of that GUI (inventory, chat, menus).
+    pub fn has_menu_visible_controls(&self) -> bool {
+        if self.settings.gesture_controls && self.editor.is_none() {
+            return false;
+        }
+        if !self.in_game_gui && self.editor.is_none() {
+            // The title screen keeps its clean look; only menu-visible controls show.
+            return self
+                .settings
+                .custom_buttons
+                .iter()
+                .enumerate()
+                .any(|(i, _)| self.custom_visible_for_state(i, true));
+        }
+        Control::ALL
+            .into_iter()
+            .any(|c| self.visible_for_state(c, true))
+            || self.has_menu_visible_custom()
     }
     pub fn visible(&self, c: Control) -> bool {
         if c == Control::Shield && !self.shield_available && self.editor.is_none() {
@@ -926,6 +962,19 @@ impl TouchControls {
                 .any(|(r, _)| matches!(r, Role::Move(_)));
             let joy_zone_supported = self.settings.control_style == ControlStyle::GoyControl
                 || self.settings.mode != Mode::Dpad;
+            if self.settings.gesture_controls
+                && self.editor.is_none()
+                && !self.in_menu
+                && control.is_none()
+                && !has_move
+            {
+                // Gesture Control: the movement half drags a hidden joystick, the
+                // other half aims, so the HUD can stay completely hidden.
+                let movement_side_is_right = self.settings.left_handed;
+                if (point[0] >= 0.5) == movement_side_is_right {
+                    control = Some(Control::Move);
+                }
+            }
             if control.is_none()
                 && !has_move
                 && joy_zone_supported
@@ -2379,6 +2428,10 @@ mod tests {
             assert!(!item_uses_on_tap(&id));
             assert!(projectile_crosshair(&id));
         }
+        for id in ["minecraft:spear", "minecraft:wooden_spear"] {
+            assert!(!item_uses_on_tap(id));
+            assert!(!projectile_crosshair(id));
+        }
         let mut t = TouchControls::default();
         t.settings.mode = Mode::Tap;
         assert!(!projectile_crosshair("minecraft:firework_rocket"));
@@ -3084,5 +3137,84 @@ mod tests {
         touch.update(2, [0.5, 0.5], false, false);
         assert!(!touch.poll_state().held(Button::LeftTrigger));
         touch.update(2, [0.5, 0.5], false, true);
+    }
+
+    #[test]
+    fn gesture_control_hides_the_hud_but_keeps_look_tap_and_walk() {
+        let mut touch = TouchControls {
+            settings: Settings::default(),
+            ..Default::default()
+        };
+        touch.viewport(1600, 900);
+        touch.in_game_gui = true;
+        assert!(touch.has_menu_visible_controls());
+        touch.settings.gesture_controls = true;
+        // No button is drawn, in game or in a GUI.
+        assert!(!touch.settings.crosshair());
+        assert!(!touch.has_menu_visible_controls());
+        for c in Control::ALL {
+            assert!(!touch.visible_for_state(c, false), "{c:?}");
+            assert!(!touch.visible_for_state(c, true), "{c:?}");
+        }
+        // The editor still shows everything so the layout can be repaired.
+        touch.open_editor();
+        assert!(touch.editor.is_some());
+        assert!(touch.has_menu_visible_controls());
+        touch.editor = None;
+
+        // A drag on the right half looks, a short tap there interacts.
+        touch.update(1, [0.75, 0.5], true, false);
+        let look = touch.update(1, [0.90, 0.5], false, false);
+        assert!(look[0].abs() > 0.0, "dragging the aim half must turn the camera");
+        touch.update(1, [0.90, 0.5], false, true);
+        touch.update(2, [0.75, 0.5], true, false);
+        touch.update(2, [0.75, 0.5], false, true);
+        assert_eq!(touch.take_tap(), Some(false));
+
+        // A drag on the movement half walks without a visible joystick.
+        touch.update(3, [0.2, 0.7], true, false);
+        touch.update(3, [0.2, 0.5], false, false);
+        let state = touch.poll_state();
+        assert!(state.left[1] > 0.0, "dragging up should walk forward");
+        touch.update(3, [0.2, 0.5], false, true);
+        assert_eq!(touch.poll_state().left, [0.0; 2]);
+    }
+
+    #[test]
+    fn a_drawer_trigger_toggles_its_whole_group() {
+        let mut touch = TouchControls {
+            settings: Settings::default_mcpe(),
+            ..Default::default()
+        };
+        touch.settings.custom_buttons.clear();
+        for (i, group) in [Some(0), Some(0), Some(1), None].into_iter().enumerate() {
+            let mut button = CustomButton::new("key.mouse.left".into(), i);
+            button.set_drawer_group(group);
+            touch.settings.custom_buttons.push(button);
+        }
+        let mut trigger = CustomButton::new("key.mouse.left".into(), 4);
+        trigger.key = "action:horizon.toggle_drawer:drawer_1".into();
+        touch.settings.custom_buttons.push(trigger);
+
+        // The members start visible; one tap closes the whole group.
+        touch.toggle_drawer_group("drawer_1");
+        assert!(touch.settings.custom_buttons[0].hidden);
+        assert!(touch.settings.custom_buttons[1].hidden);
+        assert!(!touch.settings.custom_buttons[2].hidden);
+        // The trigger button itself is not a member and stays usable.
+        assert!(!touch.settings.custom_buttons[4].hidden);
+        // A closed group opens as a whole, and closes again as a whole.
+        touch.toggle_drawer_group("drawer_1");
+        assert!(!touch.settings.custom_buttons[0].hidden);
+        assert!(!touch.settings.custom_buttons[1].hidden);
+        // A partially visible group closes rather than opening only some members.
+        touch.settings.custom_buttons[0].hidden = true;
+        touch.toggle_drawer_group("drawer_1");
+        assert!(touch.settings.custom_buttons[0].hidden);
+        assert!(touch.settings.custom_buttons[1].hidden);
+        // An unknown or empty group does nothing.
+        touch.toggle_drawer_group("drawer_5");
+        touch.toggle_drawer_group("");
+        assert!(touch.settings.custom_buttons[0].hidden);
     }
 }

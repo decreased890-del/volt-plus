@@ -713,6 +713,8 @@ pub struct PackPost {
     mipped: u16,
     /// Buffers whose mip chain matches their first level, this frame.
     mips_valid: u16,
+    /// Frames drawn since this pack was installed: the trace window's counter.
+    frames: u32,
     /// The downsampling pipeline of each format with mipmaps.
     down: HashMap<wgpu::TextureFormat, (wgpu::RenderPipeline, wgpu::BindGroupLayout)>,
     /// The per-draw uniforms of gbuffers programs.
@@ -2745,6 +2747,7 @@ impl PackPost {
             shadow_comp,
             mipped,
             mips_valid: 0,
+            frames: 0,
             down,
             draws,
             block_ids,
@@ -3778,9 +3781,58 @@ impl PackPost {
             }
             return;
         }
+        // Free the old targets before making the new ones: a pack with large buffers cannot
+        // hold both sets at once on a card it otherwise fits (the set made at the menu's size
+        // and the world's, at a world load), and the driver then kills the process instead of
+        // failing the allocation. The bind groups hold the old views too, and the GPU may still
+        // be using them, so wait for it; a resize is rare.
+        if self.targets.take().is_some() {
+            self.forget_groups();
+            // Give the GPU a moment to let go of the old views rather than waiting on it for as
+            // long as it takes: this runs on the render thread, and a wait that never returns is
+            // a frozen picture, not a slower frame. Anything still in flight is kept alive by
+            // wgpu regardless, so a timeout only delays the free, it does not corrupt the frame.
+            let _ = device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_millis(250)),
+            });
+        }
         let sizes: [[u32; 2]; BUFFERS] =
             std::array::from_fn(|i| self.sizes[i].map_or(size, |s| s.resolve(size)));
         let full_chain = |size: [u32; 2]| 32 - size[0].max(size[1]).max(1).leading_zeros();
+        // What this pack asks of the phone, in the log: a pack the device cannot hold is a
+        // driver abort with no error anywhere, so the numbers have to be there to read after.
+        {
+            let mut bytes = 0u64;
+            for i in 0..BUFFERS {
+                if self.used & 1 << i == 0 {
+                    continue;
+                }
+                let levels = if self.mipped & 1 << i != 0 {
+                    full_chain(sizes[i])
+                } else {
+                    1
+                };
+                let texel = u64::from(self.formats[i].block_copy_size(None).unwrap_or(4));
+                let [w, h] = sizes[i].map(u64::from);
+                let one: u64 = (0..levels)
+                    .map(|l| (w >> l).max(1) * (h >> l).max(1) * texel)
+                    .sum();
+                // Both sides of each buffer (`sides`), and the whole mip chain.
+                bytes += one * 2;
+            }
+            let limits = device.limits();
+            log::info!(
+                "shader pack targets: {:.1} MiB at {}x{}, device limits: texture {}, storage buffers {}, color attachments {}, attachment bytes {}",
+                bytes as f64 / (1024.0 * 1024.0),
+                size[0],
+                size[1],
+                limits.max_texture_dimension_2d,
+                limits.max_storage_buffers_per_shader_stage,
+                limits.max_color_attachments,
+                limits.max_color_attachment_bytes_per_sample,
+            );
+        }
         let texture_sized = |label: &str, format, usage, levels, size: [u32; 2]| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -4207,7 +4259,14 @@ impl PackPost {
         if self.failed {
             return;
         }
+        // The first frames after a pack is installed are the ones a driver can wedge on, and
+        // the frame has to be cut into passes for a hang to name one: the breadcrumb is open
+        // for those frames and closed after them, because every mark is a file write.
+        let traced = self.frames < 3;
+        self.frames = self.frames.saturating_add(1);
+        crate::crash::trace_window(traced);
         let run_checks = super::GpuChecks::push(device);
+        crate::crash::trace("pack:resize");
         self.resize(device, size);
         if self.failed {
             let _ = run_checks.pop();
@@ -4269,6 +4328,7 @@ impl PackPost {
             self.gpu.clear,
             &mut self.zeros,
         );
+        crate::crash::trace("pack:shadow");
         self.run_shadow(device, queue, encoder, terrain, frame);
         if let Some(targets) = &mut self.targets
             && !targets.cleared
@@ -4289,6 +4349,7 @@ impl PackPost {
                     store: wgpu::StoreOp::Store,
                 };
                 for side in sides {
+                    crate::crash::trace("pack:clear-init");
                     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                         label: Some("Shader pack initial buffer clear"),
                         color_attachments: &[attach(side, op)],
@@ -4319,6 +4380,7 @@ impl PackPost {
 
         if !self.shadow_cleared {
             self.shadow_cleared = true;
+            crate::crash::trace("pack:shadow-standin");
             encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Shader pack shadow stand-in"),
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -4379,6 +4441,7 @@ impl PackPost {
             if !attachments.iter().any(Option::is_some) {
                 continue;
             }
+            crate::crash::trace("pack:clear");
             encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Shader pack clear"),
                 color_attachments: &attachments,
@@ -4413,6 +4476,7 @@ impl PackPost {
                 }
             }
             if attachments.iter().any(Option::is_some) || self.blit_depth {
+                crate::crash::trace("pack:world");
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("Shader pack world"),
                     color_attachments: &attachments,
@@ -4455,10 +4519,12 @@ impl PackPost {
         for pass in &mut passes {
             if !terrain_drawn && pass.group != Group::Prepare {
                 terrain_drawn = true;
+                crate::crash::trace("pack:opaque");
                 self.draw_opaque(device, queue, encoder, size, frame, terrain);
             }
             if !water_drawn && matches!(pass.group, Group::Composite | Group::Final) {
                 water_drawn = true;
+                crate::crash::trace("pack:translucent");
                 self.draw_translucent(device, queue, encoder, size, terrain);
             }
             if pass.group == Group::Deferred && !seen.0 {
@@ -4471,6 +4537,7 @@ impl PackPost {
             }
             let mut compute = std::mem::take(&mut pass.compute);
             for c in &mut compute {
+                crate::crash::trace("pack:dispatch");
                 self.dispatch(device, queue, encoder, c, size);
             }
             pass.compute = compute;
@@ -4539,6 +4606,7 @@ impl PackPost {
                 }
             }
             if attachments.iter().any(Option::is_some) {
+                crate::crash::trace(&format!("pack:pass {}", pass.name));
                 let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some(&pass.name),
                     color_attachments: &attachments,
@@ -4566,6 +4634,7 @@ impl PackPost {
                 rp.draw(0..6, 0..1);
             }
             if needs_upscale {
+                crate::crash::trace("pack:final");
                 let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("Shader pack final upscale"),
                     color_attachments: &[attach(screen, overwrite)],
@@ -4605,6 +4674,7 @@ impl PackPost {
                     },
                 ],
             });
+            crate::crash::trace("pack:colortex0");
             let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Shader pack colortex0"),
                 color_attachments: &[attach(screen, overwrite)],

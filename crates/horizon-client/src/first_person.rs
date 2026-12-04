@@ -1339,6 +1339,35 @@ mod item_pose_tests {
         );
     }
     #[test]
+    fn charging_a_spear_has_its_own_pose() {
+        let kinetic = crate::spear::Kinetic::of("minecraft:iron_spear").unwrap();
+        let swing = item_pose(false, 0.0, 0.0, ItemPose::Swing);
+        let early = item_pose(
+            false,
+            0.0,
+            0.0,
+            ItemPose::Spear {
+                kinetic,
+                time_held: 0.0,
+                ticks_since_hit: f32::MAX,
+            },
+        );
+        let raised = item_pose(
+            false,
+            0.0,
+            0.0,
+            ItemPose::Spear {
+                kinetic,
+                time_held: 12.0,
+                ticks_since_hit: f32::MAX,
+            },
+        );
+        assert_ne!(swing, early);
+        assert_ne!(early, raised, "the spear must raise as the charge builds");
+        assert!(raised.to_cols_array().iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
     fn charged_crossbow_is_aimed_while_idle() {
         assert_ne!(
             item_pose(

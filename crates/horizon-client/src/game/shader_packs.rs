@@ -14,6 +14,18 @@ use super::{Dim, Game};
 use horizon_client::gfx::pack_draw::EntitySpan;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+#[cfg(any(target_os = "android", test))]
+use std::time::Duration;
+
+#[cfg(any(target_os = "android", test))]
+const SHADER_GUARD_FRAMES: u32 = 120;
+#[cfg(any(target_os = "android", test))]
+const SHADER_GUARD_MIN_TIME: Duration = Duration::from_secs(10);
+
+#[cfg(any(target_os = "android", test))]
+fn shader_guard_window_elapsed(rendered_frames: u32, elapsed: Duration) -> bool {
+    rendered_frames >= SHADER_GUARD_FRAMES && elapsed >= SHADER_GUARD_MIN_TIME
+}
 
 /// The values the player chose for pack `name`'s options (`shaderpacks/<name>.txt`).
 fn chosen_shader_options(name: &str) -> BTreeMap<String, String> {
@@ -180,6 +192,25 @@ pub fn pending_shader_pack_status() -> Option<String> {
     ))
 }
 
+/// The programs a pack cannot do without, of those its build left out (`notes`, as `PackPost`'s
+/// build writes them: "gbuffers_terrain: skipped: ..." or "final: ...; skipped"): the world's
+/// terrain and the passes that make the final image. On OpenGL ES these are what the GPU refuses
+/// (the terrain reads its vertices from 6 storage buffers where GLES allows 4; GLSL ES has no
+/// `noperspective`), and the pack then draws its other programs over a world that is not its
+/// own: black leaves and held items, a plain world under a pack that says it is running.
+fn pack_unfit_on_gl(notes: &[String]) -> Option<&'static str> {
+    const NEEDED: [&str; 3] = ["gbuffers_terrain", "composite", "final"];
+    NEEDED.into_iter().find(|program| {
+        let prefix = format!("{program}: ");
+        notes
+            .iter()
+            .any(|note| note.starts_with(&prefix) && note.contains("skipped"))
+    })
+}
+
+/// The packs already held back on OpenGL ES in this run: each is said once.
+static SAID_UNFIT_ON_GL: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
 fn clear_pending_shader_job() {
     SHADER_JOB_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     if let Ok(mut slot) = PENDING_SHADER_JOB.lock() {
@@ -266,11 +297,22 @@ impl Game<'_> {
                     started_ids.elapsed().as_millis()
                 );
                 let mut active = false;
+                let mut built_notes: Vec<String> = Vec::new();
+                self.note_shader_stage("install");
                 if let Some(renderer) = &mut self.renderer {
-                    if let Some((programs, notes)) =
+                    // A pack's programs are not the game's own: whatever building them
+                    // does, it must not end the run. On a panic the pack stays inactive
+                    // and the fallback below takes over.
+                    let installed = horizon_client::crash::contain(|| {
                         renderer.set_shader_pack(dimension, Some(prepared.post), &table)
-                    {
-                        for note in notes {
+                    });
+                    if let Err(panic) = &installed {
+                        log::warn!(
+                            "shader pack {name}: installing its programs panicked: {panic}"
+                        );
+                    }
+                    if let Ok(Some((programs, notes))) = installed {
+                        for note in &notes {
                             log::warn!("shader pack {name}: {note}");
                         }
                         log::info!(
@@ -280,8 +322,14 @@ impl Game<'_> {
                             programs.join(" "),
                             started.elapsed().as_millis()
                         );
+                        built_notes = notes;
                     }
                     active = renderer.has_active_shader_pack();
+                }
+                if active && self.hold_pack_unfit_on_gl(&name, dimension, &built_notes) {
+                    // The pack stays picked; this dimension runs without it (no fallback shader
+                    // either: the world is the engine's own, as if no pack were picked).
+                    return;
                 }
                 if active {
                     self.pack_ids = Some(PackIds {
@@ -327,9 +375,127 @@ impl Game<'_> {
         }
     }
 
+    /// Records how far the launch got, so a process death still leaves the launcher
+    /// a stage to report (and the player a hint about what happened).
+    fn note_shader_stage(&self, stage: &str) {
+        if let Some(home) = Self::options_path().parent() {
+            horizon_client::shader_guard::stage(home, stage);
+        }
+    }
+
+    /// Compatibility mode: keep the selected pack in settings but render with the
+    /// engine's own pipelines. No pack program is compiled, installed or submitted.
+    fn use_safe_shader_fallback(&mut self, name: &str, dimension: i32) {
+        self.use_shader_fallback(
+            name,
+            dimension,
+            format!(
+                "{name}: Mobile Shader Compatibility is on, so the safe renderer is used instead of the pack's GPU programs (turn it off in Launcher > Settings to load them)."
+            ),
+        );
+    }
+
+    /// On OpenGL ES, a pack whose terrain, composite or final program the GPU refused
+    /// (`pack_unfit_on_gl`) does not run: the world stays the engine's own in this dimension, the
+    /// pack stays picked so it runs again on Vulkan, and the chat says why once per pack.
+    /// Returns whether it was held back.
+    fn hold_pack_unfit_on_gl(&mut self, name: &str, dimension: i32, notes: &[String]) -> bool {
+        let gl = self
+            .renderer
+            .as_ref()
+            .is_some_and(|renderer| renderer.is_gl_backend());
+        let Some(program) = gl.then(|| pack_unfit_on_gl(notes)).flatten() else {
+            return false;
+        };
+        log::warn!(
+            "shader pack {name}: not run on OpenGL ES ({program} could not be made); it stays picked"
+        );
+        self.pack_ids = None;
+        // The pack never ran, so this launch is not one to blame it for: the marker clears as
+        // it does for the other fallbacks (a driver death is the only thing that keeps it).
+        self.native_shaders.guard_frame_eligible = true;
+        if let Some(renderer) = &mut self.renderer {
+            // Marked loaded without a pack: this dimension is not built again.
+            renderer.set_shader_pack(dimension, None, &[]);
+        }
+        let first = {
+            let mut said = SAID_UNFIT_ON_GL
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let first = !said.iter().any(|n| n == name);
+            if first {
+                said.push(name.to_owned());
+            }
+            first
+        };
+        if first {
+            self.system_message(Text::colored(
+                format!(
+                    "{name} can't draw the world on OpenGL ES, so it is off for now. It stays picked and runs on Vulkan (Rendering backend, in the launcher's settings)."
+                ),
+                0xFFAA00,
+            ));
+        }
+        true
+    }
+
+    /// The one place that runs the engine's pipelines instead of a pack's; `message`
+    /// is shown once per pack, so switching packs in a dimension still explains why.
+    fn use_shader_fallback(&mut self, name: &str, dimension: i32, message: String) {
+        let announce = self.native_shaders.fallback_name.as_deref() != Some(name);
+        let already = self.native_shaders.fallback_dim == Some(dimension)
+            && self.native_shaders.fallback_name.as_deref() == Some(name);
+        if already {
+            return;
+        }
+        self.pack_ids = None;
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_shader_pack(dimension, None, &[]);
+        }
+        self.native_shaders.fallback_dim = Some(dimension);
+        self.native_shaders.fallback_name = Some(name.to_owned());
+        if announce {
+            self.system_message(Text::colored(message, 0xFFAA33));
+        }
+    }
+
+    /// Clears the crash marker only after the selected pack or safe fallback has
+    /// survived its initial window of successfully presented frames.
+    #[cfg(target_os = "android")]
+    fn finish_shader_launch(&self) {
+        // Keep the marker through real, successfully presented frames, and for a
+        // minimum wall-clock window. Counting shader-input updates before the GPU
+        // submits the first frame can clear this marker just before a driver crash.
+        let elapsed = self
+            .native_shaders
+            .guard_started
+            .map_or(Duration::ZERO, |started| started.elapsed());
+        if !shader_guard_window_elapsed(self.native_shaders.guard_rendered_frames, elapsed) {
+            return;
+        }
+        if let Some(home) = Self::options_path().parent() {
+            horizon_client::shader_guard::clear_pending(home);
+        }
+    }
+
+    /// Called only after `Renderer::render` reports that the frame reached the surface.
+    #[cfg(target_os = "android")]
+    pub(super) fn shader_launch_frame_rendered(&mut self) {
+        if !self.native_shaders.guard_frame_eligible {
+            return;
+        }
+        self.native_shaders.guard_rendered_frames =
+            self.native_shaders.guard_rendered_frames.saturating_add(1);
+        self.native_shaders
+            .guard_started
+            .get_or_insert_with(std::time::Instant::now);
+        self.finish_shader_launch();
+    }
+
     /// Loads the pack for the current dimension when it changed, and returns this frame's
     /// inputs to the pack's uniforms.
     pub(super) fn shader_pack_inputs(&mut self, camera: glam::DVec3, partial: f32) -> PackInputs {
+        self.native_shaders.guard_frame_eligible = false;
         // A `shaders/` pack lights the faces itself unless `oldLighting=true`: sections mesh
         // without the game's face shading (the pack loaded or dropped below shows next frame).
         let pack_lighting = self.pack_ids.as_ref().is_some_and(|ids| !ids.old_lighting);
@@ -345,8 +511,30 @@ impl Game<'_> {
             active_pack(&self.settings.horizon.shader_pack, &self.settings.mods)
         };
         if self.native_shaders.picked != picked {
-            // Another pack, or none: drop what ran.
+            // Changing the pick while the game runs is the player asking for it, so a
+            // pack that a crash turned off gets its chance again (the in-game Shader
+            // Packs screen lands here; a launch does not, its pick starts empty).
+            if cfg!(target_os = "android")
+                && !self.native_shaders.picked.is_empty()
+                && let Some(home) = Self::options_path().parent()
+            {
+                horizon_client::shader_guard::unblock(home, picked);
+            }
+            // Another pack, or none: drop what ran. Arm recovery here too, because
+            // players can change packs from the in-game Shader Packs screen.
             self.native_shaders = super::native_shaders::NativeShaders::picking(picked);
+            if cfg!(target_os = "android") {
+                let options = Self::options_path();
+                if let Some(home) = options.parent() {
+                    horizon_client::shader_guard::mark_pending(home, picked);
+                    // The renderer says which pass it is in while the pack's first frames run:
+                    // that breadcrumb is the only thing that survives a GPU hang.
+                    horizon_client::shader_guard::configure_trace(home);
+                    horizon_client::crash::install_trace_sink(
+                        horizon_client::shader_guard::trace_stage,
+                    );
+                }
+            }
             self.pack_ids = None;
             clear_pending_shader_job();
             if let Some(renderer) = &mut self.renderer {
@@ -356,15 +544,44 @@ impl Game<'_> {
         if picked.is_empty() {
             return PackInputs::default();
         }
-        if picked == super::native_shaders::VOLT_SHADERS_PICKED {
+        let name = picked.to_owned();
+        let dimension = match self.dim {
+            Dim::Overworld => 0,
+            Dim::Nether => -1,
+            Dim::End => 1,
+        };
+        // A pack that closed the game once is not tried again behind the player's back:
+        // it would only close it again. Picking it again (Launcher > Shaders, the pack
+        // screen) unblocks it, so a fix or another pack can still be tried.
+        if cfg!(target_os = "android")
+            && Self::options_path()
+                .parent()
+                .is_some_and(|home| horizon_client::shader_guard::is_blocked(home, &name))
+        {
+            self.note_shader_stage("compat");
+            self.use_shader_fallback(
+                &name,
+                dimension,
+                format!(
+                    "{name} closed the game before, so it is off for safety. Pick it again in Launcher > Shaders (or another pack) to try it once more."
+                ),
+            );
+            self.native_shaders.guard_frame_eligible = true;
+            return PackInputs::default();
+        }
+        if cfg!(target_os = "android") && horizon_client::android_runtime::shader_compat() {
+            // Mobile Shader Compatibility builds *no* shader pipeline at all. Even a
+            // light pack's programs can take a driver down during pipeline creation,
+            // and a crash there cannot be recovered, so the game keeps the vanilla
+            // renderer and only remembers the pack the player selected.
+            self.note_shader_stage("compat");
+            self.use_safe_shader_fallback(&name, dimension);
+            self.native_shaders.guard_frame_eligible = true;
+        } else if picked == super::native_shaders::VOLT_SHADERS_PICKED {
+            self.note_shader_stage("volt");
             self.tick_volt_shaders();
+            self.native_shaders.guard_frame_eligible = true;
         } else {
-            let name = picked.to_owned();
-            let dimension = match self.dim {
-                Dim::Overworld => 0,
-                Dim::Nether => -1,
-                Dim::End => 1,
-            };
             let mut path = Self::shader_packs_dir().join(&name);
             if !path.exists() {
                 if let Some(bytes) = horizon_shader_api::build_builtin_hshader_bytes(&name) {
@@ -383,7 +600,9 @@ impl Game<'_> {
             }
             if horizon_shader_api::package::is_pack(&path) {
                 // One of Horizon's own packs (game/native_shaders.rs).
+                self.note_shader_stage("native");
                 self.tick_native_shader_pack(&path);
+                self.native_shaders.guard_frame_eligible = true;
             } else if self.native_shaders.fallback_dim != Some(dimension)
                 && self
                     .renderer
@@ -399,6 +618,7 @@ impl Game<'_> {
                             .as_ref()
                             .is_some_and(|j| j.name == name && j.dimension == dimension);
                         if !matches_job {
+                            self.note_shader_stage("compile");
                             let renderer = self.renderer.as_mut().unwrap();
                             let mut macros = Macros::standard();
                             renderer.define_pack_macros(&mut macros);
@@ -478,6 +698,7 @@ impl Game<'_> {
                                     started_ids.elapsed().as_millis()
                                 );
                                 if let Some(renderer) = &self.renderer {
+                                    self.note_shader_stage("pipelines");
                                     let ctx = renderer.shader_pack_build_context();
                                     let build_gpu = move || {
                                         let built = ctx.build(prepared.post, &table);
@@ -537,11 +758,25 @@ impl Game<'_> {
                         match gpu_res {
                             Ok(built_pack) => {
                                 let mut active = false;
+                                let mut built_notes: Vec<String> = Vec::new();
+                                self.note_shader_stage("install");
                                 if let Some(renderer) = &mut self.renderer {
-                                    if let Some((programs, notes)) = renderer
-                                        .install_built_shader_pack(dimension, Some(built_pack.built))
-                                    {
-                                        for note in notes {
+                                    // Same as the synchronous path: a panic here is the
+                                    // pack's, not the game's, so it falls back instead of
+                                    // ending the run.
+                                    let installed = horizon_client::crash::contain(|| {
+                                        renderer.install_built_shader_pack(
+                                            dimension,
+                                            Some(built_pack.built),
+                                        )
+                                    });
+                                    if let Err(panic) = &installed {
+                                        log::warn!(
+                                            "shader pack {name}: installing its programs panicked: {panic}"
+                                        );
+                                    }
+                                    if let Ok(Some((programs, notes))) = installed {
+                                        for note in &notes {
                                             log::warn!("shader pack {name}: {note}");
                                         }
                                         log::info!(
@@ -551,8 +786,14 @@ impl Game<'_> {
                                             programs.join(" "),
                                             started.elapsed().as_millis()
                                         );
+                                        built_notes = notes;
                                     }
                                     active = renderer.has_active_shader_pack();
+                                }
+                                if active && self.hold_pack_unfit_on_gl(&name, dimension, &built_notes) {
+                                    // Held back on OpenGL ES: the pack stays picked and this
+                                    // dimension draws the engine's own world.
+                                    return PackInputs::default();
                                 }
                                 if active {
                                     self.pack_ids = Some(PackIds {
@@ -578,6 +819,7 @@ impl Game<'_> {
                         }
                     }
                 } else {
+                    self.note_shader_stage("compile");
                     let started = std::time::Instant::now();
                     let (macros, inputs) = {
                         let renderer = self.renderer.as_mut().unwrap();
@@ -594,6 +836,12 @@ impl Game<'_> {
                     self.apply_prepared_shader_pack(&name, dimension, started, loaded);
                 }
             }
+            self.native_shaders.guard_frame_eligible |= cfg!(target_os = "android")
+                && (self.native_shaders.fallback_dim == Some(dimension)
+                    || self
+                        .renderer
+                        .as_ref()
+                        .is_some_and(|renderer| renderer.has_active_shader_pack()));
         }
         let lerp = |(old, new): (f32, f32)| old + (new - old) * partial;
         let at = camera.floor().as_ivec3();
@@ -979,5 +1227,19 @@ mod native_pack_tests {
         assert_eq!(active_pack("golden_hour", &mods), "golden_hour");
         mods.installed[0].native = None;
         assert_eq!(active_pack(owned, &mods), owned);
+    }
+}
+
+#[cfg(test)]
+mod shader_launch_guard_tests {
+    use super::shader_guard_window_elapsed;
+    use std::time::Duration;
+
+    #[test]
+    fn shader_guard_waits_for_presented_frames_and_a_stability_window() {
+        assert!(!shader_guard_window_elapsed(10_000, Duration::from_secs(1)));
+        assert!(!shader_guard_window_elapsed(119, Duration::from_secs(10)));
+        assert!(!shader_guard_window_elapsed(120, Duration::from_millis(9_999)));
+        assert!(shader_guard_window_elapsed(120, Duration::from_secs(10)));
     }
 }

@@ -43,6 +43,9 @@ pollster = "0.4"
 bytemuck = { version = "1.24", features = ["derive"] }
 glam = "0.30"
 png = "0.18"
+# Nexora's clips are frame sequences (`nexora::frames`): JPEG frames the launcher
+# tool bakes from the videos (tools/nexora_assets.py), decoded a few ahead on a worker.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 sha2 = "0.10.9"
 # Server resource packs are checked and cached by their SHA-1, as vanilla does.
 sha1 = "0.10"

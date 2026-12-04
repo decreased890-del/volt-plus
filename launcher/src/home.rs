@@ -255,12 +255,26 @@ impl Launcher {
             }
         }
         let folder = self.selected_instance().map(|i| i.home.clone());
+        // "Launch with Nexora" beside Play: on, Play starts the game as Nexora.
+        let nexora_on = self.settings.launch_with_nexora;
+        let nexora = action("home-nexora", if nexora_on { Action::Raised } else { Action::Quiet }, &t)
+            .child(label(format!(
+                "{}: {}",
+                tr("Nexora"),
+                tr(if nexora_on { "ON" } else { "OFF" })
+            )))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.settings.launch_with_nexora = !this.settings.launch_with_nexora;
+                this.settings.save();
+                cx.notify();
+            }));
         div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(10.))
             .child(play)
+            .child(nexora)
             // Horizon's versions don't apply to a Java instance.
             .children((!java).then(|| self.picker(cx)))
             .child(

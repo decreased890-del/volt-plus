@@ -33,6 +33,8 @@ pub(super) struct StartupMenu {
     pub(super) frame_graph: horizon_client::perf_overlay::FrameGraph,
     pub(super) last_frame: Option<Instant>,
     title: Option<Title>,
+    #[cfg(target_os = "android")]
+    nexora: Option<horizon_client::nexora::title::State>,
     options: OptionsUi,
     options_open: bool,
     /// The credits from Credits & Attribution, and their last frame.
@@ -150,7 +152,8 @@ impl StartupMenu {
             let mut title = Title::new(
                 std::env::current_dir().unwrap_or_default().join("saves"),
                 &self.root,
-            );
+            )
+            .when_nexora();
             title.last_server = settings.file.string("lastServer");
             title.skip_multiplayer_warning = settings.file.bool("skipMultiplayerWarning");
             // Gui.addInitialScreens: the accessibility onboarding comes first.
@@ -183,6 +186,10 @@ impl StartupMenu {
         #[cfg(target_os = "android")]
         {
             self.audio = None;
+            if let Some(mut state) = self.nexora.take() {
+                state.audio_handoff();
+                game.nexora = Some(state);
+            }
             game.music = std::mem::take(&mut self.music);
         }
         game.frame_graph = std::mem::take(&mut self.frame_graph);
@@ -1402,6 +1409,14 @@ impl Loading {
         event_loop: &dyn EventLoopCtl,
         event: WindowEvent,
     ) -> Result<()> {
+        // Do not allow a tap intended for the loading screen to activate a
+        // hidden title button while the reveal is playing.
+        #[cfg(target_os = "android")]
+        if self.menu.nexora.as_ref().is_some_and(|state| !matches!(state.phase, horizon_client::nexora::title::Phase::Title)) {
+            if matches!(&event, WindowEvent::MouseInput { .. } | WindowEvent::Touch(_) | WindowEvent::KeyboardInput { .. }) {
+                return Ok(());
+            }
+        }
         #[cfg(target_os = "android")]
         match &event {
             WindowEvent::Touch(_) => crate::touch_input(true),
@@ -2612,8 +2627,12 @@ impl Loading {
         let Some(gui) = &self.gui else {
             // The pack's screens do not exist yet: the boot screen holds the
             // window, the wordmark and the console's lines while they load.
-            let logs = horizon_client::logging::recent_lines();
-            horizon_client::ui_theme::draw_boot(&self.boot, batch, &logs);
+            if horizon_client::nexora::enabled() && horizon_client::nexora::loading::available() {
+                horizon_client::nexora::loading::draw(batch, &self.boot, self.progress.fraction());
+            } else {
+                let logs = horizon_client::logging::recent_lines();
+                horizon_client::ui_theme::draw_boot(&self.boot, batch, &logs);
+            }
             return;
         };
         #[cfg(target_os = "android")]
@@ -2646,28 +2665,67 @@ impl Loading {
             && self.menu.controls.editor.is_none();
         #[cfg(not(target_os = "android"))]
         let android_boot_loading = false;
+        // The GLES startup menu can remain active until a world is opened.
+        // Keep the existing video player (and audio clock) across every
+        // title-owned menu, including Options, rather than recreating it.
+        #[cfg(target_os = "android")]
+        let show_title = {
+            let title = self.menu.title.as_ref();
+            let main = !self.menu.options_open && self.menu.win.is_none() && title.is_some_and(|t| t.is_main());
+            let has_video = self.menu.pending.is_none() && !android_boot_loading
+                && title.is_some_and(|t| t.nexora)
+                && (self.menu.nexora.is_some() || main);
+            if has_video {
+                batch.nexora_menu_background = true;
+                let name = self.options.as_ref().map_or_else(|| "Player".to_owned(), |o| o.player_name());
+                let state = self.menu.nexora.get_or_insert_with(horizon_client::nexora::title::State::new);
+                state.draw(batch, &gui.atlas, self.menu.cursor, &name, main);
+                let requests = state.requests().to_vec();
+                state.clear_requests();
+                horizon_client::nexora::title::apply(&requests, self.menu.audio.as_mut(), &mut state.voices);
+                matches!(state.phase, horizon_client::nexora::title::Phase::Title)
+            } else {
+                // A world launch is a different screen, not another title menu.
+                if self.menu.pending.is_some() {
+                    if let Some(mut state) = self.menu.nexora.take() {
+                        state.leave();
+                        let requests = state.requests().to_vec();
+                        horizon_client::nexora::title::apply(&requests, self.menu.audio.as_mut(), &mut state.voices);
+                    }
+                }
+                true
+            }
+        };
+        #[cfg(not(target_os = "android"))]
+        let show_title = true;
         if self.menu.pending.is_some() || android_boot_loading {
-            horizon_client::level_loading::draw_loading_overlay(
-                batch,
-                &gui.atlas,
-                if cfg!(target_os = "android")
-                    && self
-                        .renderer
-                        .as_ref()
-                        .is_some_and(|r| r.info.backend == wgpu::Backend::Gl)
-                    && matches!(self.loaded, Some(Ok(_)))
-                {
-                    "Preparing world graphics"
-                } else {
-                    self.progress.line()
-                },
-                if android_boot_loading && self.loaded.is_none() {
-                    (self.progress.fraction() * (9.0 / 5.0)).clamp(0.0, 1.0)
-                } else {
-                    self.progress.fraction()
-                },
-                self.settings.file.bool("darkMojangStudiosBackground"),
-            );
+            let fraction = if android_boot_loading && self.loaded.is_none() {
+                (self.progress.fraction() * (9.0 / 5.0)).clamp(0.0, 1.0)
+            } else {
+                self.progress.fraction()
+            };
+            if horizon_client::nexora::enabled() && horizon_client::nexora::loading::available() {
+                // Nexora's loading screen: its picture, the bar filling to 100 %.
+                horizon_client::nexora::loading::draw(batch, &gui.atlas, fraction);
+            } else {
+                horizon_client::level_loading::draw_loading_overlay(
+                    batch,
+                    &gui.atlas,
+                    if cfg!(target_os = "android")
+                        && self
+                            .renderer
+                            .as_ref()
+                            .is_some_and(|r| r.info.backend == wgpu::Backend::Gl)
+                            && matches!(self.loaded, Some(Ok(_)))
+                    {
+                        "Preparing world graphics"
+                    } else {
+                        self.progress.line()
+                    },
+                    fraction,
+                    self.settings.file.bool("darkMojangStudiosBackground"),
+                );
+            }
         } else if let Some((win, frame)) = &mut self.menu.win {
             let now = Instant::now();
             // 20 ticks a second: the startup menu runs no tick rate.
@@ -2683,6 +2741,7 @@ impl Loading {
                 .options
                 .draw(&self.settings, batch, &gui.atlas, self.menu.cursor);
         } else if let Some(title) = &mut self.menu.title {
+            if !show_title { return; }
             title.poll_backup();
             if std::mem::take(&mut title.onboarding_finished) {
                 // Options.onboardingAccessibilityFinished.
@@ -2756,7 +2815,9 @@ impl Loading {
             self.menu
                 .touch
                 .sync_viewport_cursor(&mut self.menu.cursor, [batch.width, batch.height]);
-            if self.menu.touch.virtual_mouse || crate::keyboard_mouse_input() {
+            if self.menu.controls.settings.virtual_mouse_enabled
+                && (self.menu.touch.virtual_mouse || crate::keyboard_mouse_input())
+            {
                 horizon_client::touch_ui::draw_pointer_styled(
                     batch,
                     &gui.atlas,

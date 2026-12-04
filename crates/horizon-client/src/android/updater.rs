@@ -11,10 +11,10 @@ use std::{
 };
 
 pub const CURRENT_VERSION: &str = "1.1.2";
-pub const REPO: &str = "entitybrian69-bit/volt-plus";
-pub const OWNER_GITHUB_URL: &str = "https://github.com/entitybrian69-bit";
-pub const WEBSITE_DOWNLOADS_URL: &str = "https://entitybrian69-bit.github.io/volt-plus/#downloads";
-pub const WEBSITE_MANIFEST_URL: &str = "https://entitybrian69-bit.github.io/volt-plus/latest-release.json";
+pub const REPO: &str = "decreased890-del/volt-plus";
+pub const OWNER_GITHUB_URL: &str = "https://github.com/decreased890-del";
+pub const WEBSITE_DOWNLOADS_URL: &str = "https://decreased890-del.github.io/volt-plus/#downloads";
+pub const WEBSITE_MANIFEST_URL: &str = "https://decreased890-del.github.io/volt-plus/latest-release.json";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ReleaseInfo {
@@ -612,7 +612,7 @@ pub fn download_and_install_in_background(info: ReleaseInfo, home: PathBuf) {
         .clone()
         .filter(|u| {
             u.starts_with(&format!("https://github.com/{REPO}/"))
-                || u.starts_with("https://entitybrian69-bit.github.io/volt-plus/")
+                || u.starts_with("https://decreased890-del.github.io/volt-plus/")
         })
         .unwrap_or_else(|| WEBSITE_DOWNLOADS_URL.to_owned());
 
@@ -622,7 +622,7 @@ pub fn download_and_install_in_background(info: ReleaseInfo, home: PathBuf) {
         set_status(UpdateStatus::Dismissed);
     } else {
         set_status(UpdateStatus::Error(
-            "Could not open browser for update. Visit entitybrian69-bit.github.io/volt-plus".into(),
+            "Could not open browser for update. Visit decreased890-del.github.io/volt-plus".into(),
         ));
     }
 }
@@ -633,7 +633,7 @@ pub fn trigger_install(_apk_path: &Path) {
         .and_then(|info| info.download_url)
         .filter(|u| {
             u.starts_with(&format!("https://github.com/{REPO}/"))
-                || u.starts_with("https://entitybrian69-bit.github.io/volt-plus/")
+                || u.starts_with("https://decreased890-del.github.io/volt-plus/")
         })
         .unwrap_or_else(|| WEBSITE_DOWNLOADS_URL.to_owned());
 
@@ -642,7 +642,7 @@ pub fn trigger_install(_apk_path: &Path) {
         set_status(UpdateStatus::Dismissed);
     } else {
         set_status(UpdateStatus::Error(
-            "Could not open browser for update. Visit entitybrian69-bit.github.io/volt-plus".into(),
+            "Could not open browser for update. Visit decreased890-del.github.io/volt-plus".into(),
         ));
     }
 }
@@ -696,7 +696,7 @@ mod tests {
         assert_eq!(info.asset_name, "Volt-Plus-arm64-v8a.apk");
         assert_eq!(
             info.download_url.as_deref(),
-            Some("https://github.com/entitybrian69-bit/volt-plus/releases/download/v1.2/Volt-Plus-arm64-v8a.apk")
+            Some("https://github.com/decreased890-del/volt-plus/releases/download/v1.2/Volt-Plus-arm64-v8a.apk")
         );
         assert!(parse_pages_manifest_json(&val, "1.2", &abis, false).is_none());
         assert!(parse_pages_manifest_json(&val, "1.0", &abis, true).is_none());
