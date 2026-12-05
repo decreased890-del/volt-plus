@@ -1,7 +1,7 @@
 name: Volt control input tests
 on:
   push:
-    branches: [arena/e973ac10-volt-plus]
+    branches: [arena/e973ac10-volt-plus, arena/4f3fecca-volt-plus]
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +19,10 @@ jobs:
         run: |
           set -o pipefail
           cargo test -p horizon-client-input --lib java_ 2>&1 | tee "$RUNNER_TEMP/control-tests.log"
+      - name: Run touch control tests
+        run: |
+          set -o pipefail
+          cargo test -p horizon-client-render --lib touch 2>&1 | tee "$RUNNER_TEMP/touch-tests.log"
       - name: Summarize test errors
         if: failure()
         run: |

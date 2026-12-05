@@ -1094,23 +1094,22 @@ impl TouchControls {
             }
             return [0.0; 2];
         }
-        // Built-in Swipe-Through: release a built-in control when sliding off it onto
-        // another control (or off a swipeable control), and activate any control slid onto
-        // from another control (or any `swipeable` control).
+        // Built-in Swipe-Through, gated by each control's `swipeable` flag ("Swipe:
+        // ON/OFF" in the layout editor): a control with Swipe OFF is committed to the
+        // finger that pressed it — sliding never releases it and never activates
+        // another control. A `swipeable` control releases when the finger slides off
+        // it, and any `swipeable` control activates when a finger slides onto it.
         // Skip built-in swipe activation while this finger is dragging a `Pass-Thru` custom button.
         let dragging_custom_passthrough =
             self.custom_fingers.contains_key(&id) && self.passthrough_fingers.contains(&id);
         if !self.in_menu && !dragging_custom_passthrough {
-            let started_on_ctrl =
-                self.ctrl_origin_fingers.contains(&id) || self.builtin_swipe_ctrl.contains_key(&id);
             let hit_ctrl = self.control_at(point);
             if let Some(old_c) = self.builtin_swipe_ctrl.get(&id).copied()
                 && old_c != Control::Sneak
                 && hit_ctrl != Some(old_c)
             {
                 let old_p = self.placement(old_c);
-                let switched = hit_ctrl.is_some_and(|c| c != Control::Move);
-                if switched || old_p.swipeable {
+                if old_p.swipeable {
                     self.builtin_swipe_ctrl.remove(&id);
                     if let Some((role, _)) = self.fingers.get_mut(&id)
                         && matches!(role, Role::Button(_) | Role::Shield)
@@ -1131,9 +1130,22 @@ impl TouchControls {
                     }
                 }
             }
+            // A finger committed to a control with Swipe OFF keeps that control until
+            // it lifts, so it must not light up other controls on the way.
+            let committed = self
+                .builtin_swipe_ctrl
+                .get(&id)
+                .copied()
+                .is_some_and(|old| !self.placement(old).swipeable)
+                || self
+                    .custom_swipe_btn
+                    .get(&id)
+                    .copied()
+                    .is_some_and(|old| !self.custom_placement(old).swipeable);
             if let Some(c) = hit_ctrl
                 && c != Control::Move
-                && (started_on_ctrl || self.placement(c).swipeable)
+                && !committed
+                && self.placement(c).swipeable
                 && self.builtin_swipe_ctrl.get(&id) != Some(&c)
                 && !self
                     .fingers
@@ -1178,13 +1190,16 @@ impl TouchControls {
                 }
             }
         }
+        // With "attack button look" on, dragging on the attack *or* place button turns
+        // the camera while the button stays held — PvP players hold attack/place and
+        // aim with the same thumb.
         let attack_look =
             self.settings.attack_button_look && self.crosshair() && !self.inventory_mode;
         let allow_origin_look = self.passthrough_fingers.contains(&id)
             || (attack_look
                 && matches!(
                     self.fingers.get(&id),
-                    Some((Role::Button(Button::RightTrigger), _))
+                    Some((Role::Button(Button::RightTrigger | Button::LeftTrigger), _))
                 ));
         if self.ctrl_origin_fingers.contains(&id) && !allow_origin_look {
             if let Some((_, previous)) = self.fingers.get_mut(&id) {
@@ -1232,7 +1247,11 @@ impl TouchControls {
             } else if (passthrough_at_point
                 && (matches!(role, Role::Button(_) | Role::Shield)
                     || self.passthrough_fingers.contains(&id)))
-                || (attack_look && matches!(role, Role::Button(Button::RightTrigger)))
+                || (attack_look
+                    && matches!(
+                        role,
+                        Role::Button(Button::RightTrigger | Button::LeftTrigger)
+                    ))
             {
                 let d = [point[0] - previous[0], point[1] - previous[1]];
                 *previous = point;

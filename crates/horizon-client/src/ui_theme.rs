@@ -154,6 +154,8 @@ pub enum Icon {
     Mouse,
     Music,
     Download,
+    Discord,
+    Globe,
 }
 
 struct Fonts {
@@ -773,6 +775,27 @@ fn icon_hit(icon: Icon, u: f32, v: f32) -> bool {
             let head_l = seg_dist(u, v, 0.32, 0.48, 0.50, 0.66) <= 0.048;
             let head_r = seg_dist(u, v, 0.68, 0.48, 0.50, 0.66) <= 0.048;
             tray_l || tray_r || tray_b || stem || head_l || head_r
+        }
+        Icon::Discord => {
+            // Discord's game-face mark: a wide rounded body with two top horns
+            // and two tall oval eyes.
+            let body = ((u - 0.50) / 0.42).powi(2) + ((v - 0.56) / 0.30).powi(2) <= 1.0;
+            let horn_l = ((u - 0.26) / 0.17).powi(2) + ((v - 0.33) / 0.15).powi(2) <= 1.0;
+            let horn_r = ((u - 0.74) / 0.17).powi(2) + ((v - 0.33) / 0.15).powi(2) <= 1.0;
+            let eye_l = ((u - 0.385) / 0.072).powi(2) + ((v - 0.54) / 0.105).powi(2) <= 1.0;
+            let eye_r = ((u - 0.615) / 0.072).powi(2) + ((v - 0.54) / 0.105).powi(2) <= 1.0;
+            (body || horn_l || horn_r) && !(eye_l || eye_r)
+        }
+        Icon::Globe => {
+            // Website globe: outline circle with an equator line and a meridian.
+            let dx = u - 0.5;
+            let dy = v - 0.5;
+            let r = (dx * dx + dy * dy).sqrt();
+            let ring = (0.31..=0.40).contains(&r);
+            let equator = dy.abs() <= 0.035 && r <= 0.40;
+            let e = (dx / 0.18).powi(2) + (dy / 0.41).powi(2);
+            let meridian = (0.86..=1.0).contains(&e) && r <= 0.41;
+            ring || equator || meridian
         }
     }
 }

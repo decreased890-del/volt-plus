@@ -1913,15 +1913,6 @@ impl Launcher {
         let label = ui.fit_text(Face::Medium, 11.0, &account_name, 45.0);
         ui.text(Face::Medium, 11.0, 49.0, 63.0, my3_text(), &label);
         self.targets.push((account_rect, Action::Account));
-        let discord_space = w - 378.0 - 8.0 - 218.0;
-        let discord_rect = if discord_space >= 104.0 {
-            [218.0, 11.0, discord_space.min(148.0), 34.0]
-        } else {
-            let max_disc = (w - 234.0).clamp(84.0, 136.0);
-            [118.0, 55.0, max_disc, 34.0]
-        };
-        button(&mut ui, &mut self.targets, discord_rect,
-            if top_compact { "Discord" } else { "Join our Discord" }, Action::Discord, false);
         if top_compact {
             let bg_w = 72.0;
             let inv_w = 72.0;
@@ -1955,26 +1946,6 @@ impl Launcher {
                 Action::ToggleHideUi,
                 false,
             );
-            let so_rect = if discord_space >= 104.0 {
-                [118.0, 55.0, 106.0, 34.0]
-            } else {
-                let x0 = discord_rect[0] + discord_rect[2] + 6.0;
-                let max_right = if top_compact {
-                    hide_ui_rect[0] - 6.0
-                } else {
-                    w - 12.0
-                };
-                let avail = (max_right - x0).max(74.0);
-                [x0.min(max_right - avail), 55.0, avail.min(106.0), 34.0]
-            };
-            button(
-                &mut ui,
-                &mut self.targets,
-                so_rect,
-                "Skin Online",
-                Action::OpenSkinOnline,
-                true,
-            );
         }
         let target_shift = if page == Page::Play { 0.0 } else { 1.0 };
         if horizon_client::ui_theme::motion::reduced_motion() {
@@ -1997,8 +1968,8 @@ impl Launcher {
             Page::Worlds,
             Page::Mods,
             Page::Packs,
-            Page::ControlsStudio,
             Page::Shaders,
+            Page::ControlsStudio,
             Page::Installed,
             Page::Replays,
             Page::Skins,
@@ -2191,8 +2162,15 @@ impl Launcher {
                 button(&mut ui, &mut self.targets, [12.0, h - 44.0, 232.0, 32.0],
                     &format!("Renderer: {}", self.catalog.config.renderer.label()), Action::Renderer, false);
                 // A compact control within the open lower-right portion of the home scene.
+                // The cluster ends 52 dp before the right edge: the Discord and update
+                // icon buttons live in that corner strip.
                 let gyro_w = 218.0_f32.min((w * 0.26).max(150.0));
-                let gx = w - gyro_w - 12.0;
+                let gx = w - gyro_w - 52.0;
+                // Dark "Skin Online" box beside the Profile button, matching its style;
+                // it shrinks on tiny screens so it never touches the right-hand cluster.
+                let so_w = (gx - 258.0).clamp(60.0, 104.0);
+                button(&mut ui, &mut self.targets, [250.0, h - 82.0, so_w, 32.0],
+                    "Skin Online", Action::OpenSkinOnline, false);
                 let gy = h - 44.0;
                 ui.rounded(gx, gy, gyro_w, 32.0, 10.0, my3_surface());
                 ui.border(gx, gy, gyro_w, 32.0, 10.0, my3_border());
@@ -2832,6 +2810,26 @@ impl Launcher {
                 );
             }
         }
+
+        // Discord + update icon buttons in the bottom-right corner strip (moved out
+        // of the top bar): the Discord logo opens the server invite, the globe opens
+        // the in-app updater (GitHub releases) to update the game.
+        icon_action_button(
+            &mut ui,
+            &mut self.targets,
+            [w - 44.0, h - 82.0, 32.0, 32.0],
+            my3_surface(),
+            Icon::Globe,
+            Action::OpenUpdateScreen,
+        );
+        icon_action_button(
+            &mut ui,
+            &mut self.targets,
+            [w - 44.0, h - 44.0, 32.0, 32.0],
+            my3_surface(),
+            Icon::Discord,
+            Action::Discord,
+        );
 
         ui.set_stagger_transition(1.0, 0.0, 0.0);
         ui.h = full_h;
