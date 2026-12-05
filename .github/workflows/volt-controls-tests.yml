@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Install native dependencies
-        run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libudev-dev
+        run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libudev-dev libasound2-dev
       - name: Check pinned upstream sources
         run: python3 -m unittest discover -s tests -p 'test_upstream_control_sources.py'
       - name: Run input adapter tests
@@ -20,6 +20,9 @@ jobs:
           set -o pipefail
           cargo test -p horizon-client-input --lib java_ 2>&1 | tee "$RUNNER_TEMP/control-tests.log"
       - name: Run touch control tests
+        env:
+          CARGO_BUILD_JOBS: '2'
+          CARGO_PROFILE_DEV_DEBUG: '0'
         run: |
           set -o pipefail
           cargo test -p horizon-client-render --lib touch 2>&1 | tee "$RUNNER_TEMP/touch-tests.log"
@@ -29,8 +32,10 @@ jobs:
           python3 - <<'PY'
           import os
           from pathlib import Path
-          path = Path(os.environ['RUNNER_TEMP']) / 'control-tests.log'
-          if path.exists():
-              for line in path.read_text(errors='replace').splitlines()[-55:]:
-                  print('::notice::' + line[:400].replace('%', '%25'))
+          for name in ('control-tests.log', 'touch-tests.log'):
+              path = Path(os.environ['RUNNER_TEMP']) / name
+              if path.exists():
+                  print(f'::notice::{name}')
+                  for line in path.read_text(errors='replace').splitlines()[-55:]:
+                      print('::notice::' + line[:400].replace('%', '%25'))
           PY
