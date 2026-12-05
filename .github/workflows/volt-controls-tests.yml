@@ -51,7 +51,7 @@ jobs:
           for i, line in enumerate(lines):
               if line.startswith('error'):
                   blocks.extend(lines[i:i + 16])
-          summary = chr(10).join(blocks) or text[-8000:]
+          summary = chr(10).join(blocks) + chr(10) + '--- TAIL ---' + chr(10) + chr(10).join(lines[-200:]) or text[-8000:]
           payload = {
               'name': 'touch-test-debug',
               'head_sha': sha,
