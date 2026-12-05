@@ -6687,6 +6687,10 @@ impl Renderer {
         });
         #[cfg(not(target_os = "android"))]
         let scaled_presentation = false;
+        #[cfg(target_os = "android")]
+        let raw_recording = self.record.is_some();
+        #[cfg(not(target_os = "android"))]
+        let raw_recording = false;
         let target_texture = match (&surface_frame, &mut self.hdr) {
             (Some(_), Some(hdr)) => hdr.frame(&self.device, size),
             // A screenshot of a swapchain without COPY_SRC (OpenGL), or a raw
@@ -6699,7 +6703,7 @@ impl Renderer {
                     &f.texture,
                     (self.screenshot.is_some() || self.replay_capture_requested)
                         && !scaled_presentation,
-                    self.record.is_some() && !scaled_presentation,
+                    raw_recording && !scaled_presentation,
                 )
                 .unwrap_or_else(|| f.texture.clone()),
             (None, _) => self.offscreen.clone().ok_or("no offscreen target")?,
@@ -6738,7 +6742,7 @@ impl Renderer {
         }
         if frame.menu_blur_cache
             && self.screenshot.is_none()
-            && self.record.is_none()
+            && !raw_recording
             && menu_blur.is_some_and(|r| self.has_cached_menu_blur(r))
         {
             self.hud.prepare(

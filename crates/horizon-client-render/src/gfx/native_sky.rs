@@ -277,7 +277,7 @@ mod tests {
             let sky =
                 NativeSky::new(&device, &globals_layout, &frame, stage, &gain, format, false).unwrap();
             let pipeline = if vanilla {
-                let (module, layout) = build(&device, &globals_layout, &frame, stage).unwrap();
+                let (module, layout) = build(&device, &globals_layout, &frame, stage, false).unwrap();
                 let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: None,
                     source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
