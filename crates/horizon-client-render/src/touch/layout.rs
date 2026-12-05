@@ -2558,6 +2558,10 @@ impl Settings {
         }
         p
     }
+    /// The active scheme's placements, for editing in place (the editor and tests).
+    pub fn placements_mut(&mut self) -> &mut [Placement; 14] {
+        &mut self.layouts[self.mode.index()]
+    }
 }
 pub fn contains([x, y, w, h]: [f32; 4], p: [f32; 2]) -> bool {
     (x..=x + w).contains(&p[0]) && (y..=y + h).contains(&p[1])

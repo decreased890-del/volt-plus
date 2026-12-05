@@ -40,15 +40,34 @@ jobs:
             log="$RUNNER_TEMP/touch-tests.log"
             if [ $s -eq 0 ]; then exit 0; fi
           fi
-          echo "::error title=Touch control tests failed at stage=$stage::see the touch-test-debug check run for the log tail"
+          echo "::error title=Touch control tests failed at stage=$stage::see the touch-test-debug check run for the full errors"
           grep -E "^error|error\[|FAILED|panicked|^failures:|test result" "$log" | head -6 | sed 's/^/::error::/'
-          gh api "repos/$GITHUB_REPOSITORY/check-runs" \
-            -f name="touch-test-debug" \
-            -f head_sha="$GITHUB_SHA" \
-            -f status="completed" \
-            -f conclusion="failure" \
-            -f "output[title]=touch control tests failed at stage=$stage" \
-            -f "output[summary]=$(tail -n 120 "$log")" >/dev/null 2>&1
+          python3 - "$log" "$stage" "$GITHUB_SHA" "$GITHUB_REPOSITORY" <<'PY'
+          import json, subprocess, sys
+          log, stage, sha, repo = sys.argv[1:5]
+          text = open(log, errors='replace').read()
+          lines = text.splitlines()
+          blocks = []
+          for i, line in enumerate(lines):
+              if line.startswith('error'):
+                  blocks.extend(lines[i:i + 16])
+          summary = chr(10).join(blocks) or text[-8000:]
+          payload = {
+              'name': 'touch-test-debug',
+              'head_sha': sha,
+              'status': 'completed',
+              'conclusion': 'failure',
+              'output': {
+                  'title': f'touch control tests failed at stage={stage}',
+                  'summary': summary[:65000],
+              },
+          }
+          subprocess.run(
+              ['gh', 'api', f'repos/{repo}/check-runs', '--input', '-'],
+              input=json.dumps(payload),
+              text=True,
+          )
+          PY
           exit $s
       - name: Summarize test errors
         if: failure()

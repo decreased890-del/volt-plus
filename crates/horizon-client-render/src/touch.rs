@@ -3143,9 +3143,8 @@ mod tests {
         // Pass-Thru on Attack allows camera look immediately while pressing & dragging on the button.
         touch.update(1, atk_center, true, false);
         assert!(touch.poll_state().held(Button::RightTrigger));
-        touch.update(1, [atk_center[0] + 0.12, atk_center[1]], false, false);
-        let state = touch.poll_state();
-        assert!(state.look[0].abs() > 0.0, "passthrough button should rotate camera");
+        let look = touch.update(1, [atk_center[0] + 0.12, atk_center[1]], false, false);
+        assert!(look[0].abs() > 0.0, "passthrough button should rotate camera");
         touch.update(1, [atk_center[0] + 0.12, atk_center[1]], false, true);
 
         // Swipeable Use activates on slide-in and releases on slide-out.

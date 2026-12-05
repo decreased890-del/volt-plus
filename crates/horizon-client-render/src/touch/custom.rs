@@ -1181,9 +1181,8 @@ mod tests {
         t.update(10, [0.50, 0.50], true, false);
         t.update(10, [0.75, 0.50], false, false);
         assert_eq!(t.key_events(), [("key.keyboard.f".into(), true)]);
-        t.update(10, [0.85, 0.50], false, false);
-        let state = t.poll_state();
-        assert!(state.look[0].abs() > 0.0, "passthrough custom button must keep camera look active");
+        let look = t.update(10, [0.85, 0.50], false, false);
+        assert!(look[0].abs() > 0.0, "passthrough custom button must keep camera look active");
         t.update(10, [0.85, 0.50], false, true);
 
         // Swiping back over it toggles it off cleanly.
