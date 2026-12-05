@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  checks: write
 jobs:
   input-tests:
     runs-on: ubuntu-24.04
@@ -23,19 +24,42 @@ jobs:
         env:
           CARGO_BUILD_JOBS: '2'
           CARGO_PROFILE_DEV_DEBUG: '0'
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set +e
           set -o pipefail
-          cargo test -p horizon-client-render --lib touch 2>&1 | tee "$RUNNER_TEMP/touch-tests.log"
+          cargo test -p horizon-client-render --lib touch --no-run 2>&1 | tee "$RUNNER_TEMP/touch-build.log"
+          s=$?
+          if [ $s -ne 0 ]; then
+            stage=build
+            log="$RUNNER_TEMP/touch-build.log"
+          else
+            cargo test -p horizon-client-render --lib touch 2>&1 | tee "$RUNNER_TEMP/touch-tests.log"
+            s=$?
+            stage=test
+            log="$RUNNER_TEMP/touch-tests.log"
+            if [ $s -eq 0 ]; then exit 0; fi
+          fi
+          echo "::error title=Touch control tests failed at stage=$stage::see the touch-test-debug check run for the log tail"
+          grep -E "^error|error\[|FAILED|panicked|^failures:|test result" "$log" | head -6 | sed 's/^/::error::/'
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" \
+            -f name="touch-test-debug" \
+            -f head_sha="$GITHUB_SHA" \
+            -f status="completed" \
+            -f conclusion="failure" \
+            -f "output[title]=touch control tests failed at stage=$stage" \
+            -f "output[summary]=$(tail -n 120 "$log")" >/dev/null 2>&1
+          exit $s
       - name: Summarize test errors
         if: failure()
         run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          for name in ('control-tests.log', 'touch-tests.log'):
-              path = Path(os.environ['RUNNER_TEMP']) / name
-              if path.exists():
-                  print(f'::notice::{name}')
-                  for line in path.read_text(errors='replace').splitlines()[-55:]:
-                      print('::notice::' + line[:400].replace('%', '%25'))
-          PY
+          {
+            for f in control-tests.log touch-build.log touch-tests.log; do
+              if [ -f "$RUNNER_TEMP/$f" ]; then
+                echo "### $f (tail)"
+                echo '```'
+                tail -n 45 "$RUNNER_TEMP/$f"
+                echo '```'
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
