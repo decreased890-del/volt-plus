@@ -5881,8 +5881,9 @@ impl Game<'_> {
     /// again and it is drawn from the next frame.
     fn again_skin(&mut self, location: &str) -> bool {
         // Every local HD cape revision shares the atlas's one HD sprite
-        // (`horizon/hd-cape0`): it is drawn as soon as that sprite is there.
-        if (location == "capes/local-hd" || location.starts_with("capes/local-hd/"))
+        // (`horizon/hd-cape0`), and the revision is part of its name: it is
+        // drawn as soon as the sprite it was placed at is there.
+        if location.starts_with("capes/local-hd/")
             && self.gui.atlas.sprites.contains_key(location)
         {
             return true;
