@@ -35,6 +35,15 @@ pub struct Selection {
     #[serde(default = "default_cape_fps")]
     pub cape_fps: u8,
 }
+/// The account's cloud appearance, as the core hands it to a launch. Skin and
+/// cape are separate on purpose: an account whose profile has only a cape must
+/// still wear it.
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
+pub struct CloudAppearance {
+    pub skin: Option<PathBuf>,
+    pub cape: Option<PathBuf>,
+    pub slim: bool,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Library {
     pub schema: u32,
@@ -189,7 +198,7 @@ impl Library {
         root: &Path,
         account_key: &str,
         game_home: &Path,
-        cloud: Option<(&Path, bool, Option<&Path>)>,
+        cloud: Option<&CloudAppearance>,
     ) -> Result<(), String> {
         let selection = self
             .selections
@@ -197,16 +206,18 @@ impl Library {
             .cloned()
             .unwrap_or_default();
         let local = |id: &Option<String>| id.as_ref().map(|id| Self::image(root, id)).transpose();
-        let skin = local(&selection.skin)?.or_else(|| cloud.map(|(p, _, _)| p.to_owned()));
+        // The cloud's skin and cape are independent: an account with only a
+        // cape still gets it, and a local skin does not drop the cloud cape.
+        let skin = local(&selection.skin)?.or_else(|| cloud.and_then(|c| c.skin.clone()));
         let cape = if selection.hide_cape {
             None
         } else {
-            local(&selection.cape)?.or_else(|| cloud.and_then(|(_, _, p)| p.map(Path::to_owned)))
+            local(&selection.cape)?.or_else(|| cloud.and_then(|c| c.cape.clone()))
         };
         let slim = if selection.skin.is_some() {
             selection.model == Model::Slim
         } else {
-            cloud.is_some_and(|(_, s, _)| s)
+            cloud.is_some_and(|c| c.slim)
         };
         let cape_fps = if selection.cape_fps == 0 {
             10
@@ -281,6 +292,71 @@ mod tests {
             .prepare_game(&root, "offline:Player", &root.join("game"), None)
             .unwrap();
         assert!(root.join("game/horizon-appearance.json").is_file());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A cape-only cloud account still wears its cape: the handoff used to
+    /// require a cloud skin path before passing the cape on, so it was lost.
+    #[test]
+    fn a_cloud_cape_alone_still_reaches_the_game() {
+        let root = std::env::temp_dir().join(format!(
+            "horizon-wardrobe-cape-only-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let cape = root.join("cloud-cape.png");
+        std::fs::write(&cape, b"cape").unwrap();
+        let game = root.join("game");
+        let library = Library::default();
+        let cloud = CloudAppearance {
+            skin: None,
+            cape: Some(cape.clone()),
+            slim: false,
+        };
+        library
+            .prepare_game(&root, "msa:Player", &game, Some(&cloud))
+            .unwrap();
+        let written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(game.join("horizon-appearance.json")).unwrap())
+                .unwrap();
+        assert_eq!(written["skin"], serde_json::Value::Null);
+        assert_eq!(written["cape"], cape.to_string_lossy().as_ref());
+        // A skin-only cloud account is symmetrical: no cape, its skin.
+        let skin = root.join("cloud-skin.png");
+        std::fs::write(&skin, b"skin").unwrap();
+        let skin_only = CloudAppearance {
+            skin: Some(skin.clone()),
+            cape: None,
+            slim: true,
+        };
+        library
+            .prepare_game(&root, "msa:Player", &game, Some(&skin_only))
+            .unwrap();
+        let written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(game.join("horizon-appearance.json")).unwrap())
+                .unwrap();
+        assert_eq!(written["skin"], skin.to_string_lossy().as_ref());
+        assert_eq!(written["cape"], serde_json::Value::Null);
+        assert_eq!(written["slim"], true);
+        // A local cape keeps the cloud skin: the categories are independent.
+        let mut library = Library::default();
+        let mut png = std::io::Cursor::new(vec![]);
+        cape_design(1)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let id = library
+            .import(&root, "Mine", Kind::Cape, png.get_ref())
+            .unwrap();
+        library.select(&root, "msa:Player", &id, Kind::Cape).unwrap();
+        let local_cape = Library::image(&root, &id).unwrap();
+        library
+            .prepare_game(&root, "msa:Player", &game, Some(&skin_only))
+            .unwrap();
+        let written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(game.join("horizon-appearance.json")).unwrap())
+                .unwrap();
+        assert_eq!(written["skin"], skin.to_string_lossy().as_ref());
+        assert_eq!(written["cape"], local_cape.to_string_lossy().as_ref());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

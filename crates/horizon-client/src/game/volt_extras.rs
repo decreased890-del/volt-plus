@@ -8,9 +8,9 @@ use horizon_client::{
     crafting::{Cooking, Recipe},
     extras::{
         AppleSkinConfig, Corner, CrosshairStyle, ShieldColorPreset,
-        ShieldDisplayMode, TimelapsePathMode, UkuAnchor, UkuDurability, UkuSide, UkuStyle,
-        VOLT_MOD_COUNT, VOLT_MODS, VoltKeybindMode, VoltQuickAction, set_volt_mod_enabled,
-        volt_mod_enabled,
+        ShieldDisplayMode, TimelapsePathMode, UkuAnchor, UkuDurability, UkuHudConfig, UkuSide,
+        UkuStyle, VOLT_MOD_COUNT, VOLT_MODS, VoltKeybindMode, VoltQuickAction,
+        set_volt_mod_enabled, volt_mod_enabled,
     },
     gizmos::Gizmos,
     hud::{HudAtlas, HudBatch, rgba},
@@ -168,6 +168,40 @@ const DRUMSTICK_OUTLINE_PIXELS: [(i32, i32); 24] = [
     (7, 8),
     (8, 8),
 ];
+
+/// Where Uku's armour panel's top-left corner goes: the anchor and side the
+/// player picked, or their own screen percentage once they turn the custom
+/// position on. Percentage placement measures the screen, not the panel, so
+/// the same numbers land in the same spot in every GUI scale.
+pub(super) fn uku_armor_origin(
+    cfg: &UkuHudConfig,
+    wi: i32,
+    hi: i32,
+    panel_w: f32,
+    panel_h: f32,
+) -> (f32, f32) {
+    let (mut px, mut py) = match (cfg.armor_anchor, cfg.armor_side) {
+        (UkuAnchor::Hotbar, UkuSide::Left) => {
+            ((wi / 2 - 91 - 36) as f32 - panel_w, (hi - 23) as f32)
+        }
+        (UkuAnchor::Hotbar, UkuSide::Right) => ((wi / 2 + 91 + 8) as f32, (hi - 23) as f32),
+        (UkuAnchor::Bottom, UkuSide::Left) => (6.0, (hi - 6) as f32 - panel_h),
+        (UkuAnchor::Bottom, UkuSide::Right) => {
+            ((wi as f32) - panel_w - 6.0, (hi - 6) as f32 - panel_h)
+        }
+        (UkuAnchor::Top, UkuSide::Left) => (6.0, 28.0),
+        (UkuAnchor::Top, UkuSide::Right) => ((wi as f32) - panel_w - 6.0, 28.0),
+    };
+    if cfg.armor_custom_position {
+        let pct = |v: u8| f32::from(v.min(100)) / 100.0;
+        px = wi as f32 * pct(cfg.armor_x_pct);
+        py = hi as f32 * pct(cfg.armor_y_pct);
+    }
+    (
+        px.clamp(0.0, (wi as f32 - panel_w).max(0.0)),
+        py.clamp(0.0, (hi as f32 - panel_h).max(0.0)),
+    )
+}
 
 impl Game<'_> {
     // =========================================================================
@@ -712,14 +746,7 @@ impl Game<'_> {
         };
         let panel_h = if horizontal { 24.0 } else { n * 20.0 + 4.0 };
 
-        let (px, py) = match (cfg.armor_anchor, cfg.armor_side) {
-            (UkuAnchor::Hotbar, UkuSide::Left) => ((wi / 2 - 91 - 36) as f32 - panel_w, (hi - 23) as f32),
-            (UkuAnchor::Hotbar, UkuSide::Right) => ((wi / 2 + 91 + 8) as f32, (hi - 23) as f32),
-            (UkuAnchor::Bottom, UkuSide::Left) => (6.0, (hi - 6) as f32 - panel_h),
-            (UkuAnchor::Bottom, UkuSide::Right) => ((wi as f32) - panel_w - 6.0, (hi - 6) as f32 - panel_h),
-            (UkuAnchor::Top, UkuSide::Left) => (6.0, 28.0),
-            (UkuAnchor::Top, UkuSide::Right) => ((wi as f32) - panel_w - 6.0, 28.0),
-        };
+        let (px, py) = uku_armor_origin(cfg, wi, hi, panel_w, panel_h);
 
         match cfg.box_style {
             UkuStyle::Hotbar => {
@@ -4473,5 +4500,42 @@ impl Game<'_> {
             return true;
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn armor_hud_keeps_its_anchor_position_and_follows_custom_percentages() {
+        let mut cfg = UkuHudConfig::default();
+        let (wi, hi) = (854, 480);
+        let (panel_w, panel_h) = (104.0, 24.0);
+        let (hotbar_x, hotbar_y) = uku_armor_origin(&cfg, wi, hi, panel_w, panel_h);
+        assert!((hotbar_x - (854 / 2 + 91 + 8) as f32).abs() < 0.001);
+        // Every anchor/side pair stays inside the screen.
+        for anchor in [UkuAnchor::Hotbar, UkuAnchor::Top, UkuAnchor::Bottom] {
+            for side in [UkuSide::Left, UkuSide::Right] {
+                cfg.armor_anchor = anchor;
+                cfg.armor_side = side;
+                let (x, y) = uku_armor_origin(&cfg, wi, hi, panel_w, panel_h);
+                assert!((0.0..=wi as f32 - panel_w).contains(&x), "{anchor:?} {side:?}");
+                assert!((0.0..=hi as f32 - panel_h).contains(&y), "{anchor:?} {side:?}");
+            }
+        }
+        // A custom position replaces the anchor, measured as screen percentages.
+        cfg.armor_custom_position = true;
+        cfg.armor_x_pct = 25;
+        cfg.armor_y_pct = 50;
+        let (x, y) = uku_armor_origin(&cfg, wi, hi, panel_w, panel_h);
+        assert!((x - 0.25 * wi as f32).abs() < 0.001);
+        assert!((y - 0.50 * hi as f32).abs() < 0.001);
+        // Out-of-range percentages clamp the panel back onto the screen.
+        cfg.armor_x_pct = 100;
+        cfg.armor_y_pct = 100;
+        let (x, y) = uku_armor_origin(&cfg, wi, hi, panel_w, panel_h);
+        assert!((x - (wi as f32 - panel_w)).abs() < 0.001);
+        assert!((y - (hi as f32 - panel_h)).abs() < 0.001);
     }
 }

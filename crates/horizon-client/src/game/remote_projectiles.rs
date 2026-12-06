@@ -141,6 +141,15 @@ fn remote_arrow_tick(p: &mut Projectile, w: &impl ProjectileWorld) {
         return;
     }
     p.position = to;
+    // Projectile.tick's rotation: the arrow faces where it is going. The
+    // server only sends a rotation with its position updates (10 to 20 ticks
+    // apart on the tracker), so without this the arrow keeps the angle it was
+    // spawned with — or the last update's — and its orientation trails its
+    // flight. A likely explanation for arrows that look late to turn: it needs
+    // a runtime check against a real server before being called the cause.
+    let (yaw, pitch) = horizon_client::arrows::turn_towards_motion(p.yaw, p.pitch, p.velocity);
+    p.yaw = yaw;
+    p.pitch = pitch;
     if !water {
         p.velocity = p.velocity.scale(0.99);
     }
@@ -834,6 +843,49 @@ mod tests {
         remote_projectile_tick(&mut p, &Empty);
         assert!((p.velocity.x - 1.5).abs() < 1e-9, "{p:?}");
         assert!((p.velocity.y - 0.0).abs() < 1e-9, "{p:?}");
+    }
+
+    /// An arrow only gets a rotation with the server's position updates, so
+    /// between them it used to keep the angle it was spawned with while its
+    /// position flew on. It now turns as it flies, every client tick, the way
+    /// the host's own arrows do. (A likely explanation for arrows that look
+    /// late to turn; this needs a runtime check against a real server.)
+    #[test]
+    fn a_remote_arrow_turns_while_it_flies_between_the_server_updates() {
+        let mut p = Projectile::new(
+            ProjectileKind::Arrow {
+                base_damage: 2.0,
+                critical: false,
+                effect: None,
+            },
+            Vec3::new(0.0, 100.0, 0.0),
+            None,
+        );
+        // Shot east and a little up; the spawn packet said yaw 0, pitch 0.
+        p.velocity = Vec3::new(1.5, 0.3, 0.0);
+        assert_eq!((p.yaw, p.pitch), (0.0, 0.0));
+        remote_arrow_tick(&mut p, &Empty);
+        // degrees(1.5, 0.0) = 90: east is yaw 90. The client turns 20% of the
+        // way each tick (Projectile.lerpRotation), not all at once.
+        assert!((p.yaw - 90.0 * 0.2).abs() < 1e-4, "yaw {}", p.yaw);
+        assert!(p.pitch > 0.0, "pitch {}", p.pitch);
+        // Ticking on brings it round: each tick takes a fifth of what is
+        // left, 18, 32.4, 44, 53, 60, 66, 71, 75, ... towards 90.
+        let mut last = p.yaw;
+        for _ in 0..21 {
+            remote_arrow_tick(&mut p, &Empty);
+            assert!(p.yaw > last, "yaw stopped turning: {last} -> {}", p.yaw);
+            last = p.yaw;
+        }
+        assert!((p.yaw - 90.0).abs() < 1.0, "yaw {}", p.yaw);
+        // The position advanced on the same ticks: the turn is not borrowed
+        // from a position update the server has not sent yet.
+        assert!(p.position.x > 1.0, "{p:?}");
+        // Once it sticks, it stops turning with the flight it no longer has.
+        let stuck_yaw = p.yaw;
+        p.stuck = true;
+        remote_arrow_tick(&mut p, &Empty);
+        assert_eq!(p.yaw, stuck_yaw);
     }
 
     #[test]

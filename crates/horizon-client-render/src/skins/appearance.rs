@@ -3,7 +3,7 @@ use std::{
     path::Path,
     sync::{
         Arc, RwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -74,6 +74,16 @@ impl NetAppearance {
 }
 
 static CURRENT: RwLock<Option<Arc<Appearance>>> = RwLock::new(None);
+
+static REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// A new handoff is a new revision. The renderer keys its atlas slots by the
+/// revision as well as the location: the local skin or cape can change while
+/// keeping the same slot name, and without this it reused the old pixels.
+pub fn revision() -> u64 {
+    REVISION.load(Ordering::Relaxed)
+}
+
 pub fn current() -> Option<Arc<Appearance>> {
     CURRENT.read().ok()?.clone()
 }
@@ -280,6 +290,7 @@ pub fn decode_net_payload(payload: &[u8]) -> Option<NetAppearance> {
 }
 
 pub fn configure(home: &Path) -> Result<(), String> {
+    REVISION.fetch_add(1, Ordering::Relaxed);
     *CURRENT
         .write()
         .map_err(|_| "Appearance state unavailable")? = None;
@@ -372,6 +383,7 @@ pub fn configure(home: &Path) -> Result<(), String> {
         .as_str()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    REVISION.fetch_add(1, Ordering::Relaxed);
     *CURRENT
         .write()
         .map_err(|_| "Appearance state unavailable")? = Some(Arc::new(Appearance {
@@ -393,6 +405,52 @@ pub fn configure(home: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_new_handoff_is_a_new_revision_for_the_renderer() {
+        // The renderer keys its atlas slots by (revision, location): a player
+        // who changes skins between launches keeps the location name, but the
+        // revision must move so the old pixels are not reused.
+        let root = std::env::temp_dir().join(format!(
+            "horizon-appearance-revision-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let image = root.join("skin.png");
+        let mut bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut bytes, 64, 64);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&vec![90; 64 * 64 * 4])
+                .unwrap();
+        }
+        std::fs::write(&image, bytes).unwrap();
+        let handoff = root.join("horizon-appearance.json");
+        std::fs::write(
+            &handoff,
+            serde_json::json!({"schema":1,"skin":image}).to_string(),
+        )
+        .unwrap();
+        configure(&root).unwrap();
+        let first = revision();
+        assert!(current().is_some());
+        // The same handoff read again still names a new handoff: the next
+        // launch's pixels are read afresh, so its slot must be too.
+        configure(&root).unwrap();
+        assert_ne!(revision(), first);
+        let second = revision();
+        // An error clears the handoff and still moves the revision, so a
+        // later good handoff cannot look like one already in the atlas.
+        std::fs::write(&handoff, serde_json::json!({"schema":2}).to_string()).unwrap();
+        assert!(configure(&root).is_err());
+        assert!(current().is_none());
+        assert_ne!(revision(), second);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn handoff_loads_pixels_and_clears_state_between_games_and_on_errors() {
         let root = std::env::temp_dir().join(format!(

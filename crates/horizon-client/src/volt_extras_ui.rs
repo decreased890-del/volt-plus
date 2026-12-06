@@ -1,7 +1,8 @@
 //! UI metadata, Modrinth icon fetching, and per-mod settings rows/actions
 //! for all 77 built-in Volt+ Extras mods inside the Control Hub.
 use crate::extras::{
-    VOLT_MODS, VoltExtras, VoltModCategory, VoltModKeybind, VoltQuickAction, volt_mod_enabled,
+    UkuHudConfig, VOLT_MODS, VoltExtras, VoltModCategory, VoltModKeybind, VoltQuickAction,
+    volt_mod_enabled,
 };
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -194,6 +195,119 @@ pub fn mod_setting_rows(v: &VoltExtras, idx: u8) -> Vec<SettingRow> {
     rows
 }
 
+/// UkuHudConfig's setting rows, one list for both the display and the click
+/// dispatch: `UkuHudRow::index` is each row's position here, so a row can never
+/// show one setting and change another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UkuHudRow {
+    Armor,
+    Potion,
+    Anchor,
+    Side,
+    Style,
+    Durability,
+    Offhand,
+    HideEmpty,
+    LowDurability,
+    CustomPosition,
+    PositionX,
+    PositionY,
+    PotionAnchor,
+    PotionCompact,
+}
+impl UkuHudRow {
+    const ALL: [Self; 14] = [
+        Self::Armor,
+        Self::Potion,
+        Self::Anchor,
+        Self::Side,
+        Self::Style,
+        Self::Durability,
+        Self::Offhand,
+        Self::HideEmpty,
+        Self::LowDurability,
+        Self::CustomPosition,
+        Self::PositionX,
+        Self::PositionY,
+        Self::PotionAnchor,
+        Self::PotionCompact,
+    ];
+    fn index(self) -> usize {
+        self as usize
+    }
+    fn from_index(row: usize) -> Option<Self> {
+        Self::ALL.get(row).copied()
+    }
+    fn apply(self, v: &mut VoltExtras) {
+        let c = &mut v.uku_hud;
+        match self {
+            Self::Armor => c.armor_enabled = !c.armor_enabled,
+            Self::Potion => c.potion_enabled = !c.potion_enabled,
+            Self::Anchor => c.armor_anchor = c.armor_anchor.next(),
+            Self::Side => c.armor_side = c.armor_side.next(),
+            Self::Style => c.box_style = c.box_style.next(),
+            Self::Durability => c.durability_display = c.durability_display.next(),
+            Self::Offhand => c.show_offhand = !c.show_offhand,
+            Self::HideEmpty => c.hide_empty = !c.hide_empty,
+            Self::LowDurability => {
+                c.low_durability_pct = match c.low_durability_pct {
+                    15 => 25,
+                    25 => 10,
+                    10 => 0,
+                    _ => 15,
+                };
+            }
+            Self::CustomPosition => c.armor_custom_position = !c.armor_custom_position,
+            Self::PositionX => {
+                const STEPS: [u8; 11] = [50, 60, 70, 80, 90, 100, 25, 0, 10, 20, 30];
+                let cur = STEPS
+                    .iter()
+                    .position(|&s| s == c.armor_x_pct)
+                    .unwrap_or(0);
+                c.armor_x_pct = STEPS[(cur + 1) % STEPS.len()];
+            }
+            Self::PositionY => {
+                const STEPS: [u8; 11] = [82, 70, 50, 30, 10, 0, 20, 40, 60, 75, 90];
+                let cur = STEPS
+                    .iter()
+                    .position(|&s| s == c.armor_y_pct)
+                    .unwrap_or(0);
+                c.armor_y_pct = STEPS[(cur + 1) % STEPS.len()];
+            }
+            Self::PotionAnchor => c.potion_anchor = c.potion_anchor.next(),
+            Self::PotionCompact => c.potion_compact = !c.potion_compact,
+        }
+    }
+}
+fn uku_hud_rows(c: &UkuHudConfig) -> Vec<SettingRow> {
+    use UkuHudRow::*;
+    let low_txt = if c.low_durability_pct == 0 {
+        "Off".to_owned()
+    } else {
+        format!("{}%", c.low_durability_pct)
+    };
+    let rows = [
+        r_tog("Show Armor HUD", "Render equipped armor & durability overlay", c.armor_enabled),
+        r_tog("Show Potion HUD", "Render Uku's custom potion timer cards", c.potion_enabled),
+        r_val("Armor Anchor", "Screen region for the Armor HUD panel", c.armor_anchor.label().to_owned()),
+        r_val("Armor Side", "Left or right placement relative to anchor", c.armor_side.label().to_owned()),
+        r_val("Panel Style", "Hotbar slice, rounded, flat, or minimal background", c.box_style.label().to_owned()),
+        r_val("Durability Display", "Show bar, numeric value, percentage, or off", c.durability_display.label().to_owned()),
+        r_tog("Show Offhand Slot", "Include offhand item in the Armor HUD", c.show_offhand),
+        r_tog("Hide Empty Slots", "Skip armor slots with no item equipped", c.hide_empty),
+        r_val("Low Durability Alert", "Red highlight threshold for damaged armor", low_txt),
+        r_tog("Custom Armor Position", "Place the Armor HUD by its X/Y screen percentages instead of the anchor", c.armor_custom_position),
+        r_val("Armor Position X", "Screen percentage for the Armor HUD's left edge", format!("{}%", c.armor_x_pct)),
+        r_val("Armor Position Y", "Screen percentage for the Armor HUD's top edge", format!("{}%", c.armor_y_pct)),
+        r_val("Potion HUD Position", "Corner anchor for active effect timers", c.potion_anchor.label().to_owned()),
+        r_tog("Compact Potion Cards", "Slimmer icon + MM:SS cards for tight screens", c.potion_compact),
+    ];
+    // The table and the rows must stay the same length, in the same order:
+    // `UkuHudRow::index` is what the click dispatch trusts.
+    assert_eq!(rows.len(), UkuHudRow::ALL.len());
+    rows.into_iter().collect()
+}
+
 fn base_mod_setting_rows(v: &VoltExtras, idx: u8) -> Vec<SettingRow> {
     match idx {
         0 => {
@@ -229,27 +343,7 @@ fn base_mod_setting_rows(v: &VoltExtras, idx: u8) -> Vec<SettingRow> {
                 r_tog("Disable Sound Alert", "Play audio cue when shield gets axe-disabled", c.disable_sound),
             ]
         }
-        3 => {
-            let c = &v.uku_hud;
-            let low_txt = if c.low_durability_pct == 0 {
-                "Off".to_owned()
-            } else {
-                format!("{}%", c.low_durability_pct)
-            };
-            vec![
-                r_tog("Show Armor HUD", "Render equipped armor & durability overlay", c.armor_enabled),
-                r_tog("Show Potion HUD", "Render Uku's custom potion timer cards", c.potion_enabled),
-                r_val("Armor Anchor", "Screen region for the Armor HUD panel", c.armor_anchor.label().to_owned()),
-                r_val("Armor Side", "Left or right placement relative to anchor", c.armor_side.label().to_owned()),
-                r_val("Panel Style", "Hotbar slice, rounded, flat, or minimal background", c.box_style.label().to_owned()),
-                r_val("Durability Display", "Show bar, numeric value, percentage, or off", c.durability_display.label().to_owned()),
-                r_tog("Show Offhand Slot", "Include offhand item in the Armor HUD", c.show_offhand),
-                r_tog("Hide Empty Slots", "Skip armor slots with no item equipped", c.hide_empty),
-                r_val("Low Durability Alert", "Red highlight threshold for damaged armor", low_txt),
-                r_val("Potion HUD Position", "Corner anchor for active effect timers", c.potion_anchor.label().to_owned()),
-                r_tog("Compact Potion Cards", "Slimmer icon + MM:SS cards for tight screens", c.potion_compact),
-            ]
-        }
+        3 => uku_hud_rows(&v.uku_hud),
         4 => {
             let c = &v.trajectories;
             vec![
@@ -992,24 +1086,11 @@ pub fn click_mod_setting_row(v: &mut VoltExtras, idx: u8, row: usize) -> Option<
         (2, 3) => v.shield_status.display_mode = v.shield_status.display_mode.next(),
         (2, 4) => v.shield_status.disable_sound = !v.shield_status.disable_sound,
 
-        (3, 0) => v.uku_hud.armor_enabled = !v.uku_hud.armor_enabled,
-        (3, 1) => v.uku_hud.potion_enabled = !v.uku_hud.potion_enabled,
-        (3, 2) => v.uku_hud.armor_anchor = v.uku_hud.armor_anchor.next(),
-        (3, 3) => v.uku_hud.armor_side = v.uku_hud.armor_side.next(),
-        (3, 4) => v.uku_hud.box_style = v.uku_hud.box_style.next(),
-        (3, 5) => v.uku_hud.durability_display = v.uku_hud.durability_display.next(),
-        (3, 6) => v.uku_hud.show_offhand = !v.uku_hud.show_offhand,
-        (3, 7) => v.uku_hud.hide_empty = !v.uku_hud.hide_empty,
-        (3, 8) => {
-            v.uku_hud.low_durability_pct = match v.uku_hud.low_durability_pct {
-                15 => 25,
-                25 => 10,
-                10 => 0,
-                _ => 15,
-            };
+        (3, row) => {
+            if let Some(setting) = UkuHudRow::from_index(row) {
+                setting.apply(v);
+            }
         }
-        (3, 9) => v.uku_hud.potion_anchor = v.uku_hud.potion_anchor.next(),
-        (3, 10) => v.uku_hud.potion_compact = !v.uku_hud.potion_compact,
 
 
         (4, 0) => v.trajectories.show_bow = !v.trajectories.show_bow,
@@ -1683,4 +1764,67 @@ pub fn click_mod_setting_row(v: &mut VoltExtras, idx: u8, row: usize) -> Option<
         _ => {}
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_armor_hud_row_changes_the_setting_it_shows() {
+        // The rows once gained custom-position entries while the dispatch
+        // indexes stayed behind: "Low Durability Alert" toggled the potion
+        // position and the row after it repeated that same action. Every row
+        // needs its own title, and every click must reach its own setting.
+        let titles: Vec<&str> = uku_hud_rows(&VoltExtras::default().uku_hud)
+            .iter()
+            .map(|row| row.title)
+            .collect();
+        assert_eq!(titles.len(), UkuHudRow::ALL.len());
+        let mut seen = std::collections::BTreeMap::new();
+        for (index, title) in titles.iter().enumerate() {
+            assert!(
+                seen.insert(*title, index).is_none(),
+                "two rows share the title {title}"
+            );
+            let mut v = VoltExtras::default();
+            click_mod_setting_row(&mut v, 3, index);
+            assert_ne!(v.uku_hud, UkuHudConfig::default(), "row {index} ({title})");
+        }
+        assert_eq!(
+            titles[UkuHudRow::LowDurability.index()],
+            "Low Durability Alert"
+        );
+        assert_eq!(titles[UkuHudRow::PotionAnchor.index()], "Potion HUD Position");
+        assert_eq!(titles[UkuHudRow::PositionX.index()], "Armor Position X");
+        assert_eq!(titles[UkuHudRow::PositionY.index()], "Armor Position Y");
+    }
+
+    #[test]
+    fn armor_hud_position_rows_are_percentages_and_only_touch_position() {
+        let mut v = VoltExtras::default();
+        let x = UkuHudRow::PositionX.index();
+        let y = UkuHudRow::PositionY.index();
+        let mut before = v.uku_hud.clone();
+        click_mod_setting_row(&mut v, 3, x);
+        assert_ne!(v.uku_hud.armor_x_pct, before.armor_x_pct);
+        assert_eq!(v.uku_hud.armor_y_pct, before.armor_y_pct);
+        assert!(v.uku_hud.armor_x_pct <= 100);
+        before = v.uku_hud.clone();
+        click_mod_setting_row(&mut v, 3, y);
+        assert_ne!(v.uku_hud.armor_y_pct, before.armor_y_pct);
+        assert_eq!(v.uku_hud.armor_x_pct, before.armor_x_pct);
+        assert!(v.uku_hud.armor_y_pct <= 100);
+        // A custom position only applies once its row turns it on.
+        assert!(!v.uku_hud.armor_custom_position);
+        click_mod_setting_row(&mut v, 3, UkuHudRow::CustomPosition.index());
+        assert!(v.uku_hud.armor_custom_position);
+        let shown = uku_hud_rows(&v.uku_hud);
+        assert_eq!(
+            shown[UkuHudRow::CustomPosition.index()].toggle,
+            Some(true)
+        );
+        let shown = shown[UkuHudRow::PositionX.index()].badge.clone().unwrap();
+        assert!(shown.ends_with('%'), "{shown}");
+    }
 }

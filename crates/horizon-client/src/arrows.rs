@@ -477,6 +477,16 @@ pub fn blocks_inside(from: Vec3, to: Vec3) -> Vec<BlockPos> {
     });
     inside
 }
+/// A projectile's yaw and pitch from its motion, as `Projectile.tick` (and the
+/// client's own arrows) turn it: `degrees(x, z)` for the yaw and
+/// `degrees(y, horizontal)` for the pitch, each eased a fifth of the way from
+/// the current one by `lerp_rotation`.
+pub fn turn_towards_motion(yaw: f32, pitch: f32, motion: Vec3) -> (f32, f32) {
+    let new_yaw = degrees(motion.x, motion.z);
+    let new_pitch = degrees(motion.y, motion.horizontal_distance());
+    (lerp_rotation(yaw, new_yaw), lerp_rotation(pitch, new_pitch))
+}
+
 /// `Projectile.lerpRotation`.
 fn lerp_rotation(mut old: f32, new: f32) -> f32 {
     while new - old < -180.0 {

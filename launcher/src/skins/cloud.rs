@@ -29,6 +29,9 @@ pub struct Cache {
     pub skin: Option<PathBuf>,
     pub cape: Option<PathBuf>,
     pub slim: bool,
+    /// Whether `fetch` answered with the account's profile. A failed fetch's
+    /// empty default cache must never stand in for one that worked.
+    pub fetched: bool,
 }
 
 fn official_snapshot(value: &Value) -> Snapshot {
@@ -138,7 +141,39 @@ pub fn fetch(account: &Account, secrets: &Secrets, root: &Path) -> Result<Cache,
         skin,
         cape,
         slim,
+        fetched: true,
     })
+}
+
+/// Only a cache a fetch filled may stand in for the wardrobe's own: a failed
+/// fetch's default cache would replace one that worked and lose the cloud
+/// look.
+pub fn usable(cache: &Cache) -> bool {
+    cache.fetched
+}
+
+/// The appearance a failed fetch sends: never a usable cache, so the caller
+/// keeps the account's last good one.
+pub fn unavailable() -> Cache {
+    Cache::default()
+}
+
+/// Whether a cache the launcher fetched (its session pre-warm) may stand in
+/// for the wardrobe's own. Only a successful fetch counts, only for the
+/// account it was fetched for, and only while the wardrobe has no successful
+/// cache of its own: the wardrobe's own request is at least as fresh, and one
+/// already on its way must win rather than be replaced or cancelled.
+pub fn should_apply_prefetched(
+    prefetched: &Cache,
+    prefetched_key: &str,
+    wardrobe: &Cache,
+    wardrobe_key: &str,
+    wardrobe_worker_in_flight: bool,
+) -> bool {
+    usable(prefetched)
+        && prefetched_key == wardrobe_key
+        && !wardrobe_worker_in_flight
+        && !usable(wardrobe)
 }
 
 /// Only known provider image hosts; credentials are never attached to downloads.
@@ -301,6 +336,68 @@ fn activate_cape_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A failed fetch's default cache is not usable: it must never replace a
+    /// cache a successful fetch filled, and a failed prewarm must leave the
+    /// wardrobe's own cache (and its in-flight fetch) alone.
+    #[test]
+    fn only_a_successful_fetch_makes_a_usable_cache() {
+        assert!(!usable(&Cache::default()));
+        assert!(!usable(&unavailable()));
+        let fetched = Cache {
+            fetched: true,
+            skin: Some(std::path::PathBuf::from("/tmp/skin.png")),
+            ..Cache::default()
+        };
+        assert!(usable(&fetched));
+        // A cape-only fetch is a success too, and still usable.
+        let cape_only = Cache {
+            fetched: true,
+            cape: Some(std::path::PathBuf::from("/tmp/cape.png")),
+            ..Cache::default()
+        };
+        assert!(usable(&cape_only));
+        // A pre-warmed cache stands in only for the same account, only while
+        // the wardrobe has none of its own, and never over a request already
+        // in flight.
+        assert!(should_apply_prefetched(
+            &fetched,
+            "msa:A",
+            &Cache::default(),
+            "msa:A",
+            false
+        ));
+        assert!(!should_apply_prefetched(
+            &fetched,
+            "msa:A",
+            &Cache::default(),
+            "msa:B",
+            false
+        ));
+        assert!(!should_apply_prefetched(
+            &fetched,
+            "msa:A",
+            &fetched,
+            "msa:A",
+            false
+        ));
+        assert!(!should_apply_prefetched(
+            &fetched,
+            "msa:A",
+            &Cache::default(),
+            "msa:A",
+            true
+        ));
+        // A failed pre-warm never stands in, even for an empty wardrobe.
+        assert!(!should_apply_prefetched(
+            &unavailable(),
+            "msa:A",
+            &Cache::default(),
+            "msa:A",
+            false
+        ));
+    }
+
     #[test]
     fn cloud_mutations_send_png_variant_and_only_activate_an_owned_cape() {
         use std::io::{BufRead, BufReader, Read, Write};

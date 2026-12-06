@@ -69,10 +69,7 @@ impl FilePlatform {
         };
         let key = account_key();
         let cloud = cloud_appearance(&key);
-        let cloud = cloud
-            .as_ref()
-            .map(|(skin, slim, cape)| (skin.as_path(), *slim, cape.as_deref()));
-        if let Err(error) = library.prepare_game(&self.root, &key, &game_home, cloud) {
+        if let Err(error) = library.prepare_game(&self.root, &key, &game_home, cloud.as_ref()) {
             log::warn!("Nexora: {error}");
         }
         if let Err(error) = crate::skins::appearance::configure(&game_home) {
@@ -276,17 +273,18 @@ pub fn platform() -> &'static FilePlatform {
     DEFAULT.get_or_init(FilePlatform::new)
 }
 
-/// The account's cloud appearance as `Library::prepare_game` takes it
-/// (`(skin, slim, cape)`), from the launcher's cloud cache when it fetched one.
-fn cloud_appearance(_key: &str) -> Option<(PathBuf, bool, Option<PathBuf>)> {
+/// The account's cloud appearance as `Library::prepare_game` takes it, from
+/// the launcher's cloud cache when it fetched one.
+fn cloud_appearance(_key: &str) -> Option<wardrobe::library::CloudAppearance> {
     let cache = wardrobe::launcher_home().join("wardrobe/cloud");
     let skin = cache.join("skin.png");
-    skin.is_file().then(|| {
-        (
-            skin,
-            cache.join("slim").is_file(),
-            cache.join("cape.png").is_file().then(|| cache.join("cape.png")),
-        )
+    let cape = cache.join("cape.png");
+    // The two are separate: an account with only a cape has no skin file and
+    // must still wear the cape.
+    (skin.is_file() || cape.is_file()).then(|| wardrobe::library::CloudAppearance {
+        skin: skin.is_file().then_some(skin),
+        cape: cape.is_file().then_some(cape),
+        slim: cache.join("slim").is_file(),
     })
 }
 

@@ -7,7 +7,7 @@ use crate::{
     account::{Accounts, Provider},
     skins::{
         self, Model, cloud,
-        library::{Kind, Library},
+        library::{CloudAppearance, Kind, Library},
         preview,
     },
 };
@@ -281,16 +281,32 @@ impl Wardrobe {
     pub fn is_busy(&self) -> bool {
         self.worker.is_some()
     }
+    /// Hands over a cache the launcher fetched (its session pre-warm). Only a
+    /// successful fetch counts, only for the account it was fetched for, and
+    /// only while the wardrobe has no cache and no fetch of its own in
+    /// flight: its own request is at least as fresh and must win, not race
+    /// this one.
+    pub fn accept_prefetched(&mut self, key: &str, cache: cloud::Cache) -> bool {
+        if !cloud::should_apply_prefetched(&cache, key, &self.cache, &self.key, self.worker.is_some())
+        {
+            return false;
+        }
+        self.cache = cache;
+        self.note = "Cloud profile synchronized (visible to all players).".into();
+        self.preview();
+        true
+    }
     pub fn wait_pending_sync(&mut self, timeout: std::time::Duration) {
         if let Some(rx) = &self.worker {
             if let Ok((key, result)) = rx.recv_timeout(timeout) {
                 self.worker = None;
                 if key == self.key {
                     match result {
-                        Ok((cache, _)) => {
+                        Ok((cache, _)) if cloud::usable(&cache) => {
                             self.cache = cache;
                             self.preview();
                         }
+                        Ok(_) => {}
                         Err(err) => {
                             self.note = err;
                         }
@@ -356,7 +372,7 @@ impl Wardrobe {
                 return;
             }
             match result {
-                Ok((cache, activated_cape)) => {
+                Ok((cache, activated_cape)) if cloud::usable(&cache) => {
                     let selection = self.library.selections.entry(self.key.clone()).or_default();
                     if selection.skin.is_none() {
                         selection.model = if cache.slim {
@@ -595,20 +611,32 @@ impl Wardrobe {
             let _ = sender.send((key, result));
         });
     }
+    /// The cloud appearance to hand a launch for `key`: the wardrobe's own
+    /// cache when its fetch succeeded (it is at least as fresh as anything
+    /// prepared earlier), else the fallback the launcher prepared. A cache a
+    /// fetch did not fill never counts.
+    pub fn game_cloud(
+        &self,
+        key: &str,
+        fallback: Option<&cloud::Cache>,
+    ) -> Option<CloudAppearance> {
+        let own = (key == self.key && cloud::usable(&self.cache)).then_some(&self.cache);
+        let cache = own.or(fallback.filter(|cache| cloud::usable(cache)))?;
+        Some(CloudAppearance {
+            skin: cache.skin.clone(),
+            cape: cache.cape.clone(),
+            slim: cache.slim,
+        })
+    }
     pub fn prepare_game(&mut self, offline: &str, game: &Path) -> Result<(), String> {
         let key = Accounts::load()
             .selected()
             .map(|a| a.key())
             .unwrap_or_else(|| format!("offline:{}", offline.to_ascii_lowercase()));
-        let cloud = if key == self.key {
-            self.cache
-                .skin
-                .as_deref()
-                .map(|p| (p, self.cache.slim, self.cache.cape.as_deref()))
-        } else {
-            None
-        };
-        Library::load(&self.root)?.prepare_game(&self.root, &key, game, cloud)
+        // Every category the cloud has, even with no skin: a cape-only account
+        // still wears its cape, and the cache must have come from a fetch.
+        let cloud = self.game_cloud(&key, None);
+        Library::load(&self.root)?.prepare_game(&self.root, &key, game, cloud.as_ref())
     }
     fn head_path(&self, key: &str) -> PathBuf {
         let safe: String = key

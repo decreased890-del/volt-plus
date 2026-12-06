@@ -299,11 +299,19 @@ impl TouchControls {
         started: bool,
         ended: bool,
     ) -> bool {
-        let has_swipeable = !started
-            && !ended
-            && self
-                .custom_at(point)
-                .is_some_and(|i| self.custom_placement(i).swipeable);
+        // A swipeable custom button crossed between two sparse events must take the
+        // finger too, not only the one it ended up on.
+        let crossed_swipeable = || {
+            let from = self.custom_last_pos.get(&id).copied().unwrap_or(point);
+            self.custom_at(point)
+                .is_some_and(|i| self.custom_placement(i).swipeable)
+                || swipe_samples(from, point, self.aspect())
+                    .any(|sample| {
+                        self.custom_at(sample)
+                            .is_some_and(|i| self.custom_placement(i).swipeable)
+                    })
+        };
+        let has_swipeable = !started && !ended && crossed_swipeable();
         if self.custom_fingers.contains_key(&id)
             || self.custom_swipe_btn.contains_key(&id)
             || (started && self.custom_at(point).is_some())
@@ -709,21 +717,16 @@ impl TouchControls {
             return false;
         }
 
-        // Moving finger (`!started && !ended`): interpolate along `prev -> point` so even very fast
-        // swipes across multiple controls switch smoothly from one control to the next.
+        // Moving finger (`!started && !ended`): sample the segment from the finger's
+        // last event to this one so even very fast swipes across multiple controls
+        // switch smoothly, and a narrow button crossed between two sparse events is
+        // still touched. The spacing is measured in aspect-corrected screen space.
         let prev = self.custom_last_pos.insert(id, point).unwrap_or(point);
-        let dist = (point[0] - prev[0]).hypot(point[1] - prev[1]);
-        let steps = ((dist / 0.015).ceil() as usize).clamp(1, 12);
         let mut swiped_any = false;
         let started_on_custom =
             self.ctrl_origin_fingers.contains(&id) || self.custom_swipe_btn.contains_key(&id);
 
-        for step in 1..=steps {
-            let frac = step as f32 / steps as f32;
-            let sample = [
-                prev[0] + (point[0] - prev[0]) * frac,
-                prev[1] + (point[1] - prev[1]) * frac,
-            ];
+        for sample in swipe_samples(prev, point, self.aspect()) {
             let hit = self.custom_at(sample);
             let prev_btn = self.custom_swipe_btn.get(&id).copied();
 
@@ -999,6 +1002,41 @@ mod tests {
         assert!(up.contains(&("key.keyboard.x".into(), false)));
         assert!(up.contains(&("key.mouse.left".into(), false)));
         assert_eq!(t.settings.custom_buttons[0].layouts[0].size, stored);
+    }
+
+    #[test]
+    fn a_sparse_swipe_onto_a_narrow_swipeable_button_takes_it() {
+        // The finger starts on the camera and its next event lands past a narrow
+        // Swipe: ON button: the segment between the two events crosses it.
+        for (w, h) in [(1920, 1080), (1080, 1920)] {
+            let mut t = TouchControls::default();
+            t.viewport(w, h);
+            t.settings.custom_buttons.clear();
+            let mut b = CustomButton::new("key.keyboard.1".into(), 0);
+            for m in 0..3 {
+                b.layouts[m].center = [0.50, 0.50];
+                b.layouts[m].size = 0.05;
+                b.layouts[m].swipeable = true;
+            }
+            t.settings.custom_buttons.push(b);
+            let start = [0.435, 0.50];
+            let end = [0.565, 0.50];
+            assert_eq!(t.custom_at(start), None);
+            assert_eq!(t.custom_at([0.50, 0.50]), Some(0));
+            assert_eq!(t.custom_at(end), None);
+            t.update(7, start, true, false);
+            // One sparse event jumps clean across the button.
+            t.update(7, end, false, false);
+            assert_eq!(
+                t.key_events(),
+                [
+                    ("key.keyboard.1".into(), true),
+                    ("key.keyboard.1".into(), false)
+                ],
+                "{w}x{h}"
+            );
+            t.update(7, end, false, true);
+        }
     }
 
     #[test]

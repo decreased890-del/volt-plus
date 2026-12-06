@@ -736,6 +736,12 @@ pub struct UkuHudConfig {
     pub low_durability_pct: u8,
     pub potion_anchor: UkuPotionAnchor,
     pub potion_compact: bool,
+    /// Custom armour panel position, a percentage of the screen where the
+    /// panel's top-left corner sits. Replaces the anchor/side placement while
+    /// `armor_custom_position` is on.
+    pub armor_x_pct: u8,
+    pub armor_y_pct: u8,
+    pub armor_custom_position: bool,
 }
 impl Default for UkuHudConfig {
     fn default() -> Self {
@@ -752,6 +758,9 @@ impl Default for UkuHudConfig {
             low_durability_pct: 15,
             potion_anchor: UkuPotionAnchor::TopRight,
             potion_compact: false,
+            armor_x_pct: 50,
+            armor_y_pct: 82,
+            armor_custom_position: false,
         }
     }
 }
@@ -2837,6 +2846,10 @@ fn flag(value: &str, d: bool) -> bool {
         _ => d,
     }
 }
+/// A 0..=100 screen percentage, or `d` for anything else.
+fn parse_pct(value: &str, d: u8) -> u8 {
+    value.parse::<u8>().map(|v| v.min(100)).unwrap_or(d)
+}
 fn bool_s(v: bool) -> &'static str {
     if v { "true" } else { "false" }
 }
@@ -2881,6 +2894,9 @@ impl VoltExtras {
             "uku.lowPct" => if let Ok(v) = value.parse::<u8>() { self.uku_hud.low_durability_pct = v.min(50); },
             "uku.potionAnchor" => self.uku_hud.potion_anchor = UkuPotionAnchor::parse(value, self.uku_hud.potion_anchor),
             "uku.potionCompact" => self.uku_hud.potion_compact = flag(value, self.uku_hud.potion_compact),
+            "uku.armorX" => self.uku_hud.armor_x_pct = parse_pct(value, self.uku_hud.armor_x_pct),
+            "uku.armorY" => self.uku_hud.armor_y_pct = parse_pct(value, self.uku_hud.armor_y_pct),
+            "uku.armorCustom" => self.uku_hud.armor_custom_position = flag(value, self.uku_hud.armor_custom_position),
 
 
 
@@ -3448,6 +3464,9 @@ impl VoltExtras {
         let _ = writeln!(s, "volt.uku.lowPct:{}", u.low_durability_pct);
         let _ = writeln!(s, "volt.uku.potionAnchor:{}", u.potion_anchor.name());
         let _ = writeln!(s, "volt.uku.potionCompact:{}", bool_s(u.potion_compact));
+        let _ = writeln!(s, "volt.uku.armorX:{}", u.armor_x_pct);
+        let _ = writeln!(s, "volt.uku.armorY:{}", u.armor_y_pct);
+        let _ = writeln!(s, "volt.uku.armorCustom:{}", bool_s(u.armor_custom_position));
 
         // Only serialize non-default modules to keep horizon-extras.txt concise & fast.
         if self.freelook != FreelookConfig::default() {
