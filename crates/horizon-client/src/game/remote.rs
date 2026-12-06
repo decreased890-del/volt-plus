@@ -5410,12 +5410,10 @@ impl Game<'_> {
                 if textures.slim {
                     slim.insert(uuid);
                 }
+                if let Some(cape) = horizon_client::skins::cape(&textures) {
+                    capes.insert(uuid, cape);
+                }
                 resolved.push((uuid, skin));
-            }
-            // The cape is its own category: a profile with only a cape wears it
-            // even though it has no skin of its own.
-            if let Some(cape) = horizon_client::skins::cape(&textures) {
-                capes.insert(uuid, cape);
             }
         }
         // Apply multiplayer-synced custom appearances (`horizon:appearance`) for remote players
