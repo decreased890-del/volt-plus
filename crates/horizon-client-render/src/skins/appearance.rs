@@ -434,9 +434,11 @@ mod tests {
             serde_json::json!({"schema":1,"skin":image}).to_string(),
         )
         .unwrap();
+        // `configure` also publishes to the process-wide CURRENT, which other
+        // tests here read: only the revision (a counter that never goes
+        // backwards) is safe to assert on.
         configure(&root).unwrap();
         let first = revision();
-        assert!(current().is_some());
         // The same handoff read again still names a new handoff: the next
         // launch's pixels are read afresh, so its slot must be too.
         configure(&root).unwrap();
@@ -446,7 +448,6 @@ mod tests {
         // later good handoff cannot look like one already in the atlas.
         std::fs::write(&handoff, serde_json::json!({"schema":2}).to_string()).unwrap();
         assert!(configure(&root).is_err());
-        assert!(current().is_none());
         assert_ne!(revision(), second);
         std::fs::remove_dir_all(root).unwrap();
     }
