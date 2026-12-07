@@ -15733,7 +15733,16 @@ impl Game<'_> {
                 }
                 // The overlay button belongs to the menus by default, and also responds to
                 // the Overlay Menu settings (hide completely, hide in menus, show in gameplay).
+                // Horizon's own settings screens carry their mark, their search field and their
+                // page list in the top-left corner, exactly where the floating button sits: over
+                // them it covered the mark and the search box, so it stays off there (Back still
+                // leaves the screen).
+                let shell_settings = matches!(
+                    self.ui.options.page(),
+                    horizon_client::options_ui::Page::Video | horizon_client::options_ui::Page::Horizon
+                );
                 if self.replay.is_none()
+                    && !shell_settings
                     && self.pad.touch_ui.overlay_button_visible(
                     &self.pad.touch.settings,
                     self.pad_in_menu(),
@@ -22364,7 +22373,19 @@ impl Loading {
                     }
                 }
                 Ok(_) => {}
-                Err(e) => log::warn!("Horizon: loading screen frame failed: {e}"),
+                Err(e) => {
+                    if renderer.device_lost() {
+                        // The GPU went while the pack was taking its world-size targets (the
+                        // phone's memory ran out): the load ends here, as an error the launcher
+                        // can read and blame the pack for, instead of frames wgpu would panic on.
+                        log::error!("Horizon: the graphics device was lost while loading: {e}");
+                        self.error.get_or_insert_with(|| {
+                            format!("the graphics device was lost while loading ({e})").into()
+                        });
+                    } else {
+                        log::warn!("Horizon: loading screen frame failed: {e}");
+                    }
+                }
             }
             if let Some(frame_ms) = frame_ms {
                 let cpu = now

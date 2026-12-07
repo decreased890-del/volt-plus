@@ -1720,8 +1720,12 @@ impl Launcher {
                     Err(e) => return Err(e.into()),
                 }
             };
-            // "Launch with Nexora": the game runs with `--nexora`, and finds this
-            // launcher's wardrobe (the Customize panel's skins and capes) by its home.
+            // "Launch with Nexora" is the one thing that decides: a `--nexora` left in
+            // `android-launch.json` by an earlier debug run must not keep Nexora's clips and its
+            // crystal screens on for a player who turned the switch off.
+            extra_arguments.retain(|arg| arg != "--nexora");
+            // On: the game runs with `--nexora`, and finds this launcher's wardrobe (the
+            // Customize panel's skins and capes) by its home.
             if self.catalog.config.launch_with_nexora {
                 extra_arguments.push("--nexora".into());
             }

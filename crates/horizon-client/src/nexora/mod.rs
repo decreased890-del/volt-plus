@@ -87,7 +87,15 @@ pub fn assets_dir() -> Option<&'static Path> {
 }
 
 /// The manifest's clip descriptions, as [`frames::Clip`]s.
+///
+/// `None` unless this run is Nexora's ([`enabled`]): nothing of Nexora's may reach a run whose
+/// launcher switch is off, whether the assets are unpacked in app storage or not. Every screen
+/// that asks here — the loading picture, the reveal and the looping backdrop of the title, the
+/// tints and the crystal buttons over a title's menus — falls back to Horizon's own.
 pub fn clips() -> Option<&'static Manifest> {
+    if !enabled() {
+        return None;
+    }
     static MANIFEST: OnceLock<Option<Manifest>> = OnceLock::new();
     MANIFEST
         .get_or_init(|| {

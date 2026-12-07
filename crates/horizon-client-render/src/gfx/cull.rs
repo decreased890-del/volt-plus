@@ -360,7 +360,9 @@ impl Cull {
     /// Start a frame: take in the results that came back, and tell whether
     /// the frame culls.
     pub fn begin(&mut self, device: &wgpu::Device) -> bool {
-        let _ = device.poll(wgpu::PollType::Poll);
+        // Contained: wgpu panics inside a poll on a lost device, and a lost device is a frame
+        // the caller skips, not the end of the run.
+        let _ = crate::gfx::poll_device(device, wgpu::PollType::Poll);
         for i in 0..READBACKS {
             let r = &mut self.readbacks[(self.next + i) % READBACKS];
             if r.state.load(Ordering::Acquire) != MAPPED {

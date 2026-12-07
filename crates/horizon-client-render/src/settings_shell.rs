@@ -259,16 +259,18 @@ pub fn backdrop(batch: &mut HudBatch, atlas: &HudAtlas, in_world: bool, alpha: f
 /// The mark and the screen's name over the search field.
 pub fn mark(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, title: &str, dx: f32, alpha: f32) {
     let (x, y) = (cols.side_x + dx, cols.side_y);
-    style::fill(batch, atlas, [x, y + 2.0, 6.0, 6.0], with_alpha(style::accent(), alpha));
-    let volt = Text::literal("Volt");
-    batch.text_styled(atlas, &volt, x + 10.0, y, with_alpha(style::WHITE, alpha), true);
+    // A small white square for the mark, then the screen's own name under it: the light screens
+    // carry no panel here, only text over the backdrop.
+    style::fill(batch, atlas, [x, y + 1.0, 7.0, 7.0], with_alpha(ink::text(), alpha));
+    let volt = Text::literal("Volt+");
+    batch.text_styled(atlas, &volt, x + 11.0, y, with_alpha(ink::text(), alpha), true);
     let title = Text::literal(title);
     batch.text_styled(
         atlas,
         &title,
         x,
         y + 10.0,
-        with_alpha(style::muted(), alpha),
+        with_alpha(ink::dim(), alpha),
         true,
     );
 }
@@ -289,11 +291,11 @@ pub fn search_field(
     let rect = [x, y, w, h];
     style::fill(batch, atlas, rect, with_alpha(shade::well(), alpha));
     let edge = if focused {
-        with_alpha(style::WHITE, alpha)
+        with_alpha(ink::text(), alpha)
     } else {
         let hover = ui::hovered(cursor, x, y, w, h);
         with_alpha(
-            if hover { style::soft() } else { shade::rule() },
+            if hover { ink::text() } else { shade::well_edge() },
             alpha,
         )
     };
@@ -305,21 +307,21 @@ pub fn search_field(
     search.y = y + ((h - 8.0) / 2.0).floor();
     search.width = (w - 10.0 - clear_w).max(8.0);
     search.height = 10.0;
-    search.text_color = with_alpha(style::WHITE, alpha);
+    search.text_color = with_alpha(ink::text(), alpha);
     search.bordered = false;
     search.draw(batch, atlas, None);
     if search.value.is_empty() && !focused {
         let hint = Text::literal(search.message.clone());
-        batch.text_styled(atlas, &hint, search.x, search.y, with_alpha(style::muted(), alpha), true);
+        batch.text_styled(atlas, &hint, search.x, search.y, with_alpha(ink::dim(), alpha), true);
     }
     if !search.value.is_empty() {
         let cx = x + w - clear_w - 2.0;
         let hover = ui::hovered(cursor, cx - 2.0, y, clear_w + 4.0, h);
         crate::widgets::widget_cursor(hover, true);
         let color = if hover {
-            with_alpha(style::WHITE, alpha)
+            with_alpha(ink::text(), alpha)
         } else {
-            with_alpha(style::muted(), alpha)
+            with_alpha(ink::dim(), alpha)
         };
         ui::centered_text(batch, atlas, &Text::literal("x"), cx, search.y, clear_w, color);
     }
@@ -363,11 +365,12 @@ pub fn page_tab(
             [px, py, pw, ph],
             with_alpha(shade::open(), alpha * lit),
         );
+        // The bar beside the open page: white, as the light screens draw it.
         style::fill(
             batch,
             atlas,
-            [px, py, 2.0, ph],
-            with_alpha(style::accent(), alpha * lit),
+            [px, py + 1.0, 2.0, ph - 2.0],
+            with_alpha(ink::focus(), alpha * lit),
         );
     }
     if hover && !open {
@@ -379,15 +382,22 @@ pub fn page_tab(
         );
     }
     let color = match (open || hover, has) {
-        (true, _) => with_alpha(style::WHITE, alpha),
-        (false, true) => with_alpha(style::soft(), alpha),
-        (false, false) => with_alpha(style::muted(), alpha),
+        (true, _) => with_alpha(ink::text(), alpha),
+        (false, true) => with_alpha(ink::dim(), alpha),
+        (false, false) => with_alpha(ink::dim(), alpha * 0.7),
     };
     let ty = py + ((ph - 8.0) / 2.0).floor();
-    let shown = fit(atlas, name, pw - 12.0);
-    batch.text_styled(atlas, &Text::literal(shown), px + 8.0, ty, color, true);
+    let shown = fit(atlas, name, pw - 14.0);
+    batch.text_styled(
+        atlas,
+        &Text::literal(shown),
+        px + 9.0,
+        ty,
+        color,
+        true,
+    );
     if focused {
-        style::ring(batch, atlas, [px, py, pw, ph], with_alpha(style::WHITE, alpha));
+        style::ring(batch, atlas, [px, py, pw, ph], with_alpha(ink::text(), alpha));
     }
 }
 
@@ -400,7 +410,7 @@ pub fn plate(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, heading: &s
         &Text::literal(shown),
         px + 12.0,
         py + 10.0,
-        with_alpha(style::WHITE, alpha),
+        with_alpha(ink::text(), alpha),
         true,
     );
     style::fill(
@@ -442,7 +452,7 @@ pub fn scroller(
     let x = cols.list_x + cols.list_w + 2.0;
     let (top, bottom) = (cols.top, cols.bottom);
     let h = (bottom - top).max(1.0);
-    style::fill(batch, atlas, [x, top, SCROLLER_W, h], with_alpha(shade::rule(), alpha));
+    style::fill(batch, atlas, [x, top, SCROLLER_W, h], with_alpha(shade::groove(), alpha));
     if content <= h {
         return;
     }
@@ -484,7 +494,7 @@ pub fn dock(
         &Text::literal(name.to_owned()),
         nx,
         name_y,
-        with_alpha(style::WHITE, alpha),
+        with_alpha(ink::text(), alpha),
         true,
     );
     let lines = wrap(atlas, description, w - DOCK_INSET * 2.0, cols.note_lines);
@@ -494,7 +504,7 @@ pub fn dock(
             &Text::literal(line.clone()),
             x + DOCK_INSET,
             name_y + NOTE_LINE_H * (i as f32 + 1.6),
-            with_alpha(style::muted(), alpha),
+            with_alpha(ink::dim(), alpha),
             true,
         );
     }
@@ -529,21 +539,25 @@ pub fn foot_button(
 ) {
     let (hover, live, primary) = flags;
     let [x, y, w, h] = rect;
-    let face = match (live, primary, hover) {
-        (false, _, _) => shade::well(),
-        (true, true, false) => crate::hud::rgba(116, 92, 235, 255),
-        (true, true, true) => crate::hud::rgba(140, 118, 248, 255),
-        (true, false, false) => crate::hud::rgba(52, 49, 72, 245),
-        (true, false, true) => crate::hud::rgba(68, 63, 98, 250),
+    let _ = primary;
+    // Vanilla's button: a grey face with a dark edge and a light line along its top, both of the
+    // foot's buttons the same, as the light screens draw Done and Undo.
+    let face = match (live, hover) {
+        (false, _) => shade::well(),
+        (true, false) => shade::button(),
+        (true, true) => shade::button_hover(),
     };
     style::fill(batch, atlas, rect, with_alpha(face, alpha));
-    style::ring(
-        batch,
-        atlas,
-        rect,
-        with_alpha(if hover && live { style::WHITE } else { shade::edge() }, alpha),
-    );
-    let color = with_alpha(if live { style::WHITE } else { style::soft() }, alpha);
+    style::ring(batch, atlas, rect, with_alpha(shade::button_edge(), alpha));
+    if live {
+        style::fill(
+            batch,
+            atlas,
+            [x + 1.0, y + 1.0, w - 2.0, 1.0],
+            with_alpha(shade::button_lip(), alpha),
+        );
+    }
+    let color = with_alpha(if live { ink::text() } else { ink::dim() }, alpha);
     ui::centered_text(
         batch,
         atlas,
@@ -612,55 +626,133 @@ pub fn wrap(atlas: &HudAtlas, description: &str, width: f32, lines: usize) -> Ve
     out
 }
 
-/// `color` at `alpha` (0 to 1), keeping its hue: the HUD's colours are `0xAABBGGRR`.
-/// The plates' own colours. `graphics_style` names the screens' colours above; the ones only the
-/// shell uses (plate glass, the sunk wells, the ruled lines, the groups' fill) are here so the
-/// screens that share this frame read alike.
+/// The plates' own colours. A light, classic screen: a pale plate over the world, white text on
+/// it with its shadow, white rules between rows, black wells for the search field, and grey
+/// buttons at the foot, the way Minecraft's own menus read over a bright backdrop. `graphics_style`
+/// still names the colours of the screens that do not share this frame.
+#[allow(dead_code)]
 mod shade {
     use crate::hud::rgba;
 
-    /// A plate: dark frosted slate, in the Volt Graphics violet-slate family.
+    /// A plate: a thin charcoal wash, so the world still shows through it and white text keeps
+    /// its contrast over a bright one.
     pub fn glass() -> u32 {
-        rgba(34, 32, 48, 216)
+        rgba(58, 60, 60, 150)
     }
-    /// A plate's edge.
+    /// A plate's edge: a thin pale line, as the light screens draw it.
     pub fn edge() -> u32 {
-        rgba(255, 255, 255, 52)
+        rgba(255, 255, 255, 74)
     }
-    /// The veil over the backdrop, under the plates.
+    /// The veil over the backdrop, under the plates: it lightens the world a little rather than
+    /// burying it.
     pub fn veil() -> u32 {
-        rgba(18, 17, 28, 150)
+        rgba(255, 255, 255, 70)
     }
-    /// A sunk well: the search field, a cycler's box, a tick box.
+    /// A sunk well: the search field, the slider's trough.
     pub fn well() -> u32 {
-        rgba(20, 19, 30, 200)
+        rgba(0, 0, 0, 232)
     }
-    /// A group's panel on the plate.
+    /// A well's edge.
+    pub fn well_edge() -> u32 {
+        rgba(255, 255, 255, 110)
+    }
+    /// A group's panel on the plate: a shade lighter than the plate, so a group reads as one.
     pub fn group() -> u32 {
-        rgba(255, 255, 255, 10)
+        rgba(255, 255, 255, 26)
     }
     /// The ruled line between two settings of a group.
     pub fn rule() -> u32 {
-        rgba(255, 255, 255, 18)
+        rgba(255, 255, 255, 54)
     }
     /// The rule under a plate's heading.
     pub fn head_rule() -> u32 {
-        rgba(180, 164, 255, 120)
+        rgba(255, 255, 255, 120)
     }
-    /// The plate the open page sits on in the page list.
+    /// The page the page list has open: no plate, a white bar beside it (the list draws that).
     pub fn open() -> u32 {
-        rgba(60, 56, 86, 235)
+        rgba(255, 255, 255, 20)
     }
     /// A row lit under the pointer.
     pub fn hover() -> u32 {
-        rgba(255, 255, 255, 22)
+        rgba(255, 255, 255, 46)
     }
     /// A scroller's track, and its thumb.
     pub fn track() -> u32 {
-        rgba(255, 255, 255, 148)
+        rgba(255, 255, 255, 190)
+    }
+    /// The scroller's track behind its thumb.
+    pub fn groove() -> u32 {
+        rgba(0, 0, 0, 120)
+    }
+    /// A button's face, at rest and under the pointer: vanilla's grey.
+    pub fn button() -> u32 {
+        rgba(148, 148, 148, 245)
+    }
+    pub fn button_hover() -> u32 {
+        rgba(178, 178, 178, 250)
+    }
+    /// A button's dark edge, and the light line along its top.
+    pub fn button_edge() -> u32 {
+        rgba(20, 20, 20, 235)
+    }
+    pub fn button_lip() -> u32 {
+        rgba(255, 255, 255, 130)
     }
 }
 
+/// The colours the screens that share this frame paint their contents with, so the list, its group
+/// names and its values read alike on the light plate whatever the backdrop shows.
+#[allow(dead_code)]
+pub mod ink {
+    use crate::hud::rgba;
+
+    /// A row's name, a value, a plate's heading: white, with the HUD's shadow.
+    pub fn text() -> u32 {
+        rgba(255, 255, 255, 255)
+    }
+    /// A name whose setting cannot be changed here, and the descriptions.
+    pub fn dim() -> u32 {
+        rgba(206, 206, 206, 240)
+    }
+    /// A group's name over its panel.
+    pub fn group() -> u32 {
+        rgba(255, 255, 255, 245)
+    }
+    /// The rule between two rows of a group.
+    pub fn rule() -> u32 {
+        rgba(255, 255, 255, 54)
+    }
+    /// A row's plate, lit under the pointer or held by the keyboard.
+    pub fn hover() -> u32 {
+        rgba(255, 255, 255, 46)
+    }
+    /// The bar beside the row the keyboard is on.
+    pub fn focus() -> u32 {
+        rgba(255, 255, 255, 255)
+    }
+    /// A value's own control: a grey button face, its edge, and its edge under the pointer.
+    pub fn control() -> u32 {
+        rgba(148, 148, 148, 245)
+    }
+    pub fn control_edge() -> u32 {
+        rgba(20, 20, 20, 235)
+    }
+    pub fn control_lit() -> u32 {
+        rgba(255, 255, 255, 255)
+    }
+    /// The arrows beside a value, and the value's own text on a grey control.
+    pub fn arrow() -> u32 {
+        rgba(238, 238, 238, 250)
+    }
+    /// A slider's trough and its filled part.
+    pub fn trough() -> u32 {
+        rgba(0, 0, 0, 190)
+    }
+    pub fn fill() -> u32 {
+        rgba(255, 255, 255, 235)
+    }
+}
+/// `color` at `alpha` (0 to 1), keeping its hue: the HUD's colours are `0xAABBGGRR`.
 pub fn with_alpha(color: u32, alpha: f32) -> u32 {
     let a = (color >> 24) & 0xFF;
     let scaled = (a as f32 * alpha.clamp(0.0, 1.0)).round() as u32;

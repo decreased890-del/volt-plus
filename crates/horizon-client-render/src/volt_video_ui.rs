@@ -970,13 +970,22 @@ impl VoltVideoUi {
             };
             match row {
                 LaidRow::Header { text, .. } => {
+                    // Anchored above the row it names: a group's name cannot land on a row.
+                    let next = placed
+                        .iter()
+                        .skip(i + 1)
+                        .flatten()
+                        .next()
+                        .copied()
+                        .unwrap_or(ry + shell::GROUP_ROW);
+                    let ry = (next - shell::GROUP_ROW).min(ry);
                     if ry + shell::GROUP_ROW > cols.top && ry < cols.bottom {
                         batch.text_styled(
                             atlas,
                             &Text::literal(text.clone()),
                             cols.list_x + 2.0,
                             ry + 3.0,
-                            shell::with_alpha(crate::graphics_style::STYLE.header_color, page_alpha),
+                            shell::with_alpha(shell::ink::group(), page_alpha),
                             true,
                         );
                     }
@@ -998,7 +1007,7 @@ impl VoltVideoUi {
                             batch,
                             atlas,
                             [cols.list_x + 8.0, ry, cols.list_w - 16.0, 1.0],
-                            shell::with_alpha(crate::hud::rgba(255, 255, 255, 26), page_alpha),
+                            shell::with_alpha(shell::ink::rule(), page_alpha),
                         );
                     }
                     previous_header = false;
@@ -1022,7 +1031,7 @@ impl VoltVideoUi {
                             batch,
                             atlas,
                             [row_rect[0] + 2.0, ry + 1.0, row_rect[2] - 4.0, shell::ROW - 2.0],
-                            shell::with_alpha(crate::hud::rgba(255, 255, 255, 34), page_alpha * hv),
+                            shell::with_alpha(shell::ink::hover(), page_alpha * hv),
                         );
                     }
                     if hovered {
@@ -1037,9 +1046,9 @@ impl VoltVideoUi {
                     let _ = ctrl;
                     let color = shell::with_alpha(
                         if live {
-                            crate::graphics_style::STYLE.title_color
+                            shell::ink::text()
                         } else {
-                            crate::graphics_style::STYLE.description_color
+                            shell::ink::dim()
                         },
                         page_alpha,
                     );
@@ -1049,7 +1058,13 @@ impl VoltVideoUi {
                             batch,
                             atlas,
                             ctrl_rect,
-                            shell::with_alpha(crate::hud::rgba(24, 23, 34, 210), page_alpha),
+                            shell::with_alpha(shell::ink::control(), page_alpha),
+                        );
+                        crate::graphics_style::ring(
+                            batch,
+                            atlas,
+                            ctrl_rect,
+                            shell::with_alpha(shell::ink::control_edge(), page_alpha),
                         );
                         crate::ui::centered_text(
                             batch,
@@ -1067,20 +1082,14 @@ impl VoltVideoUi {
                             crate::graphics_style::fill(
                                 batch,
                                 atlas,
-                                ctrl_rect,
-                                shell::with_alpha(crate::hud::rgba(46, 43, 66, 238), page_alpha),
+                                [tx + 4.0, ry + 14.0, tw - 8.0, 3.0],
+                                shell::with_alpha(shell::ink::trough(), page_alpha),
                             );
                             crate::graphics_style::fill(
                                 batch,
                                 atlas,
-                                [tx + 4.0, ry + 14.0, tw - 8.0, 2.0],
-                                shell::with_alpha(crate::hud::rgba(255, 255, 255, 58), page_alpha),
-                            );
-                            crate::graphics_style::fill(
-                                batch,
-                                atlas,
-                                [tx + 4.0, ry + 14.0, ((tw - 8.0) * position.clamp(0.0, 1.0)).floor(), 2.0],
-                                shell::with_alpha(crate::graphics_style::STYLE.header_color, page_alpha),
+                                [tx + 4.0, ry + 14.0, ((tw - 8.0) * position.clamp(0.0, 1.0)).floor(), 3.0],
+                                shell::with_alpha(shell::ink::fill(), page_alpha),
                             );
                             batch.text_styled(atlas, &Text::literal(values.clone()), tx + 5.0, ry + 5.0, color, true);
                         } else {
@@ -1091,51 +1100,49 @@ impl VoltVideoUi {
                             track: [tx + 5.0, tw - 10.0],
                         });
                     } else {
-                        let chip_w = (value_w + 26.0).clamp(48.0, tw);
-                        let chip_x = tx + tw - chip_w;
-                        let shown_value = shell::fit_end(atlas, &values, (chip_w - 20.0).max(8.0));
-                        crate::graphics_style::fill(
-                            batch,
-                            atlas,
-                            [chip_x, ry + 2.0, chip_w, 16.0],
-                            shell::with_alpha(crate::hud::rgba(24, 23, 34, 210), page_alpha),
+                        // The value, right-aligned between its two arrows, as the light screens
+                        // write it: text on the plate, no box of its own.
+                        let arrow = shell::with_alpha(
+                            if hovered || focused {
+                                shell::ink::text()
+                            } else {
+                                shell::ink::arrow()
+                            },
+                            page_alpha,
                         );
-                        // Under the pointer the chip's own edge lights up; no second ring on it.
+                        let lt = "<";
+                        let gt = ">";
+                        let lt_w = atlas.font.width(lt);
+                        let gt_w = atlas.font.width(gt);
+                        let room = (tw - lt_w - gt_w - 10.0).max(8.0);
+                        let shown_value = shell::fit_end(atlas, &values, room);
+                        batch.text_styled(atlas, &Text::literal(lt), tx, ry + 6.0, arrow, false);
+                        batch.text_styled(
+                            atlas,
+                            &Text::literal(gt),
+                            tx + tw - gt_w,
+                            ry + 6.0,
+                            arrow,
+                            false,
+                        );
+                        // Right-aligned against the arrow, the way the light screens write a value.
+                        let value_x = tx + tw - gt_w - 6.0 - atlas.font.width(&shown_value);
+                        batch.text_styled(
+                            atlas,
+                            &Text::literal(shown_value),
+                            value_x.floor(),
+                            ry + 6.0,
+                            color,
+                            true,
+                        );
                         if hovered || focused {
                             crate::graphics_style::ring(
                                 batch,
                                 atlas,
-                                [chip_x, ry + 2.0, chip_w, 16.0],
-                                shell::with_alpha(crate::graphics_style::STYLE.header_color, page_alpha),
+                                [tx, ry + 2.0, tw, 16.0],
+                                shell::with_alpha(shell::ink::control_lit(), page_alpha),
                             );
                         }
-                        let arrow = shell::with_alpha(crate::graphics_style::STYLE.description_color, page_alpha);
-                        batch.text_styled(
-                            atlas,
-                            &Text::literal("<"),
-                            chip_x + 5.0,
-                            ry + 6.0,
-                            arrow,
-                            false,
-                        );
-                        let gt = atlas.font.width(">");
-                        batch.text_styled(
-                            atlas,
-                            &Text::literal(">"),
-                            chip_x + chip_w - gt - 5.0,
-                            ry + 6.0,
-                            arrow,
-                            false,
-                        );
-                        crate::ui::centered_text(
-                            batch,
-                            atlas,
-                            &Text::literal(shown_value),
-                            chip_x + 10.0,
-                            ry + 6.0,
-                            (chip_w - 20.0).max(8.0),
-                            color,
-                        );
                         crate::widgets::target_as(row_rect, crate::widgets::Kind::Button);
                     }
                     let name_max = (tx - (cols.list_x + shell::INSET) - 6.0).max(24.0);
@@ -1159,7 +1166,7 @@ impl VoltVideoUi {
                 &Text::literal(lang::get("No settings match.")),
                 cols.list_x + 2.0,
                 cols.top + 4.0,
-                shell::with_alpha(crate::graphics_style::STYLE.description_color, page_alpha),
+                shell::with_alpha(shell::ink::dim(), page_alpha),
                 true,
             );
         }
