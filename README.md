@@ -145,6 +145,20 @@ Contributions, bug reports and optimisations are welcome.
   Questions, bug reports and builds: <a href="https://discord.gg/pSVVJ7PbrJ">Discord</a> · <a href="https://github.com/decreased890-del/volt-plus">GitHub</a>
 </p>
 
+### Play and Starling
+
+Play starts **Starling's** game — the newest engine, in Starling's own APK — instead of the
+engine built into this app. Starling Preview (`io.github.juanluci.starling.preview`) is looked
+for first, then the release, then a dev build; its `GameActivity` is started by name, which is
+what Starling's own launcher does on a plain open, so **Starling's launcher screens never
+appear**. On a phone with no Starling at all, Play runs the engine built into this app, exactly
+as before.
+
+The dashboard, the settings pages and the in-game overlay are this app's own and unchanged. The
+manifest names Starling's packages in `<queries>` (`packaging/android/AndroidManifest.xml`)
+because Android 11 and up only answer for packages an app names. The code is
+`crates/horizon-client/src/android/starling_game.rs` with the JNI in `android/native_ime.rs`.
+
 ### Nexora assets
 
 The launcher’s Nexora toggle starts the game with `--nexora`; leaving it off
