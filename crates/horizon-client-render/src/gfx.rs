@@ -493,7 +493,7 @@ impl Renderer {
             Err(why) => {
                 self.device_lost
                     .store(true, std::sync::atomic::Ordering::Relaxed);
-                Err(why)
+                Err(why.into())
             }
         }
     }
