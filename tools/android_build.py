@@ -245,7 +245,7 @@ def main():
     environment['ANDROID_HOME'] = str(args.sdk)
     variant = 'release' if args.release_candidate else 'debug'
     if args.debug_apk:
-        dev_properties = ['-PappId=vp.net.voltplus.debug', '-PappLabel=Volt Plus Debug']
+        dev_properties = ['-PappId=vp.net.voltplus.debug', '-PappLabel=rust debug']
         if args.dev_build:
             dev_properties += ['-PdevBuild=' + args.dev_build, '-PdevVersionCode=' + str(args.dev_version_code)]
     else:

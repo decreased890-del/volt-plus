@@ -28,6 +28,14 @@
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
+    <!-- Play starts Starling's game in Starling's own APK (starling_game.rs). Android 11 and up
+         only let an app see — and so start — packages it names here, so the play button would
+         silently fall back to the built-in engine on a phone that has Starling installed. -->
+    <queries>
+        <package android:name="io.github.juanluci.starling.preview" />
+        <package android:name="io.github.juanluci.starling" />
+        <package android:name="io.github.juanluci.starling.dev" />
+    </queries>
     <application android:label="${appLabel}" android:appCategory="game" android:icon="@drawable/launcher_icon" android:banner="@drawable/tv_banner" android:allowBackup="false" android:extractNativeLibs="true" android:usesCleartextTraffic="false">
         <provider android:name="dev.horizon.android.HorizonDocumentsProvider" android:authorities="${applicationId}.documents" android:exported="true" android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS">
             <intent-filter>

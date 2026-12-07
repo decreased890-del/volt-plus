@@ -52,6 +52,9 @@ mod exit_reports;
 mod gallery;
 #[path = "android/native_ime.rs"]
 mod native_ime;
+// Play hands the game to Starling's own APK, straight into its game.
+#[path = "android/starling_game.rs"]
+mod starling_game;
 #[path = "android/performance.rs"]
 mod performance;
 #[path = "android/platform.rs"]
