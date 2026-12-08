@@ -1566,6 +1566,40 @@ impl Launcher {
         }
     }
 
+    /// The new game: rust, the copy that ships inside this APK (`starling_game`). Play keeps
+    /// starting this app's own engine; this is the button above it, and it never opens Starling's
+    /// launcher — only the game.
+    pub(super) fn play_rust(&mut self) -> Result<()> {
+        use crate::starling_game::Play;
+        match crate::starling_game::play() {
+            Play::Started => {
+                self.catalog.status = "Starting rust...".into();
+                self.error = None;
+                self.launching = false;
+            }
+            Play::Installing => {
+                self.catalog.status = "rust is installing: confirm the install to play".into();
+                self.launching = false;
+            }
+            Play::Permission => {
+                self.catalog.status =
+                    "Allow \"install unknown apps\" for this app, then tap again".into();
+                self.launching = false;
+            }
+            Play::Failed => {
+                self.catalog.status = "rust could not be installed or started".into();
+                self.error = Some("rust could not be installed or started".into());
+            }
+            // A build without the bundle: rust is not in this APK, so say so rather than
+            // pretending the tap did something.
+            Play::Missing => {
+                self.catalog.status =
+                    "This build carries no rust: it plays the engine it ships".into();
+            }
+        }
+        Ok(())
+    }
+
     fn action(&mut self, events: &ActiveEventLoop) -> Result<()> {
         if self.exit_confirmation
             || self.chooser.is_some()
@@ -1582,37 +1616,6 @@ impl Launcher {
             "play_requested",
             || serde_json::json!({"renderer":self.catalog.config.renderer.label(),"resolution_percent":self.catalog.config.render_scale.percent()}),
         );
-        // Play starts the game that ships inside this app — Starling's engine, the newest one,
-        // called rust — and never Starling's launcher (see `starling_game`). The first Play
-        // unpacks the bundled APK and lets Android's installer ask once; from then on it goes
-        // straight into the game. Nothing else here changes: the dashboard, the settings pages
-        // and this app's in-game overlay are untouched, and the engine built into the app still
-        // plays when a build carries no bundle at all (`Play::Missing`).
-        match crate::starling_game::play() {
-            crate::starling_game::Play::Started => {
-                self.catalog.status = "Starting rust...".into();
-                self.launching = false;
-                return Ok(());
-            }
-            crate::starling_game::Play::Installing => {
-                self.catalog.status =
-                    "rust is installing: confirm the install to play".into();
-                self.launching = false;
-                return Ok(());
-            }
-            crate::starling_game::Play::Permission => {
-                self.catalog.status =
-                    "Allow \"install unknown apps\" for this app, then tap Play again".into();
-                self.launching = false;
-                return Ok(());
-            }
-            crate::starling_game::Play::Failed => {
-                self.catalog.status = "rust could not be installed or started".into();
-                self.error = Some("rust could not be installed or started".into());
-                return Ok(());
-            }
-            crate::starling_game::Play::Missing => {}
-        }
         horizon_client::android_runtime::configure_worker_limit(self.catalog.config.worker_limit);
         horizon_client::android_runtime::configure_cache_budget(
             self.catalog.config.cache_budget_mib,

@@ -145,24 +145,25 @@ Contributions, bug reports and optimisations are welcome.
   Questions, bug reports and builds: <a href="https://discord.gg/pSVVJ7PbrJ">Discord</a> · <a href="https://github.com/decreased890-del/volt-plus">GitHub</a>
 </p>
 
-### Play, Starling and rust
+### Play, and rust
 
-The game ships **inside this APK**: `tools/android_build.py` downloads the pinned Starling release
-(`preview-2026.12.05`, SHA-256 checked), packs the right APK for the build's architecture into the
-assets as `assets/rust.apk`, and Play installs it from there — nobody installs a second app by
-hand. Android never lets one app install another silently, so the first Play hands the APK to
-Android's own installer, which asks **once**; from that install on, Play goes straight into the
-game's activity (`io.github.juanluci.starling.GameActivity`), which is what Starling's own
-launcher does on a plain open — **Starling's launcher screens never appear**.
+**Play** starts the engine built into this app, as it always has — the game the launcher installs
+and updates itself.
 
-Starling is called **rust** wherever the player reads it (the status line, the installer it
-asks, this document). A build made without the bundle — `HORIZON_SKIP_GAME_BUNDLE=1`, an
-unreachable network, or an architecture with no pinned APK — carries no game and Play runs the
-engine built into the app, as before.
+**Launch with new rust**, the button right above it, starts the game that ships *inside* this APK:
+`tools/android_build.py` downloads the pinned Starling release (`preview-2026.12.05`, SHA-256
+checked) and packs the right APK for the build's architecture into the assets as `assets/rust.apk`.
+The first tap hands that copy to Android's own installer, which asks **once**; from then on the
+button goes straight into the game's activity, `io.github.juanluci.starling.GameActivity`, which is
+what Starling's own launcher does on a plain open — **Starling's launcher screens never appear**.
 
-The dashboard, the settings pages and the in-game overlay are this app's own and unchanged. The
-code is `crates/horizon-client/src/android/starling_game.rs` (Rust),
-`packaging/android/java/dev/horizon/android/InstallGame.java` (the installer) and the
+Starling is called **rust** wherever the player reads it. A build made without the bundle
+(`HORIZON_SKIP_GAME_BUNDLE=1`, an unreachable network, or an architecture with no pinned APK)
+carries no game and the button says so.
+
+The dashboard, the settings pages and the in-game overlay are this app's own. The code is
+`crates/horizon-client/src/android/starling_game.rs` (Rust),
+`packaging/android/java/dev/horizon/android/InstallGame.java` (the installer and the start) and the
 `assets/rust.apk` staging in `tools/android_build.py`.
 
 ### Nexora assets

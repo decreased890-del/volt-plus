@@ -496,6 +496,8 @@ pub(super) enum Action {
     SetInventorySubTab(crate::catalog::InventorySubTab),
     RefreshWorlds,
     PlayWorld(usize),
+    /// The new game: rust, which ships inside this APK (see `starling_game`).
+    PlayRust,
     InspectWorld(usize),
     CloseWorldInspection,
     DeleteWorld(usize),
@@ -2157,6 +2159,13 @@ impl Launcher {
                 ui.icon(Icon::Play, play_rect[0] + 16.0, play_rect[1] + 12.0, 16.0, my3_text());
                 ui.centered_fit(Face::SemiBold, 14.0, [play_rect[0] + 28.0, play_rect[1], play_rect[2] - 36.0, play_rect[3]], my3_text(), label);
                 if !is_launching { self.targets.push((play_rect, Action::Play)); }
+                // The new game, right above Play: rust ships inside this APK (starling_game) and
+                // is started without Starling's launcher. Play keeps starting this app's engine.
+                let rust_rect = [play_rect[0], h - 96.0, play_w, 34.0];
+                ui.rounded(rust_rect[0], rust_rect[1], rust_rect[2], rust_rect[3], 17.0, my3_card_bg());
+                ui.stroke_rounded(rust_rect[0], rust_rect[1], rust_rect[2], rust_rect[3], 17.0, 1.2, my3_accent());
+                ui.centered_fit(Face::SemiBold, 13.0, rust_rect, my3_text(), "Launch with new rust");
+                if !is_launching { self.targets.push((rust_rect, Action::PlayRust)); }
                 button(&mut ui, &mut self.targets, [12.0, h - 82.0, 118.0, 32.0], "Touch layout", Action::OpenControlEditor, false);
                 button(&mut ui, &mut self.targets, [136.0, h - 82.0, 108.0, 32.0],
                     &format!("Profile {}", self.catalog.config.profile + 1), Action::Profile, false);
@@ -11744,6 +11753,7 @@ impl Launcher {
                 }
             }
             Some(Action::Play) => self.action(events)?,
+            Some(Action::PlayRust) => self.play_rust()?,
             Some(Action::SetReplaysSubTab(tab)) => {
                 self.catalog.replays_sub_tab = tab;
                 self.catalog.scroll = 0.0;
