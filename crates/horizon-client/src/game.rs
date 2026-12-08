@@ -22959,7 +22959,7 @@ pub fn run() -> Result<()> {
     let mut early_settings = Settings::load(&std::env::current_dir()?.join("options.txt"));
     // Nexora's buttons are its resource pack: installed in the game folder and put on the pack
     // stack by a Nexora run, taken off (and removed) by every other run, before the packs are read.
-    crate::nexora::apply_resource_pack(&mut early_settings, &std::env::current_dir()?);
+    horizon_client::nexora::apply_resource_pack(&mut early_settings, &std::env::current_dir()?);
     // Minecraft's constructor opens the narrator; a server has none.
     if options.execution_role.is_client() {
         narrator::start(&early_settings);
