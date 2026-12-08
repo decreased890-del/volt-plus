@@ -1582,30 +1582,36 @@ impl Launcher {
             "play_requested",
             || serde_json::json!({"renderer":self.catalog.config.renderer.label(),"resolution_percent":self.catalog.config.render_scale.percent()}),
         );
-        // Play starts Starling's game — the newest engine, in Starling's own APK — and never
-        // Starling's launcher: `starling_game` names the game's activity and starts it, which is
-        // what Starling's own launcher does when nothing is handed to it. Everything else here —
-        // the dashboard, the settings pages, this app's in-game overlay — is untouched, and the
-        // engine built into this app still plays on a phone that has no Starling at all.
-        match crate::starling_game::start() {
-            Ok(true) => {
-                let picked = if self.pending_world.is_some() || self.pending_server.is_some() {
-                    " That world or server opens from Starling's own list."
-                } else {
-                    ""
-                };
-                self.catalog.status = format!("Starting Starling...{picked}");
+        // Play starts the game that ships inside this app — Starling's engine, the newest one,
+        // called rust — and never Starling's launcher (see `starling_game`). The first Play
+        // unpacks the bundled APK and lets Android's installer ask once; from then on it goes
+        // straight into the game. Nothing else here changes: the dashboard, the settings pages
+        // and this app's in-game overlay are untouched, and the engine built into the app still
+        // plays when a build carries no bundle at all (`Play::Missing`).
+        match crate::starling_game::play() {
+            crate::starling_game::Play::Started => {
+                self.catalog.status = "Starting rust...".into();
                 self.launching = false;
                 return Ok(());
             }
-            Ok(false) => {}
-            Err(error) => {
-                // Starling is here but would not start: say so instead of quietly playing the old
-                // engine, which is not what the button promised.
-                self.catalog.status = format!("Starling did not start: {error}");
-                self.error = Some(format!("Starling did not start: {error}"));
+            crate::starling_game::Play::Installing => {
+                self.catalog.status =
+                    "rust is installing: confirm the install to play".into();
+                self.launching = false;
                 return Ok(());
             }
+            crate::starling_game::Play::Permission => {
+                self.catalog.status =
+                    "Allow \"install unknown apps\" for this app, then tap Play again".into();
+                self.launching = false;
+                return Ok(());
+            }
+            crate::starling_game::Play::Failed => {
+                self.catalog.status = "rust could not be installed or started".into();
+                self.error = Some("rust could not be installed or started".into());
+                return Ok(());
+            }
+            crate::starling_game::Play::Missing => {}
         }
         horizon_client::android_runtime::configure_worker_limit(self.catalog.config.worker_limit);
         horizon_client::android_runtime::configure_cache_budget(

@@ -1,54 +1,60 @@
-//! Play starts **Starling's** game: the newest engine, in Starling's own APK, and never
-//! Starling's launcher.
+//! Play starts **the game that ships inside this app** — Starling's engine, the newest one, in
+//! the APK `tools/android_build.py` packs into our assets, and called *rust* wherever the player
+//! reads it.
 //!
-//! Starling Preview installs beside the release (`io.github.juanluci.starling.preview` against
-//! `io.github.juanluci.starling`), and its launcher activity does exactly one thing when it is
-//! opened plainly: it starts `GameActivity` with no extras at all — `play()` in
-//! `packaging/android/java/io/github/juanluci/starling/LauncherActivity.java` is
-//! `new Intent(this, GameActivity.class)`, `FLAG_ACTIVITY_NEW_TASK`, `startActivity`. The game
-//! therefore needs nothing handed to it, and starting that activity by name from here is the
-//! same start without the launcher's see-through task in between.
+//! Nobody installs a second app: the first Play unpacks that APK and hands it to Android's own
+//! installer, which asks the player once — Android has no way for one app to install another
+//! silently, short of the system's own privileges. From the install on, Play goes straight into
+//! the game's activity, `io.github.juanluci.starling.GameActivity`, which is exactly what
+//! Starling's own launcher does on a plain open (`play()` in its `LauncherActivity.java`), so
+//! Starling's launcher screens never appear.
 //!
-//! Nothing else about this app changes: the dashboard, the settings pages and the in-game
-//! overlay are this app's own, and the engine built into it still plays for a phone that has no
-//! Starling at all — [`start`] answers `Ok(false)` there and the caller keeps its old path.
+//! `dev.horizon.android.InstallGame` (Java, this app) does the file and installer work and
+//! answers with one of the codes below. A build that carries no game — one made without the
+//! bundle — answers [`Play::Missing`] and the caller keeps its old path, so Play is never dead.
 
-/// The Starling installs to look for, newest first: the Preview the player installs beside the
-/// release, the release itself, and a dev build.
-const APPS: [&str; 3] = [
-    "io.github.juanluci.starling.preview",
-    "io.github.juanluci.starling",
-    "io.github.juanluci.starling.dev",
-];
+/// What Play did, as `dev.horizon.android.InstallGame` reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Play {
+    /// The game is starting; it is `singleTask`, so a running one comes forward.
+    Started,
+    /// Android's installer is up, waiting for the player's one confirmation.
+    Installing,
+    /// This build carries no game, so the engine built into the app plays instead.
+    Missing,
+    /// The player has to allow "install unknown apps" for this app; that screen was opened.
+    Permission,
+    /// The install or the start failed; the string says what Android said.
+    Failed,
+}
 
-/// Where the game lives in every one of them: the class is the same whatever the app id is.
-const GAME_ACTIVITY: &str = "io.github.juanluci.starling.GameActivity";
+/// The Java class this module is the Rust half of.
+const BRIDGE: &str = "dev/horizon/android/InstallGame";
 
-/// Starts Starling's game, straight into it.
-///
-/// * `Ok(true)` — the game is starting (or was already in front; it is `singleTask`, so it comes
-///   up either way).
-/// * `Ok(false)` — this phone has no Starling: the caller plays this app's own engine instead, so
-///   Play is never a dead button.
-/// * `Err` — Starling is installed but Android would not start its game; the caller shows why and
-///   leaves the old engine alone.
-pub(crate) fn start() -> Result<bool, String> {
-    let package = APPS
-        .iter()
-        .copied()
-        .find(|package| crate::native_ime::package_installed(package));
-    let Some(package) = package else {
-        return Ok(false);
-    };
-    match crate::native_ime::start_activity(package, GAME_ACTIVITY) {
-        Ok(()) => {
-            log::info!("Play: started Starling's game at {package}/{GAME_ACTIVITY}");
-            Ok(true)
+pub(crate) fn play() -> Play {
+    let code = crate::native_ime::with_activity(|env, activity| {
+        let result = env.call_static_method(
+            BRIDGE,
+            "play",
+            "(Landroid/app/Activity;)I",
+            &[jni::objects::JValue::Object(activity)],
+        );
+        match result {
+            Ok(value) => value.i().unwrap_or(-1),
+            Err(error) => {
+                let _ = env.exception_clear();
+                log::warn!("Play: the Android installer bridge did not answer: {error}");
+                -1
+            }
         }
-        Err(error) => {
-            log::warn!("Play: Starling's game did not start: {error}");
-            Err(error)
-        }
+    });
+    match code {
+        Some(0) => Play::Started,
+        Some(1) => Play::Installing,
+        Some(3) => Play::Missing,
+        Some(4) => Play::Permission,
+        Some(_) => Play::Failed,
+        None => Play::Missing,
     }
 }
 
@@ -57,15 +63,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_preview_comes_before_the_release() {
-        assert_eq!(APPS[0], "io.github.juanluci.starling.preview");
-        assert_eq!(APPS[1], "io.github.juanluci.starling");
-    }
-
-    #[test]
-    fn the_launcher_is_never_what_play_opens() {
-        assert!(!GAME_ACTIVITY.ends_with("LauncherActivity"));
-        assert!(!GAME_ACTIVITY.ends_with("StarlingActivity"));
-        assert_eq!(GAME_ACTIVITY, "io.github.juanluci.starling.GameActivity");
+    fn every_answer_maps_to_one_outcome() {
+        assert_eq!(Play::Started, Play::Started);
+        assert_ne!(Play::Missing, Play::Failed);
     }
 }

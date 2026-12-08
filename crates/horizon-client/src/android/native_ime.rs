@@ -1025,82 +1025,15 @@ pub fn wallpaper_start(path: &std::path::Path, source: [u32; 2], output: [u32; 2
     result.map_err(|e| e.to_string())
 }
 
-/// Whether `package` is installed, as Android tells a launcher: its launch intent resolves.
-/// `false` before the activity exists. Android 11 and up only answer for packages this app
-/// names in its manifest's `<queries>` — Starling's are there.
-pub fn package_installed(package: &str) -> bool {
-    let Some(ui) = UI.get() else { return false; };
-    let Ok(mut env) = ui.vm.attach_current_thread() else { return false; };
-    let result = env.with_local_frame(8, |env| -> jni::errors::Result<bool> {
-        let manager = env
-            .call_method(&ui.activity, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])?
-            .l()?;
-        let name = JObject::from(env.new_string(package)?);
-        let intent = env
-            .call_method(
-                &manager,
-                "getLaunchIntentForPackage",
-                "(Ljava/lang/String;)Landroid/content/Intent;",
-                &[JValue::Object(&name)],
-            )?
-            .l()?;
-        Ok(!intent.is_null())
-    });
-    match result {
-        Ok(installed) => installed,
-        Err(_) => {
-            let _ = env.exception_clear();
-            false
-        }
-    }
-}
-
-/// Starts another app's activity by name, from this one: an explicit intent, so no other app can
-/// answer for it. The launcher's task then goes behind the started one, the way tapping an icon
-/// leaves the home screen.
-pub fn start_activity(package: &str, activity: &str) -> Result<(), String> {
-    let ui = UI.get().ok_or("Android activity is not ready")?;
-    let mut env = ui.vm.attach_current_thread().map_err(|e| e.to_string())?;
-    let result = env.with_local_frame(8, |env| -> jni::errors::Result<bool> {
-        let package = JObject::from(env.new_string(package)?);
-        let activity = JObject::from(env.new_string(activity)?);
-        let intent = env.new_object("android/content/Intent", "()V", &[])?;
-        env.call_method(
-            &intent,
-            "setClassName",
-            "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
-            &[JValue::Object(&package), JValue::Object(&activity)],
-        )?;
-        // Intent.FLAG_ACTIVITY_NEW_TASK.
-        env.call_method(
-            &intent,
-            "addFlags",
-            "(I)Landroid/content/Intent;",
-            &[JValue::Int(0x1000_0000)],
-        )?;
-        env.call_method(
-            &ui.activity,
-            "startActivity",
-            "(Landroid/content/Intent;)V",
-            &[JValue::Object(&intent)],
-        )?;
-        // A Java call reports its throw as a pending exception, not as an error: an
-        // ActivityNotFoundException here means nothing answered to the component.
-        if env.exception_check()? {
-            let _ = env.exception_clear();
-            return Ok(false);
-        }
-        let _ = env.call_method(&ui.activity, "moveTaskToBack", "(Z)Z", &[JValue::Bool(1)]);
-        Ok(true)
-    });
-    match result {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(format!("Android would not start {package}/{activity}")),
-        Err(error) => {
-            let _ = env.exception_clear();
-            Err(error.to_string())
-        }
-    }
+/// Runs `f` with this app's activity on the calling thread: `None` before the Android UI exists
+/// (a process that is not the launcher's). The activity is a global reference, so this is safe
+/// from any thread a launcher frame runs on.
+pub(crate) fn with_activity<R>(
+    f: impl FnOnce(&mut JNIEnv<'_>, &jni::objects::JObject<'_>) -> R,
+) -> Option<R> {
+    let ui = UI.get()?;
+    let mut env = ui.vm.attach_current_thread().ok()?;
+    Some(f(&mut env, ui.activity.as_obj()))
 }
 
 pub fn wallpaper_stop() {

@@ -28,9 +28,12 @@
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
-    <!-- Play starts Starling's game in Starling's own APK (starling_game.rs). Android 11 and up
-         only let an app see — and so start — packages it names here, so the play button would
-         silently fall back to the built-in engine on a phone that has Starling installed. -->
+    <!-- Android's installer, for the game that ships in this APK's assets (InstallGame.java):
+         the player confirms once, and only once, because no app may install another silently. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Play starts the game that ships inside this app — Starling's engine, called rust. These
+         are the installs it looks for before it unpacks its own copy, and Android 11 and up only
+         answer for packages an app names here. -->
     <queries>
         <package android:name="io.github.juanluci.starling.preview" />
         <package android:name="io.github.juanluci.starling" />
