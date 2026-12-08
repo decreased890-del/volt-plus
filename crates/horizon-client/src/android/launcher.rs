@@ -1596,8 +1596,17 @@ impl Launcher {
                 self.launching = false;
             }
             Play::Failed => {
-                self.catalog.status = "rust could not be installed or started".into();
-                self.error = Some("rust could not be installed or started".into());
+                // Say what Android said: "not installed" and "the installer refused" are
+                // different problems, and only this line tells them apart.
+                let why = crate::starling_game::last_error();
+                let message = if why.is_empty() {
+                    "rust could not be installed or started".to_owned()
+                } else {
+                    format!("rust: {why}")
+                };
+                log::warn!("Play rust: {message}");
+                self.catalog.status = message.clone();
+                self.error = Some(message);
             }
             // A build without the bundle: rust is not in this APK, so say so rather than
             // pretending the tap did something.

@@ -111,23 +111,39 @@ public final class InstallGame {
             install(activity, apk);
             return INSTALLING;
         } catch (Exception error) {
-            lastError = String.valueOf(error.getMessage());
+            lastError = error.getClass().getSimpleName() + ": " + error.getMessage();
             return FAILED;
         }
     }
 
     /** Opens the game itself — never its launcher's screens. */
     private static boolean start(Activity activity, String packageName) {
+        Intent game = new Intent();
+        game.setClassName(packageName, GAME_ACTIVITY);
+        game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
-            Intent game = new Intent();
-            game.setClassName(packageName, GAME_ACTIVITY);
-            game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             activity.startActivity(game);
             // Behind the game, the way tapping an icon leaves the home screen.
             activity.moveTaskToBack(true);
             return true;
         } catch (RuntimeException error) {
+            // An install whose game activity is not called that — an older Starling — still
+            // hands straight over to its game when its own entry is opened, so that is the
+            // fallback rather than an error the player can do nothing about.
             lastError = String.valueOf(error.getMessage());
+        }
+        Intent entry = activity.getPackageManager().getLaunchIntentForPackage(packageName);
+        if (entry == null) {
+            lastError = "the game's entry is not there (" + lastError + ")";
+            return false;
+        }
+        entry.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            activity.startActivity(entry);
+            activity.moveTaskToBack(true);
+            return true;
+        } catch (RuntimeException error) {
+            lastError = error.getClass().getSimpleName() + ": " + error.getMessage();
             return false;
         }
     }
@@ -141,7 +157,7 @@ public final class InstallGame {
         } catch (Exception ignored) {
             // A version-less cache file: the copy below still replaces a partial one.
         }
-        File apk = new File(activity.getCacheDir(), "rust-" + version + ".apk");
+        File apk = new File(activity.getFilesDir(), "rust-" + version + ".apk");
         if (apk.isFile() && apk.length() > 0) {
             return apk;
         }

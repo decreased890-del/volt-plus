@@ -8157,8 +8157,11 @@ impl Game<'_> {
     fn hud_layers(&mut self, size: [u32; 2]) -> HudBatch {
         // A Nexora title's screens: every button is crystal red while they draw
         // (`ui::NexoraLook`), and the line down the left edge goes over them.
-        let nexora_menu = self.title.as_ref().is_some_and(|t| t.nexora)
-            && horizon_client::nexora::clips().is_some();
+        // Nexora's look is Nexora's run only: without `--nexora` nothing of it may paint,
+        // whatever a title built earlier in this process remembers.
+        let nexora_menu = horizon_client::nexora::enabled()
+            && horizon_client::nexora::clips().is_some()
+            && self.title.as_ref().is_some_and(|t| t.nexora);
         let _look = horizon_client::ui::NexoraLook::enter(nexora_menu);
         let mut batch = self.hud_layers_inner(size, nexora_menu);
         // The line goes over the title's screens, not over the loading picture

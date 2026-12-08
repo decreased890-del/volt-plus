@@ -58,6 +58,27 @@ pub(crate) fn play() -> Play {
     }
 }
 
+/// What Java said went wrong, for the status line: empty when nothing did.
+pub(crate) fn last_error() -> String {
+    crate::native_ime::with_activity(|env, _activity| {
+        let answer = env.call_static_method(BRIDGE, "lastError", "()Ljava/lang/String;", &[]);
+        match answer {
+            Ok(value) => value
+                .l()
+                .ok()
+                .filter(|object| !object.is_null())
+                .and_then(|object| env.get_string((&object).into()).ok())
+                .map(|text| text.into())
+                .unwrap_or_default(),
+            Err(_) => {
+                let _ = env.exception_clear();
+                String::new()
+            }
+        }
+    })
+    .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

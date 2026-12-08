@@ -2159,13 +2159,6 @@ impl Launcher {
                 ui.icon(Icon::Play, play_rect[0] + 16.0, play_rect[1] + 12.0, 16.0, my3_text());
                 ui.centered_fit(Face::SemiBold, 14.0, [play_rect[0] + 28.0, play_rect[1], play_rect[2] - 36.0, play_rect[3]], my3_text(), label);
                 if !is_launching { self.targets.push((play_rect, Action::Play)); }
-                // The new game, right above Play: rust ships inside this APK (starling_game) and
-                // is started without Starling's launcher. Play keeps starting this app's engine.
-                let rust_rect = [play_rect[0], h - 96.0, play_w, 34.0];
-                ui.rounded(rust_rect[0], rust_rect[1], rust_rect[2], rust_rect[3], 17.0, my3_card_bg());
-                ui.stroke_rounded(rust_rect[0], rust_rect[1], rust_rect[2], rust_rect[3], 17.0, 1.2, my3_accent());
-                ui.centered_fit(Face::SemiBold, 13.0, rust_rect, my3_text(), "Launch with new rust");
-                if !is_launching { self.targets.push((rust_rect, Action::PlayRust)); }
                 button(&mut ui, &mut self.targets, [12.0, h - 82.0, 118.0, 32.0], "Touch layout", Action::OpenControlEditor, false);
                 button(&mut ui, &mut self.targets, [136.0, h - 82.0, 108.0, 32.0],
                     &format!("Profile {}", self.catalog.config.profile + 1), Action::Profile, false);
@@ -2257,6 +2250,30 @@ impl Launcher {
                     &format!("Nexora: {}", if nexora_on { "ON" } else { "OFF" }),
                 );
                 self.targets.push((nexora_rect, Action::ToggleNexora));
+                // The new game sits beside the Nexora switch, the same size as it: rust ships
+                // inside this APK (starling_game) and starts without Starling's launcher. When
+                // there is no room beside it, it goes above the switch instead of over Play.
+                let beside = [
+                    nexora_rect[0] + nexora_rect[2] + 6.0,
+                    nexora_rect[1],
+                    nex_w,
+                    nex_h,
+                ];
+                let rust_rect = if beside[0] + beside[2] <= gx - 8.0 {
+                    beside
+                } else {
+                    [nexora_rect[0], nexora_rect[1] - nex_h - 6.0, nex_w, nex_h]
+                };
+                ui.rounded(rust_rect[0], rust_rect[1], rust_rect[2], rust_rect[3], 12.0, my3_surface_high());
+                ui.border(rust_rect[0], rust_rect[1], rust_rect[2], rust_rect[3], 12.0, my3_border());
+                ui.centered_fit(
+                    Face::SemiBold,
+                    10.0,
+                    [rust_rect[0] + 6.0, rust_rect[1], rust_rect[2] - 12.0, rust_rect[3]],
+                    my3_text(),
+                    "Launch rust",
+                );
+                if !is_launching { self.targets.push((rust_rect, Action::PlayRust)); }
             }
         } else if page == Page::Skins {
             self.wardrobe.draw(
