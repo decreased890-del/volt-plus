@@ -67,8 +67,11 @@ pub(crate) fn last_error() -> String {
                 .l()
                 .ok()
                 .filter(|object| !object.is_null())
-                .and_then(|object| env.get_string((&object).into()).ok())
-                .map(|text| text.into())
+                .and_then(|object| {
+                    // Copied out while the Java string is alive: the text outlives it here.
+                    let text = env.get_string((&object).into()).ok()?;
+                    Some(text.into())
+                })
                 .unwrap_or_default(),
             Err(_) => {
                 let _ = env.exception_clear();
