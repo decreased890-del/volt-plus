@@ -1570,6 +1570,15 @@ impl Launcher {
     /// starting this app's own engine; this is the button above it, and it never opens Starling's
     /// launcher — only the game.
     pub(super) fn play_rust(&mut self) -> Result<()> {
+        // volt's folder and rust's are kept in step, newest file wins: what the player built in
+        // volt is in `rust/` before rust starts, and the other way round before volt starts.
+        let volt = self.catalog.config.game_home(&self.home);
+        let rust = crate::worlds_sync::rust_home(&self.home);
+        match crate::worlds_sync::sync(&volt, &rust) {
+            Ok(0) => {}
+            Ok(files) => log::info!("rust: {files} file(s) copied over from volt"),
+            Err(error) => log::warn!("rust: could not copy volt's worlds: {error}"),
+        }
         use crate::starling_game::Play;
         match crate::starling_game::play() {
             Play::Started => {
@@ -1626,7 +1635,7 @@ impl Launcher {
             if !self.launching {
                 self.launching = true;
                 self.error = None;
-                self.catalog.status = "Launching Minecraft 26.3...".into();
+                self.catalog.status = "Starting volt...".into();
                 let game_home = self.catalog.config.game_home(&self.home);
                 if !self.session_ready && crate::account::Accounts::load().selected().is_some() {
                     let id = self.catalog.config.microsoft_client_id.clone();
@@ -1799,6 +1808,14 @@ impl Launcher {
             } else {
                 self.pending_server.take()
             };
+            // What was built in rust comes back to volt, newest file wins — right before the
+            // engine starts, so the world list it opens is this launch's.
+            let rust_home = crate::worlds_sync::rust_home(&self.home);
+            match crate::worlds_sync::sync(&rust_home, &game_home) {
+                Ok(0) => {}
+                Ok(files) => log::info!("volt: {files} file(s) copied over from rust"),
+                Err(error) => log::warn!("volt: could not copy rust's worlds: {error}"),
+            }
             let request = crate::game_launch::LaunchRequest {
                 resources: self
                     .home

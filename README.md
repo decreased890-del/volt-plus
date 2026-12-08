@@ -161,6 +161,16 @@ Starling is called **rust** wherever the player reads it. A build made without t
 (`HORIZON_SKIP_GAME_BUNDLE=1`, an unreachable network, or an architecture with no pinned APK)
 carries no game and the button says so.
 
+### The two folders: volt and rust
+
+* **volt** — the engine built into the app. Its game folder stays exactly where it was.
+* **rust** — the new game. Its folder is `rust/` beside the app's home.
+
+Before either one starts, the other's worlds (`saves/`), `servers.dat` and `options.txt` are copied
+over, file by file and only where the source is newer, so a world built in one opens in the other.
+Nothing is moved or deleted, and a file neither side touched is not rewritten. The copy is
+`crates/horizon-client/src/android/worlds_sync.rs`.
+
 The dashboard, the settings pages and the in-game overlay are this app's own. The code is
 `crates/horizon-client/src/android/starling_game.rs` (Rust),
 `packaging/android/java/dev/horizon/android/InstallGame.java` (the installer and the start) and the
