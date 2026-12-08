@@ -1,6 +1,7 @@
 {
   "pack": {
-    "pack_format": 97,
-    "description": "Nexora: crystal buttons, applied only when the game is launched with Nexora on"
+    "min_format": 97,
+    "max_format": 97,
+    "description": "Nexora: crystal-red buttons. On by itself when the game starts with Nexora."
   }
 }

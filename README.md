@@ -147,24 +147,27 @@ Contributions, bug reports and optimisations are welcome.
 
 ### Play, and rust
 
-**Play** starts the engine built into this app, as it always has — the game the launcher installs
-and updates itself.
-
-**Launch with new rust**, the button right above it, starts the game that ships *inside* this APK:
+**Play** starts the game that ships *inside* this APK, which is the only Starling there is:
 `tools/android_build.py` downloads the pinned Starling release (`preview-2026.12.05`, SHA-256
 checked) and packs the right APK for the build's architecture into the assets as `assets/rust.apk`.
-The first tap hands that copy to Android's own installer, which asks **once**; from then on the
-button goes straight into the game's activity, `io.github.juanluci.starling.GameActivity`, which is
-what Starling's own launcher does on a plain open — **Starling's launcher screens never appear**.
+The first Play hands that copy to Android's own installer, which asks **once**; from then on Play
+goes straight into the game's activity, `io.github.juanluci.starling.GameActivity`, which is what
+Starling's own launcher does on a plain open — **Starling's launcher screens never appear**, and
+there is no second copy of the game to find anywhere.
 
-Starling is called **rust** wherever the player reads it. A build made without the bundle
-(`HORIZON_SKIP_GAME_BUNDLE=1`, an unreachable network, or an architecture with no pinned APK)
-carries no game and the button says so.
+Starling is called **rust** wherever the player reads it.
+
+**Launch with Nexora** is the one switch that decides otherwise: on, Play starts this app's own
+engine with Nexora's loading screen, logo and title on top of it (`--nexora`); off, Play starts
+rust. A build made without the bundle (`HORIZON_SKIP_GAME_BUNDLE=1`, an unreachable network, or an
+architecture with no pinned APK) carries no game: Play falls back to the engine built into the app,
+so it is never dead.
 
 ### The two folders: volt and rust
 
-* **volt** — the engine built into the app. Its game folder stays exactly where it was.
-* **rust** — the new game. Its folder is `rust/` beside the app's home.
+* **volt** — this app's own engine, which the Nexora switch starts. Its game folder stays exactly
+  where it was.
+* **rust** — the bundled game Play starts. Its folder is `rust/` beside the app's home.
 
 Before either one starts, the other's worlds (`saves/`), `servers.dat` and `options.txt` are copied
 over, file by file and only where the source is newer, so a world built in one opens in the other.
@@ -189,14 +192,23 @@ With Nexora on, the title's own screens (Options, world select, multiplayer)
 keep the title's video behind them. The crystal-red buttons are not drawn by
 code any more: they are **Nexora's resource pack**, `assets/nexora/pack/`
 (`gui/sprites/widget/button{,_highlighted,_disabled}.png` with their nine-slice
-metadata, drawn by `tools/nexora_pack.py`). A run started with `--nexora`
-installs it into the game folder's `resourcepacks/rust-nexora/` and puts it on
-the pack stack (`file/rust-nexora`) before the packs are read; every other run
-takes it off the stack and deletes the copy, so nothing of Nexora's can survive
-a launch that did not ask for it — even if the last Nexora run saved it in
-`options.txt`. The loading picture carries a small **Nexora: ON** switch in its
-top-right corner: tapping it turns Nexora off for that run, and the game
-carries on with the normal loading screen and title.
+metadata and a `pack.png` icon, drawn by `tools/nexora_pack.py`).
+
+The pack is installed into the game folder's `resourcepacks/Nexora/` in **every**
+launch, so **Options → Resource Packs always lists it** and the player can turn
+it on or off like any other pack. What changes by itself is whether it is on: a
+run started with `--nexora` puts it on the stack (`file/Nexora`) before the
+packs are read; every other run takes it off the stack, so nothing of Nexora's
+paints in a launch that did not ask for it, even when the last Nexora run saved
+it in `options.txt`. Turning it off in the Resource Packs screen is remembered
+(`.nexora-pack-off` in the game folder) and the next Nexora run honours it
+instead of switching it back on; turning it on there again clears the note. A
+pack the player turns on by hand in a plain launch applies like any pack, and is
+off again at the next launch, since Nexora's look is its client's.
+
+The loading picture carries a small **Nexora: ON** switch in its top-right
+corner: tapping it turns Nexora off for that run, and the game carries on with
+the normal loading screen and title.
 
 While a world is joining — from the moment it is picked until the player is in
 it — the loading picture covers the window in place of the title screen and the

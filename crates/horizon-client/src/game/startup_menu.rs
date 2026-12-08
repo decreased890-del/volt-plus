@@ -679,7 +679,9 @@ impl Loading {
                     ));
                     self.save_menu_settings();
                 }
-                Event::Packs(_) => {
+                Event::Packs(ids) => {
+                    horizon_client::nexora::remember_pack_choice(&ids);
+                    self.settings.resource_packs = ids;
                     self.save_menu_settings();
                     self.menu.reload_packs = true;
                 }

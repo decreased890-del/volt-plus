@@ -1566,10 +1566,11 @@ impl Launcher {
         }
     }
 
-    /// The new game: rust, the copy that ships inside this APK (`starling_game`). Play keeps
-    /// starting this app's own engine; this is the button above it, and it never opens Starling's
-    /// launcher — only the game.
-    pub(super) fn play_rust(&mut self) -> Result<()> {
+    /// Play with the Nexora switch off: rust, the game this APK carries (`starling_game`), which
+    /// is installed once from the bundle and then entered straight into its game activity — never
+    /// Starling's launcher. Answers whether rust took the tap; a build without the bundle answers
+    /// no and Play falls through to the engine built into the app.
+    pub(super) fn play_rust(&mut self) -> Result<bool> {
         // volt's folder and rust's are kept in step, newest file wins: what the player built in
         // volt is in `rust/` before rust starts, and the other way round before volt starts.
         let volt = self.catalog.config.game_home(&self.home);
@@ -1608,14 +1609,14 @@ impl Launcher {
                 self.catalog.status = message.clone();
                 self.error = Some(message);
             }
-            // A build without the bundle: rust is not in this APK, so say so rather than
-            // pretending the tap did something.
+            // A build without the bundle: rust is not in this APK, so the engine built into
+            // the app plays instead.
             Play::Missing => {
-                self.catalog.status =
-                    "This build carries no rust: it plays the engine it ships".into();
+                self.launching = false;
+                return Ok(false);
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     fn action(&mut self, events: &ActiveEventLoop) -> Result<()> {
@@ -1628,6 +1629,12 @@ impl Launcher {
             return Ok(());
         }
         if self.login.pending() {
+            return Ok(());
+        }
+        // Play starts the game this APK carries: rust, unless the Nexora switch is on, which is
+        // the one thing that asks for this app's own engine with Nexora's loading screen, logo
+        // and title on top of it.
+        if !self.catalog.config.launch_with_nexora && self.play_rust()? {
             return Ok(());
         }
         crate::diagnostics::heartbeat(

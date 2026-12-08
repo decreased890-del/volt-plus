@@ -81,6 +81,30 @@ def button(hover: bool, disabled: bool) -> list[list[tuple[int, int, int, int]]]
     return rows
 
 
+def icon():
+    """The pack's own picture in the Resource Packs screen: a crystal button on the dark."""
+    size = 64
+    rows = []
+    for y in range(size):
+        row = []
+        for x in range(size):
+            if 10 <= x < 54 and 18 <= y < 46:
+                if y == 18:
+                    color = RIM_HIGHLIGHT
+                elif y == 45 or x == 53:
+                    color = SHADE
+                elif x == 10 or y == 19:
+                    color = RIM
+                else:
+                    t = (y - 19) / 26
+                    color = mix(BODY_TOP, BODY_BOTTOM, t)
+            else:
+                color = mix((14, 0, 8), (34, 4, 14), y / size)
+            row.append((*color, 255))
+        rows.append(row)
+    return rows
+
+
 def png(rows) -> bytes:
     raw = b"".join(
         b"\x00" + b"".join(struct.pack("4B", *pixel) for pixel in row) for row in rows
@@ -120,14 +144,19 @@ def main() -> int:
         '      "border": 3\n    }\n  }\n}\n',
         encoding="utf-8",
     )
+    # Format 97 is the game's resource format (`horizon_core::version::RESOURCE_PACK_FORMAT`);
+    # a lone `pack_format` is not enough from 65 up, the range has to be declared.
     (PACK / "pack.mcmeta").write_text(
         '{\n  "pack": {\n'
-        '    "pack_format": 97,\n'
-        '    "description": "Nexora: crystal buttons, applied only when the game is launched '
-        'with Nexora on"\n  }\n}\n',
+        '    "min_format": 97,\n'
+        '    "max_format": 97,\n'
+        '    "description": "Nexora: crystal-red buttons. On by itself when the game starts '
+        'with Nexora."\n  }\n}\n',
         encoding="utf-8",
     )
     print(f"wrote {PACK / 'pack.mcmeta'}")
+    (PACK / "pack.png").write_bytes(png(icon()))
+    print(f"wrote {PACK / 'pack.png'}")
     return 0
 
 
