@@ -113,7 +113,7 @@ class ReleaseAuditTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.inspect({'../account.json': b'{}'})
 
-    def test_release_1_0_manifest_and_workflow_avoid_installer_warnings(self):
+    def test_the_only_installer_is_the_one_that_installs_the_bundled_game(self):
         root = Path(__file__).resolve().parents[1]
         manifest = (root / 'packaging/android/AndroidManifest.xml').read_text(encoding='utf-8')
         activity = (root / 'packaging/android/java/dev/horizon/android/HorizonActivity.java').read_text(encoding='utf-8')
@@ -121,7 +121,14 @@ class ReleaseAuditTests(unittest.TestCase):
         workflow = (root / '.github/workflows/volt-plus.yml').read_text(encoding='utf-8')
         pages_sync = (root / 'tools/build_pages_site.py').read_text(encoding='utf-8')
 
-        self.assertNotIn('REQUEST_INSTALL_PACKAGES', manifest)
+        # The game ships inside the APK (InstallGame.java): the first Play hands that copy to
+        # Android's installer, which asks the player once. From Android 8 the installer checks
+        # the *calling* app, so this one permission is the only way it can be offered at all —
+        # and the bridge that owns it is the only Java that may ask. The activity that hosts the
+        # game never does, and no separate provider serves APKs.
+        self.assertIn('REQUEST_INSTALL_PACKAGES', manifest)
+        self.assertTrue(
+            (root / 'packaging/android/java/dev/horizon/android/InstallGame.java').is_file())
         self.assertNotIn('ApkUpdateProvider', manifest)
         self.assertFalse((root / 'packaging/android/java/dev/horizon/android/ApkUpdateProvider.java').exists())
         self.assertNotIn('ACTION_MANAGE_UNKNOWN_APP_SOURCES', activity)
