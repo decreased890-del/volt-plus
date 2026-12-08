@@ -8155,24 +8155,13 @@ impl Game<'_> {
         batch
     }
     fn hud_layers(&mut self, size: [u32; 2]) -> HudBatch {
-        // A Nexora title's screens: every button is crystal red while they draw
-        // (`ui::NexoraLook`), and the line down the left edge goes over them.
-        // Nexora's look is Nexora's run only: without `--nexora` nothing of it may paint,
-        // whatever a title built earlier in this process remembers.
+        // A Nexora title's screens. Nexora's look is Nexora's run only: without `--nexora`
+        // nothing of it may paint, whatever a title built earlier in this process remembers.
+        // The buttons themselves are Nexora's resource pack, applied by such a run.
         let nexora_menu = horizon_client::nexora::enabled()
             && horizon_client::nexora::clips().is_some()
             && self.title.as_ref().is_some_and(|t| t.nexora);
-        let _look = horizon_client::ui::NexoraLook::enter(nexora_menu);
-        let mut batch = self.hud_layers_inner(size, nexora_menu);
-        // The line goes over the title's screens, not over the loading picture
-        // it holds at 100 % or the reveal that follows it.
-        let nexora_title = self.nexora.as_ref().is_some_and(|state| {
-            matches!(state.phase, horizon_client::nexora::title::Phase::Title)
-        });
-        if nexora_menu && nexora_title {
-            horizon_client::ui::nexora_edge_line(&mut batch, &self.gui.atlas);
-        }
-        batch
+        self.hud_layers_inner(size, nexora_menu)
     }
 
     fn hud_layers_inner(&mut self, size: [u32; 2], nexora_menu: bool) -> HudBatch {
@@ -22967,7 +22956,10 @@ pub fn run() -> Result<()> {
         }
     }
     mods::register_components(&vanilla_root)?;
-    let early_settings = Settings::load(&std::env::current_dir()?.join("options.txt"));
+    let mut early_settings = Settings::load(&std::env::current_dir()?.join("options.txt"));
+    // Nexora's buttons are its resource pack: installed in the game folder and put on the pack
+    // stack by a Nexora run, taken off (and removed) by every other run, before the packs are read.
+    crate::nexora::apply_resource_pack(&mut early_settings, &std::env::current_dir()?);
     // Minecraft's constructor opens the narrator; a server has none.
     if options.execution_role.is_client() {
         narrator::start(&early_settings);

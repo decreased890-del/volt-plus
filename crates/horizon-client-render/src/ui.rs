@@ -6,7 +6,6 @@ use crate::{
     text::Text,
 };
 use std::{
-    cell::{Cell, RefCell},
     collections::HashMap,
     path::Path,
     sync::RwLock,
@@ -360,163 +359,6 @@ pub fn centered_text(
         batch.text_styled(atlas, &shown, x + 1.0, y, color, true);
     }
 }
-// ---------------------------------------------------------------------------
-// Nexora's title look
-// ---------------------------------------------------------------------------
-
-thread_local! {
-    /// The title's screens are being drawn (see [`NexoraLook`]).
-    static NEXORA_LOOK: Cell<bool> = const { Cell::new(false) };
-    /// Each button's hover highlight, 0..1, easing towards its target, and
-    /// when it was last drawn: the rect it was drawn at names it.
-    static NEXORA_GLOW: RefCell<HashMap<[u32; 4], (f32, Instant)>> =
-        RefCell::new(HashMap::new());
-}
-
-/// While this is alive every [`button`] and [`button_as`] drawn is Nexora's
-/// crystal red instead of vanilla's sprite, and the caller draws
-/// [`nexora_edge_line`]. The title's owner (the game, the startup menu)
-/// takes one for the frame in which it draws a Nexora title's screens; it
-/// ends with the frame, so a world's menus are vanilla's again.
-pub struct NexoraLook(());
-
-impl NexoraLook {
-    pub fn enter(on: bool) -> Self {
-        NEXORA_LOOK.with(|look| look.set(on));
-        Self(())
-    }
-}
-
-impl Drop for NexoraLook {
-    fn drop(&mut self) {
-        NEXORA_LOOK.with(|look| look.set(false));
-    }
-}
-
-/// Whether a Nexora title's screens are being drawn ([`NexoraLook`]), for the
-/// widgets that paint themselves from a draw list rather than through
-/// [`button`] and [`button_as`].
-pub fn nexora_look() -> bool {
-    NEXORA_LOOK.with(Cell::get)
-}
-
-/// The eased hover highlight of the button at `rect`: 1 while `hover`, else 0.
-fn nexora_glow(rect: [f32; 4], hover: bool) -> f32 {
-    NEXORA_GLOW.with(|glow| {
-        let mut glow = glow.borrow_mut();
-        if glow.len() >= 1024 {
-            glow.clear();
-        }
-        let now = Instant::now();
-        let entry = glow.entry(rect.map(f32::to_bits)).or_insert((0.0, now));
-        let delta = now.saturating_duration_since(entry.1).as_secs_f32().min(0.1);
-        entry.1 = now;
-        let target = if hover { 1.0 } else { 0.0 };
-        entry.0 += (target - entry.0) * (1.0 - (-delta * 12.0).exp());
-        entry.0
-    })
-}
-
-/// Nexora's button: a crystal-red slab in place of vanilla's
-/// `gui/sprites/widget/button*`, at `[x, y, w, h]`. `hover` (the pointer or
-/// the keyboard focus on it) lights it up: a red halo round it, a brighter
-/// edge and body, and a white-hot bar down its left edge.
-pub fn nexora_button(
-    batch: &mut HudBatch,
-    atlas: &HudAtlas,
-    [x, y, w, h]: [f32; 4],
-    enabled: bool,
-    hover: bool,
-) {
-    let glow = nexora_glow([x, y, w, h], enabled && hover);
-    if glow > 0.01 {
-        for layer in (1..=4).rev() {
-            let pad = layer as f32 * 1.5;
-            let alpha = (glow * (16.0 + (5 - layer) as f32 * 12.0)) as u8;
-            batch.fill(
-                atlas,
-                x - pad,
-                y - pad,
-                w + 2.0 * pad,
-                h + 2.0 * pad,
-                rgba(255, 25, 45, alpha),
-            );
-        }
-    }
-    let intensity = if enabled { 1.0 } else { 0.48 };
-    // The rim: one bright crystal edge, brighter still under the pointer.
-    let edge = (150.0 + 105.0 * glow) * intensity;
-    batch.fill(
-        atlas,
-        x,
-        y,
-        w,
-        h,
-        rgba(
-            edge as u8,
-            (30.0 + glow * 70.0) as u8,
-            (48.0 + glow * 75.0) as u8,
-            245,
-        ),
-    );
-    // The body: ruby at the top, deep crimson at the bottom.
-    batch.fill_gradient(
-        atlas,
-        (x + 1.0, y + 1.0, w - 2.0, h - 2.0),
-        rgba(
-            (118.0 + glow * 82.0) as u8,
-            (18.0 + glow * 30.0) as u8,
-            (34.0 + glow * 40.0) as u8,
-            (232.0 * intensity) as u8,
-        ),
-        rgba(
-            (48.0 + glow * 52.0) as u8,
-            (3.0 + glow * 8.0) as u8,
-            (13.0 + glow * 14.0) as u8,
-            (242.0 * intensity) as u8,
-        ),
-    );
-    // The facets: the lit top edge and the shaded bottom one.
-    batch.fill(
-        atlas,
-        x + 2.0,
-        y + 1.0,
-        w - 4.0,
-        1.0,
-        rgba(255, 170, 175, (70.0 + glow * 120.0) as u8),
-    );
-    batch.fill(
-        atlas,
-        x + 2.0,
-        y + h - 2.0,
-        w - 4.0,
-        1.0,
-        rgba(20, 0, 6, 150),
-    );
-    if glow > 0.01 {
-        // The pointer's bar: white-hot down the left edge.
-        let bar = (3.0 * glow).round().max(1.0);
-        batch.fill(
-            atlas,
-            x + 1.0,
-            y + 1.0,
-            bar,
-            h - 2.0,
-            rgba(255, 235, 235, (235.0 * glow) as u8),
-        );
-    }
-}
-
-/// The line down the left edge of Nexora's title screens: a bright
-/// crystal-red core with a soft glow beside it, top to bottom.
-pub fn nexora_edge_line(batch: &mut HudBatch, atlas: &HudAtlas) {
-    let h = batch.height;
-    batch.fill_gradient(atlas, (0.0, 0.0, 7.0, h), rgba(255, 25, 45, 70), rgba(150, 0, 20, 30));
-    batch.fill_gradient(atlas, (0.0, 0.0, 4.0, h), rgba(255, 60, 80, 120), rgba(200, 10, 30, 60));
-    batch.fill(atlas, 0.0, 0.0, 2.0, h, rgba(255, 70, 90, 255));
-    batch.fill(atlas, 0.0, 0.0, 1.0, h, rgba(255, 215, 220, 255));
-}
-
 /// Button (AbstractButton): nine-slice sprite plus the centred label.
 pub fn button(
     batch: &mut HudBatch,
@@ -559,12 +401,7 @@ pub fn button_as(
     } else {
         "gui/sprites/widget/button"
     };
-    if nexora_look() {
-        // A Nexora title's screens: crystal red in place of the sprite.
-        nexora_button(batch, atlas, [x, y, w, h], active, hover);
-    } else {
-        nine_slice(batch, atlas, sprite, x, y, w, h, u32::MAX);
-    }
+    nine_slice(batch, atlas, sprite, x, y, w, h, u32::MAX);
     let color = if active {
         rgba(255, 255, 255, 255)
     } else {
@@ -1628,27 +1465,6 @@ mod tests {
         world.nexora_menu_background = true;
         menu_background(&mut world, &atlas, 0.0, 0.0, 100.0, 80.0, true);
         assert_ne!(world.vertices[0].color >> 24, 28);
-    }
-    #[test]
-    fn nexora_look_ends_with_its_guard_and_its_button_is_red() {
-        assert!(!nexora_look());
-        {
-            let _look = NexoraLook::enter(true);
-            assert!(nexora_look());
-            let _off = NexoraLook::enter(false);
-            assert!(!nexora_look());
-        }
-        assert!(!nexora_look());
-        let atlas = HudAtlas::boot();
-        let mut batch = HudBatch::new([640, 480]);
-        nexora_button(&mut batch, &atlas, [10.0, 10.0, 200.0, 20.0], true, false);
-        // The rim goes first: red over green, and opaque.
-        let rim = batch.vertices[0].color;
-        assert!(rim & 0xFF > (rim >> 8) & 0xFF);
-        assert_eq!(rim >> 24, 245);
-        let mut dim = HudBatch::new([640, 480]);
-        nexora_button(&mut dim, &atlas, [10.0, 10.0, 200.0, 20.0], false, false);
-        assert!(dim.vertices[0].color & 0xFF < rim & 0xFF);
     }
     #[test]
     fn centered_label_matches_vanilla_integer_center() {

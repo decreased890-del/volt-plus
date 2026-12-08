@@ -86,6 +86,122 @@ pub fn assets_dir() -> Option<&'static Path> {
     .as_deref()
 }
 
+/// Nexora's resource pack: the crystal-red buttons the title and the game's menus wear.
+///
+/// It used to be drawn by code (`ui::nexora_button`, `ui::nexora_edge_line`); it is a pack now,
+/// `assets/nexora/pack/` — `gui/sprites/widget/button{,_highlighted,_disabled}.png` and their
+/// `nine_slice` metadata — installed into the game folder's `resourcepacks/` and put on the pack
+/// stack (as `file/<name>`) by a run whose Nexora switch is on, and only by one.
+pub const PACK_ID: &str = "file/rust-nexora";
+
+/// The name of the pack's folder in `resourcepacks/` ([`PACK_ID`]'s file name).
+const PACK_DIR: &str = "rust-nexora";
+
+/// Applies [`PACK_ID`] to `settings` for this run: Nexora's run installs the pack into
+/// `game_home/resourcepacks/` and puts it on the stack; any other run takes it off the stack and
+/// removes the copy, so nothing of Nexora's survives a launch that did not ask for it — even if
+/// the last Nexora run saved it in `options.txt`.
+pub fn apply_resource_pack(settings: &mut crate::settings::Settings, game_home: &Path) {
+    let dir = game_home.join("resourcepacks").join(PACK_DIR);
+    if !enabled() {
+        settings.resource_packs.retain(|id| id != PACK_ID);
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
+    let Some(source) = assets_dir().map(|root| root.join("pack")) else {
+        log::warn!("Nexora: no assets, so no resource pack to apply");
+        settings.resource_packs.retain(|id| id != PACK_ID);
+        return;
+    };
+    if !source.join("pack.mcmeta").is_file() {
+        log::warn!("Nexora: {} holds no pack", source.display());
+        settings.resource_packs.retain(|id| id != PACK_ID);
+        return;
+    }
+    // A fresh copy each run: the pack ships in the APK and the game folder may hold an older one.
+    let _ = std::fs::remove_dir_all(&dir);
+    if let Err(e) = copy_tree(&source, &dir) {
+        log::warn!("Nexora: the resource pack was not installed: {e}");
+        settings.resource_packs.retain(|id| id != PACK_ID);
+        return;
+    }
+    if !settings.resource_packs.iter().any(|id| id == PACK_ID) {
+        settings.resource_packs.push(PACK_ID.to_owned());
+    }
+    log::info!("Nexora: resource pack {PACK_ID} applied from {}", dir.display());
+}
+
+/// Copies the files of `from` into `to`, making the folders they need.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let (src, dst) = (entry.path(), to.join(entry.file_name()));
+        if entry.file_type()?.is_dir() {
+            copy_tree(&src, &dst)?;
+        } else {
+            std::fs::copy(&src, &dst)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod pack_tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("volt-nexora-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Nexora off: the pack is off the stack and its copy is gone, and a player's own packs stay.
+    #[test]
+    fn a_plain_run_takes_the_pack_off_the_stack() {
+        let home = scratch("off");
+        let dir = home.join("resourcepacks").join(PACK_DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("pack.mcmeta"), b"{}").unwrap();
+        let mut settings = crate::settings::Settings::default();
+        settings.resource_packs = vec!["vanilla".into(), "file/pixels.zip".into(), PACK_ID.into()];
+
+        apply_resource_pack(&mut settings, &home);
+
+        assert_eq!(settings.resource_packs, ["vanilla", "file/pixels.zip"]);
+        assert!(!dir.exists());
+    }
+
+    /// The pack copies out with the folders and files it is made of.
+    #[test]
+    fn the_pack_copies_out_whole() {
+        let home = scratch("copy");
+        let source = home.join("pack");
+        let sprites = source.join("assets/minecraft/textures/gui/sprites/widget");
+        std::fs::create_dir_all(&sprites).unwrap();
+        std::fs::write(source.join("pack.mcmeta"), b"{\"pack\":{}}").unwrap();
+        for name in ["button", "button_highlighted", "button_disabled"] {
+            std::fs::write(sprites.join(format!("{name}.png")), b"png").unwrap();
+        }
+        let to = home.join("resourcepacks").join(PACK_DIR);
+
+        copy_tree(&source, &to).unwrap();
+
+        assert_eq!(
+            std::fs::read(to.join("pack.mcmeta")).unwrap(),
+            b"{\"pack\":{}}".to_vec()
+        );
+        assert_eq!(
+            std::fs::read(
+                to.join("assets/minecraft/textures/gui/sprites/widget/button_highlighted.png")
+            )
+            .unwrap(),
+            b"png".to_vec()
+        );
+    }
+}
+
 /// The manifest's clip descriptions, as [`frames::Clip`]s.
 ///
 /// `None` unless this run is Nexora's ([`enabled`]): nothing of Nexora's may reach a run whose

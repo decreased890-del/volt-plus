@@ -112,19 +112,6 @@ fn draw_logo(atlas: &HudAtlas, batch: &mut HudBatch, w: f32) {
 }
 
 /// Cracked obsidian and a crimson rim, without changing other menus' theme.
-fn horror_title_button(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], enabled: bool, hover: bool) {
-    let glow = if hover { 140 } else { 48 };
-    batch.fill(atlas, x - 2.0, y - 2.0, w + 4.0, h + 4.0, rgba(190, 4, 12, glow / 3));
-    batch.fill(atlas, x, y, w, h, rgba(if hover { 235 } else { 120 }, 10, 18, if enabled { 245 } else { 100 }));
-    batch.fill_gradient(atlas, (x + 1.0, y + 1.0, w - 2.0, h - 2.0),
-        rgba(if hover { 65 } else { 34 }, 3, 8, 245), rgba(8, 0, 3, 245));
-    for (px, py, len) in [(0.08, 3.0, 9.0), (0.20, 8.0, 7.0), (0.72, 4.0, 10.0), (0.83, 12.0, 8.0)] {
-        let cx = x + w * px;
-        batch.fill(atlas, cx, y + py, len, 0.7, rgba(200, 20, 25, glow));
-        batch.fill(atlas, cx + len - 1.0, y + py, 0.7, 3.0, rgba(140, 8, 14, glow));
-    }
-}
-
 /// `OptimizeWorldScreen.DIMENSION_COLORS`.
 fn dimension_color(level: &str) -> u32 {
     match level {
@@ -2357,7 +2344,13 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             let bx = (w / 2.0 - 75.0).max(0.0);
             let by = (h - 32.0).max(0.0);
             let hover = (bx..bx + 150.0).contains(&cursor.0) && (by..by + 20.0).contains(&cursor.1);
-            horror_title_button(batch, atlas, [bx, by, 150.0, 20.0], true, hover);
+            // The sprite, as everywhere else: Nexora's pack paints it crystal red.
+            let sprite = if hover {
+                "gui/sprites/widget/button_highlighted"
+            } else {
+                "gui/sprites/widget/button"
+            };
+            crate::ui::nine_slice(batch, atlas, sprite, bx, by, 150.0, 20.0, u32::MAX);
             let label = "Back";
             batch.text(atlas, label, w / 2.0 - HudBatch::text_width(atlas, label) / 2.0, by + 6.0, u32::MAX, true);
             crate::widgets::record(label, [bx, by, 150.0, 20.0], true);
@@ -3071,9 +3064,8 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 cursor,
             ),
         }
-        // Nexora's crystal red replaces vanilla's button sprite on every screen the
+        // Nexora's crystal red comes from its resource pack, on every screen the
         // title owns, not the main menu alone; the pointer's highlight rides on it.
-        let nexora_buttons = self.nexora;
         for b in self.buttons(w, h) {
             crate::widgets::record(&b.label, [b.x, b.y, b.w, 20.0], b.enabled);
             let inside =
@@ -3090,11 +3082,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 "gui/sprites/widget/button"
             };
             // Nine-slice approximation: left and right halves of the 200-wide sprite.
-            if nexora_buttons && matches!(self.mode, Mode::Main) {
-                horror_title_button(batch, atlas, [b.x, b.y, b.w, 20.0], b.enabled, hover);
-            } else if nexora_buttons {
-                crate::ui::nexora_button(batch, atlas, [b.x, b.y, b.w, 20.0], b.enabled, hover);
-            } else if let Some(r) = atlas.sprites.get(sprite).copied() {
+            if let Some(r) = atlas.sprites.get(sprite).copied() {
                 let half = b.w / 2.0;
                 let mut left = r;
                 left.u1 = r.u0 + (r.u1 - r.u0) * (half / r.w as f32);

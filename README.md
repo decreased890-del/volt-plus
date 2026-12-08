@@ -186,8 +186,15 @@ as `nexora`. The Android build packages this folder as `nexora.zip` and unpacks
 it into app storage.
 
 With Nexora on, the title's own screens (Options, world select, multiplayer)
-keep the title's video behind them and its crystal-red buttons; a world's menus
-do not. The loading picture carries a small **Nexora: ON** switch in its
+keep the title's video behind them. The crystal-red buttons are not drawn by
+code any more: they are **Nexora's resource pack**, `assets/nexora/pack/`
+(`gui/sprites/widget/button{,_highlighted,_disabled}.png` with their nine-slice
+metadata, drawn by `tools/nexora_pack.py`). A run started with `--nexora`
+installs it into the game folder's `resourcepacks/rust-nexora/` and puts it on
+the pack stack (`file/rust-nexora`) before the packs are read; every other run
+takes it off the stack and deletes the copy, so nothing of Nexora's can survive
+a launch that did not ask for it — even if the last Nexora run saved it in
+`options.txt`. The loading picture carries a small **Nexora: ON** switch in its
 top-right corner: tapping it turns Nexora off for that run, and the game
 carries on with the normal loading screen and title.
 
@@ -195,6 +202,8 @@ While a world is joining — from the moment it is picked until the player is in
 it — the loading picture covers the window in place of the title screen and the
 level loading screens, and it is presented before the work that opens the world
 blocks the loop, so the title never stays on screen mid-join.
+
+To redraw the pack's buttons, run `python3 tools/nexora_pack.py`.
 
 To regenerate the assets from the original videos, install Python 3 and ffmpeg,
 then run:

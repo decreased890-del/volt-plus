@@ -846,32 +846,16 @@ pub fn paint(batch: &mut HudBatch, atlas: &HudAtlas, draws: &[Draw]) {
                 h,
                 color,
             } => {
-                let nexora = crate::ui::nexora_look()
-                    && matches!(
-                        sprite.as_str(),
-                        "widget/button" | "widget/button_highlighted" | "widget/button_disabled"
-                    );
-                if nexora {
-                    // A Nexora title's screens: crystal red in place of the sprite.
-                    crate::ui::nexora_button(
-                        batch,
-                        atlas,
-                        [*x as f32, *y as f32, *w as f32, *h as f32],
-                        sprite != "widget/button_disabled",
-                        sprite == "widget/button_highlighted",
-                    );
-                } else {
-                    crate::ui::nine_slice(
-                        batch,
-                        atlas,
-                        &format!("gui/sprites/{sprite}"),
-                        *x as f32,
-                        *y as f32,
-                        *w as f32,
-                        *h as f32,
-                        crate::hud_layout::abgr(*color as u32),
-                    );
-                }
+                crate::ui::nine_slice(
+                    batch,
+                    atlas,
+                    &format!("gui/sprites/{sprite}"),
+                    *x as f32,
+                    *y as f32,
+                    *w as f32,
+                    *h as f32,
+                    crate::hud_layout::abgr(*color as u32),
+                );
             }
             Draw::Blit {
                 texture,

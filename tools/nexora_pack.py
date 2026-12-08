@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""Draw Nexora's buttons as textures, for the resource pack the game applies on a Nexora run.
+
+Nexora's crystal-red buttons used to be painted by code (`ui::nexora_button`). They are three
+ordinary GUI sprites now — `widget/button`, `_highlighted`, `_disabled` — at the vanilla sprite's
+size (200 × 20, three-pixel border), so the resource pack loader draws them like any other pack's
+buttons: `crates/horizon-client/assets/nexora/pack/`, zipped into the APK's `nexora.zip` by
+`tools/android_build.py`, installed into the game's `resourcepacks/` and enabled only by a run
+with `--nexora`.
+
+    python3 tools/nexora_pack.py
+
+Writes the three PNGs and `pack.mcmeta`. Standard library only (no Pillow): the PNG encoder is
+twenty lines at the bottom.
+"""
+import struct
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PACK = ROOT / "crates/horizon-client/assets/nexora/pack"
+SPRITES = PACK / "assets/minecraft/textures/gui/sprites/widget"
+
+WIDTH, HEIGHT = 200, 20
+BORDER = 3
+
+# The palette `ui::nexora_button` used: a bright crystal rim over a ruby body that darkens
+# towards the bottom, with a white-hot edge under the pointer.
+RIM = (196, 24, 44)
+RIM_HIGHLIGHT = (255, 170, 175)
+BODY_TOP = (118, 18, 34)
+BODY_BOTTOM = (48, 3, 13)
+SHADE = (20, 0, 6)
+DISABLED = 0.42
+HOVER = 0.85
+
+
+def mix(a, b, t):
+    return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+
+
+def rounded(x, y, w, h):
+    """A one-pixel round on each corner, as a GUI sprite's corners read."""
+    corners = [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)]
+    return (x, y) not in corners
+
+
+def button(hover: bool, disabled: bool) -> list[list[tuple[int, int, int, int]]]:
+    lift = HOVER if hover else 0.0
+    body_top = mix(BODY_TOP, (167, 34, 52), lift)
+    body_bottom = mix(BODY_BOTTOM, (70, 8, 20), lift)
+    rim = mix(RIM, (255, 70, 90), lift)
+    rim_glow = mix(RIM_HIGHLIGHT, (255, 235, 235), lift)
+    rows = []
+    for y in range(HEIGHT):
+        row = []
+        for x in range(WIDTH):
+            if x == 0 or y == 0 or x == WIDTH - 1 or y == HEIGHT - 1:
+                # The rim, and its lit facets: brighter along the top, shaded along the bottom.
+                if y == 0:
+                    color = rim_glow
+                elif y == HEIGHT - 1 or x == WIDTH - 1:
+                    color = SHADE
+                else:
+                    color = rim
+            else:
+                t = (y - 1) / (HEIGHT - 3)
+                color = mix(body_top, body_bottom, t)
+                if y == 1:
+                    color = mix(color, rim_glow, 0.35 + 0.4 * lift)
+            if disabled:
+                gray = round(sum(color) / 3)
+                color = mix(color, (gray, gray // 2, gray // 2), DISABLED)
+            alpha = 255 if rounded(x, y, WIDTH, HEIGHT) else 0
+            row.append((*color, alpha))
+        rows.append(row)
+    if hover:
+        # The pointer's bar: white-hot down the left edge.
+        for y in range(1, HEIGHT - 1):
+            rows[y][1] = (255, 235, 235, 235)
+    return rows
+
+
+def png(rows) -> bytes:
+    raw = b"".join(
+        b"\x00" + b"".join(struct.pack("4B", *pixel) for pixel in row) for row in rows
+    )
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return (
+            struct.pack(">I", len(data))
+            + body
+            + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+        )
+
+    header = struct.pack(">IIBBBBB", WIDTH, HEIGHT, 8, 6, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(raw, 9))
+        + chunk(b"IEND", b"")
+    )
+
+
+def main() -> int:
+    SPRITES.mkdir(parents=True, exist_ok=True)
+    for name, hover, disabled in (
+        ("button", False, False),
+        ("button_highlighted", True, False),
+        ("button_disabled", False, True),
+    ):
+        (SPRITES / f"{name}.png").write_bytes(png(button(hover, disabled)))
+        print(f"wrote {SPRITES / (name + '.png')}")
+    # The sprite's own scaling, as vanilla's widget/button gives it: 200 × 20, a 3-pixel border,
+    # the middle stretched.
+    (SPRITES / "button.png.mcmeta").write_text(
+        '{\n  "gui": {\n    "scaling": {\n      "type": "nine_slice",\n'
+        '      "width": 200,\n      "height": 20,\n'
+        '      "border": 3\n    }\n  }\n}\n',
+        encoding="utf-8",
+    )
+    (PACK / "pack.mcmeta").write_text(
+        '{\n  "pack": {\n'
+        '    "pack_format": 97,\n'
+        '    "description": "Nexora: crystal buttons, applied only when the game is launched '
+        'with Nexora on"\n  }\n}\n',
+        encoding="utf-8",
+    )
+    print(f"wrote {PACK / 'pack.mcmeta'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

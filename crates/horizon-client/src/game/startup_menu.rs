@@ -2728,34 +2728,9 @@ impl Loading {
     }
 
     pub(super) fn draw_menu(&mut self, batch: &mut HudBatch) {
-        // A Nexora title's screens: every button is crystal red while they draw
-        // (`ui::NexoraLook`), and the line down the left edge goes over them.
-        // The loading screens keep their own look.
         // Nexora's look is Nexora's run only: without `--nexora` nothing of it may paint.
-        let nexora_menu = horizon_client::nexora::enabled()
-            && horizon_client::nexora::clips().is_some()
-            && self.menu.title.as_ref().is_some_and(|t| t.nexora);
-        let _look = horizon_client::ui::NexoraLook::enter(nexora_menu);
+        // The buttons themselves are Nexora's resource pack, applied by such a run.
         self.draw_menu_screens(batch);
-        // The line goes over the title's screens, not over the loading picture
-        // it holds at 100 % or the reveal that follows it.
-        #[cfg(target_os = "android")]
-        let nexora_title = self
-            .menu
-            .nexora
-            .as_ref()
-            .is_some_and(|state| matches!(state.phase, horizon_client::nexora::title::Phase::Title));
-        #[cfg(not(target_os = "android"))]
-        let nexora_title = true;
-        if nexora_menu
-            && nexora_title
-            && self.gui.is_some()
-            && self.menu.pending.is_none()
-            && !android_boot_loading(self)
-            && let Some(gui) = &self.gui
-        {
-            horizon_client::ui::nexora_edge_line(batch, &gui.atlas);
-        }
     }
 
     fn draw_menu_screens(&mut self, batch: &mut HudBatch) {
