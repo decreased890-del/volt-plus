@@ -73,7 +73,7 @@ android {
         assets.srcDirs = ['../../.local/android/gradle-assets', 'media']
         res.srcDirs = ['res']
     }
-    androidResources { noCompress += ['mp4'] }
+    androidResources { noCompress += ['mp4', 'apk'] }
     packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += '**/*.so' } }
 }
 layout.buildDirectory = file('../../.local/android/gradle-build')

@@ -1592,7 +1592,7 @@ impl Launcher {
             if !self.launching {
                 self.launching = true;
                 self.error = None;
-                self.catalog.status = "Launching Minecraft 26.3...".into();
+                self.catalog.status = "Starting volt...".into();
                 let game_home = self.catalog.config.game_home(&self.home);
                 if !self.session_ready && crate::account::Accounts::load().selected().is_some() {
                     let id = self.catalog.config.microsoft_client_id.clone();
@@ -1720,16 +1720,6 @@ impl Launcher {
                     Err(e) => return Err(e.into()),
                 }
             };
-            // "Launch with Nexora": the game runs with `--nexora`, and finds this
-            // launcher's wardrobe (the Customize panel's skins and capes) by its home.
-            if self.catalog.config.launch_with_nexora {
-                extra_arguments.push("--nexora".into());
-            }
-            // The game runs in this process: tell Nexora's Customize where the
-            // wardrobe is, whatever the switch says (so turning it on later is enough).
-            horizon_client::nexora::platform::set_launcher_home(&self.home);
-            horizon_client::nexora::platform::set_game_home(&self.catalog.config.game_home(&self.home));
-
             self.audio = None;
             self.error = None;
             let _ = std::fs::remove_file(self.home.join("android-error.txt"));

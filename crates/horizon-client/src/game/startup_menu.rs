@@ -33,8 +33,6 @@ pub(super) struct StartupMenu {
     pub(super) frame_graph: horizon_client::perf_overlay::FrameGraph,
     pub(super) last_frame: Option<Instant>,
     title: Option<Title>,
-    #[cfg(target_os = "android")]
-    nexora: Option<horizon_client::nexora::title::State>,
     options: OptionsUi,
     options_open: bool,
     /// The credits from Credits & Attribution, and their last frame.
@@ -71,10 +69,6 @@ pub(super) struct StartupMenu {
     pub(super) entry_presented: bool,
     pub reload_packs: bool,
     pub perf: horizon_client::telemetry::Session,
-    /// The touch that began on the loading picture's "Nexora: ON" pill: the
-    /// rest of that touch is swallowed, so it cannot land on a hidden button.
-    /// The finger's id, as winit's `Touch::id` gives it.
-    pill_touch: Option<u64>,
 }
 
 impl StartupMenu {
@@ -156,8 +150,7 @@ impl StartupMenu {
             let mut title = Title::new(
                 std::env::current_dir().unwrap_or_default().join("saves"),
                 &self.root,
-            )
-            .when_nexora();
+            );
             title.last_server = settings.file.string("lastServer");
             title.skip_multiplayer_warning = settings.file.bool("skipMultiplayerWarning");
             // Gui.addInitialScreens: the accessibility onboarding comes first.
@@ -190,10 +183,6 @@ impl StartupMenu {
         #[cfg(target_os = "android")]
         {
             self.audio = None;
-            if let Some(mut state) = self.nexora.take() {
-                state.audio_handoff();
-                game.nexora = Some(state);
-            }
             game.music = std::mem::take(&mut self.music);
         }
         game.frame_graph = std::mem::take(&mut self.frame_graph);
@@ -478,7 +467,7 @@ pub(super) fn spawn_loader(
 }
 
 /// The Android boot screen: the window is up and the pack's screens are not
-/// there yet, so the loading screen (Nexora's picture or Horizon's boot
+/// there yet, so the loading screen (Horizon's boot
 /// screen) is drawn instead of the title's menus.
 fn android_boot_loading(loading: &Loading) -> bool {
     #[cfg(target_os = "android")]
@@ -679,7 +668,8 @@ impl Loading {
                     ));
                     self.save_menu_settings();
                 }
-                Event::Packs(_) => {
+                Event::Packs(ids) => {
+                    self.settings.resource_packs = ids;
                     self.save_menu_settings();
                     self.menu.reload_packs = true;
                 }
@@ -827,7 +817,6 @@ impl Loading {
         match action {
             Action::Quit => crate::game::exit_app(event_loop),
             Action::Options => self.open_menu_options(Page::Main),
-            Action::NexoraBoost => self.open_menu_options(Page::Video),
             Action::Accessibility => self.open_menu_options(Page::Accessibility),
             Action::Language => self.open_menu_options(Page::Language),
             Action::Sounds => self.open_menu_options(Page::Sound),
@@ -1427,100 +1416,11 @@ impl Loading {
         self.menu.key_synthetic = was;
     }
 
-    /// Whether Nexora's loading picture is on screen: the boot screen before
-    /// the pack's screens exist, a world opening, or the picture held at
-    /// 100 % before the reveal. The pill on it turns Nexora off.
-    fn nexora_loading_showing(&self) -> bool {
-        if !(horizon_client::nexora::enabled() && horizon_client::nexora::loading::available()) {
-            return false;
-        }
-        if self.gui.is_none() || self.menu.pending.is_some() || android_boot_loading(self) {
-            return true;
-        }
-        #[cfg(target_os = "android")]
-        {
-            self.menu
-                .nexora
-                .as_ref()
-                .is_some_and(|state| matches!(state.phase, horizon_client::nexora::title::Phase::Finish { .. }))
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            false
-        }
-    }
-
-    /// The loading picture's pill was tapped: Nexora goes off for this run.
-    /// The loading screen is Horizon's from the next frame on, and so is the
-    /// title the game comes to.
-    fn nexora_off(&mut self) {
-        horizon_client::nexora::set_enabled(false);
-        if let Some(title) = &mut self.menu.title {
-            title.nexora = false;
-        }
-        #[cfg(target_os = "android")]
-        if let Some(mut state) = self.menu.nexora.take() {
-            state.leave();
-            let requests = state.requests().to_vec();
-            horizon_client::nexora::title::apply(
-                &requests,
-                self.menu.audio.as_mut(),
-                &mut state.voices,
-            );
-        }
-    }
-
     pub(super) fn menu_event(
         &mut self,
         event_loop: &dyn EventLoopCtl,
         event: WindowEvent,
     ) -> Result<()> {
-        // The loading picture's "Nexora: ON" pill: a tap on it turns Nexora off
-        // for this run and the game carries on with Horizon's loading screen and
-        // title. The whole touch it began with is swallowed, whatever is on
-        // screen by then, so it cannot land on a hidden button.
-        use winit::event::TouchPhase as PillPhase;
-        if let WindowEvent::Touch(t) = &event
-            && self.menu.pill_touch == Some(t.id)
-        {
-            if matches!(t.phase, PillPhase::Ended | PillPhase::Cancelled) {
-                self.menu.pill_touch = None;
-            }
-            return Ok(());
-        }
-        if self.nexora_loading_showing() {
-            let b = HudBatch::new(self.menu_size());
-            let (w, h) = (b.width, b.height);
-            let at = match &event {
-                WindowEvent::Touch(t) if t.phase == PillPhase::Started => Some((
-                    t.location.x as f32 / b.scale,
-                    t.location.y as f32 / b.scale,
-                )),
-                WindowEvent::MouseInput {
-                    state: ElementState::Pressed,
-                    button: MouseButton::Left,
-                    ..
-                } => Some(self.menu.cursor),
-                _ => None,
-            };
-            if let Some((x, y)) = at
-                && horizon_client::nexora::loading::pill_hit(w, h, x, y)
-            {
-                if let WindowEvent::Touch(t) = &event {
-                    self.menu.pill_touch = Some(t.id);
-                }
-                self.nexora_off();
-                return Ok(());
-            }
-        }
-        // Do not allow a tap intended for the loading screen to activate a
-        // hidden title button while the reveal is playing.
-        #[cfg(target_os = "android")]
-        if self.menu.nexora.as_ref().is_some_and(|state| !matches!(state.phase, horizon_client::nexora::title::Phase::Title)) {
-            if matches!(&event, WindowEvent::MouseInput { .. } | WindowEvent::Touch(_) | WindowEvent::KeyboardInput { .. }) {
-                return Ok(());
-            }
-        }
         #[cfg(target_os = "android")]
         match &event {
             WindowEvent::Touch(_) => crate::touch_input(true),
@@ -2728,44 +2628,15 @@ impl Loading {
     }
 
     pub(super) fn draw_menu(&mut self, batch: &mut HudBatch) {
-        // A Nexora title's screens: every button is crystal red while they draw
-        // (`ui::NexoraLook`), and the line down the left edge goes over them.
-        // The loading screens keep their own look.
-        let nexora_menu = self.menu.title.as_ref().is_some_and(|t| t.nexora)
-            && horizon_client::nexora::clips().is_some();
-        let _look = horizon_client::ui::NexoraLook::enter(nexora_menu);
         self.draw_menu_screens(batch);
-        // The line goes over the title's screens, not over the loading picture
-        // it holds at 100 % or the reveal that follows it.
-        #[cfg(target_os = "android")]
-        let nexora_title = self
-            .menu
-            .nexora
-            .as_ref()
-            .is_some_and(|state| matches!(state.phase, horizon_client::nexora::title::Phase::Title));
-        #[cfg(not(target_os = "android"))]
-        let nexora_title = true;
-        if nexora_menu
-            && nexora_title
-            && self.gui.is_some()
-            && self.menu.pending.is_none()
-            && !android_boot_loading(self)
-            && let Some(gui) = &self.gui
-        {
-            horizon_client::ui::nexora_edge_line(batch, &gui.atlas);
-        }
     }
 
     fn draw_menu_screens(&mut self, batch: &mut HudBatch) {
         let Some(gui) = &self.gui else {
             // The pack's screens do not exist yet: the boot screen holds the
             // window, the wordmark and the console's lines while they load.
-            if horizon_client::nexora::enabled() && horizon_client::nexora::loading::available() {
-                horizon_client::nexora::loading::draw(batch, &self.boot, self.progress.fraction());
-            } else {
-                let logs = horizon_client::logging::recent_lines();
-                horizon_client::ui_theme::draw_boot(&self.boot, batch, &logs);
-            }
+            let logs = horizon_client::logging::recent_lines();
+            horizon_client::ui_theme::draw_boot(&self.boot, batch, &logs);
             return;
         };
         #[cfg(target_os = "android")]
@@ -2794,67 +2665,29 @@ impl Loading {
         let android_boot_loading = android_boot_loading(self);
         #[cfg(not(target_os = "android"))]
         let android_boot_loading = false;
-        // The GLES startup menu can remain active until a world is opened.
-        // Keep the existing video player (and audio clock) across every
-        // title-owned menu, including Options, rather than recreating it.
-        #[cfg(target_os = "android")]
-        let show_title = {
-            let title = self.menu.title.as_ref();
-            let main = !self.menu.options_open && self.menu.win.is_none() && title.is_some_and(|t| t.is_main());
-            let has_video = self.menu.pending.is_none() && !android_boot_loading
-                && title.is_some_and(|t| t.nexora)
-                && (self.menu.nexora.is_some() || main);
-            if has_video {
-                batch.nexora_menu_background = true;
-                let name = self.options.as_ref().map_or_else(|| "Player".to_owned(), |o| o.player_name());
-                let state = self.menu.nexora.get_or_insert_with(horizon_client::nexora::title::State::new);
-                state.draw(batch, &gui.atlas, self.menu.cursor, &name, main);
-                let requests = state.requests().to_vec();
-                state.clear_requests();
-                horizon_client::nexora::title::apply(&requests, self.menu.audio.as_mut(), &mut state.voices);
-                matches!(state.phase, horizon_client::nexora::title::Phase::Title)
-            } else {
-                // A world launch is a different screen, not another title menu.
-                if self.menu.pending.is_some() {
-                    if let Some(mut state) = self.menu.nexora.take() {
-                        state.leave();
-                        let requests = state.requests().to_vec();
-                        horizon_client::nexora::title::apply(&requests, self.menu.audio.as_mut(), &mut state.voices);
-                    }
-                }
-                true
-            }
-        };
-        #[cfg(not(target_os = "android"))]
-        let show_title = true;
         if self.menu.pending.is_some() || android_boot_loading {
             let fraction = if android_boot_loading && self.loaded.is_none() {
                 (self.progress.fraction() * (9.0 / 5.0)).clamp(0.0, 1.0)
             } else {
                 self.progress.fraction()
             };
-            if horizon_client::nexora::enabled() && horizon_client::nexora::loading::available() {
-                // Nexora's loading screen: its picture, the bar filling to 100 %.
-                horizon_client::nexora::loading::draw(batch, &gui.atlas, fraction);
-            } else {
-                horizon_client::level_loading::draw_loading_overlay(
-                    batch,
-                    &gui.atlas,
-                    if cfg!(target_os = "android")
-                        && self
-                            .renderer
-                            .as_ref()
-                            .is_some_and(|r| r.info.backend == wgpu::Backend::Gl)
-                            && matches!(self.loaded, Some(Ok(_)))
-                    {
-                        "Preparing world graphics"
-                    } else {
-                        self.progress.line()
-                    },
-                    fraction,
-                    self.settings.file.bool("darkMojangStudiosBackground"),
-                );
-            }
+            horizon_client::level_loading::draw_loading_overlay(
+                batch,
+                &gui.atlas,
+                if cfg!(target_os = "android")
+                    && self
+                        .renderer
+                        .as_ref()
+                        .is_some_and(|r| r.info.backend == wgpu::Backend::Gl)
+                        && matches!(self.loaded, Some(Ok(_)))
+                {
+                    "Preparing world graphics"
+                } else {
+                    self.progress.line()
+                },
+                fraction,
+                self.settings.file.bool("darkMojangStudiosBackground"),
+            );
         } else if let Some((win, frame)) = &mut self.menu.win {
             let now = Instant::now();
             // 20 ticks a second: the startup menu runs no tick rate.
@@ -2870,7 +2703,6 @@ impl Loading {
                 .options
                 .draw(&self.settings, batch, &gui.atlas, self.menu.cursor);
         } else if let Some(title) = &mut self.menu.title {
-            if !show_title { return; }
             title.poll_backup();
             if std::mem::take(&mut title.onboarding_finished) {
                 // Options.onboardingAccessibilityFinished.

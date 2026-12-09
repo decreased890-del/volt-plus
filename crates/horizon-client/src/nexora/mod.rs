@@ -1,49 +1,20 @@
-//! Nexora: the client that plays over Horizon when the launcher turns it on
-//! ("Launch with Nexora", which starts the game with `--nexora`). Everything
-//! it changes is behind [`enabled`]: off, nothing here runs and the game is
-//! Horizon as it was, the same loading screen and the same title screen.
+//! Nexora: the crystal-red look of the game's buttons, as a resource pack.
 //!
-//! On, the game starts on Nexora's loading screen ([`loading`]): its picture
-//! and a bar that fills to 100 %. Then the logo reveal plays ([`frames`]), a
-//! clip that ends on the title screen's backdrop, and the title screen of
-//! Nexora's own takes over from [`title`]: the logo at the top (in the clip),
-//! the buttons at the lower left, the player's character at the right turning
-//! under the finger, and Customize below it ([`customize`]) for the skin, the
-//! cape and the account without leaving the game. The backdrop is a clip that
-//! loops, where Horizon turns its panorama.
-//!
-//! The launcher that started the game may describe the player's wardrobe and
-//! account to the title through [`platform`]; the Android launcher does, with
-//! the wardrobe it draws itself. The assets are `assets/nexora/` beside the
-//! sources, baked from the clips by `tools/nexora_assets.py`; [`assets_dir`]
-//! says where they are found at run time.
+//! It used to be a client: a `--nexora` run drew its own loading screen, logo reveal, title
+//! screen and Customize panel over Horizon. None of that is here any more. What is left is the
+//! pack — `assets/nexora/pack/`: `gui/sprites/widget/button{,_highlighted,_disabled}.png` with
+//! their `nine_slice` metadata and a `pack.png` icon — installed into the game folder's
+//! `resourcepacks/` on every launch, so **Options → Resource Packs always lists it**, and put on
+//! the stack the first time the game sees it, so a fresh install looks like Nexora without anyone
+//! going looking for a switch. From that first launch on, the selection in `options.txt` is the
+//! truth and is never overridden: the Resource Packs screen is the only switch there is.
 pub mod assets;
-pub mod customize;
-pub mod frames;
-pub mod loading;
-pub mod platform;
-pub mod title;
-pub mod wardrobe;
 
 use std::path::{Path, PathBuf};
-use std::sync::{OnceLock, atomic::{AtomicBool, Ordering}};
+use std::sync::OnceLock;
 
-static ENABLED: AtomicBool = AtomicBool::new(false);
-
-/// `--nexora`: the launcher's "Launch with Nexora" switch was on.
-pub fn set_enabled(on: bool) {
-    if ENABLED.swap(on, Ordering::Relaxed) != on {
-        log::info!("Nexora: {}", if on { "on" } else { "off" });
-    }
-}
-
-/// Whether this run is Nexora's (`--nexora`).
-pub fn enabled() -> bool {
-    ENABLED.load(Ordering::Relaxed)
-}
-
-/// Where the launcher unpacked the assets (the Android launcher, from the
-/// APK's `nexora.zip`, calls this before the handoff); `None` clears.
+/// Where the launcher unpacked the pack (the Android launcher, from the APK's `nexora.zip`, calls
+/// this before the handoff); `None` clears.
 pub fn set_assets_dir(dir: Option<PathBuf>) {
     if let Ok(mut guard) = NAMED_DIR.get_or_init(|| std::sync::Mutex::new(None)).lock() {
         *guard = dir;
@@ -52,11 +23,10 @@ pub fn set_assets_dir(dir: Option<PathBuf>) {
 
 static NAMED_DIR: OnceLock<std::sync::Mutex<Option<PathBuf>>> = OnceLock::new();
 
-/// Where Nexora's assets are, the folder with `manifest.json`: the one the
-/// launcher named ([`set_assets_dir`]), then `HORIZON_NEXORA_DIR`, then
-/// `nexora/` in the game's working directory, then `nexora/` beside the
-/// program, then the sources' `assets/nexora` (a development run). `None` when
-/// none exists: the title is Horizon's then.
+/// Where Nexora's assets are, the folder with `pack/pack.mcmeta`: the one the launcher named
+/// ([`set_assets_dir`]), then `HORIZON_NEXORA_DIR`, then `nexora/` in the game's working
+/// directory, then `nexora/` beside the program, then the sources' `assets/nexora` (a development
+/// run). `None` when none exists: no pack is installed then.
 pub fn assets_dir() -> Option<&'static Path> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
@@ -79,104 +49,142 @@ pub fn assets_dir() -> Option<&'static Path> {
             candidates.push(dir.join("nexora"));
         }
         candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/nexora"));
-        candidates
-            .into_iter()
-            .find(|dir| dir.join("manifest.json").is_file())
+        candidates.into_iter().find(|dir| dir.join("pack/pack.mcmeta").is_file())
     })
     .as_deref()
 }
 
-/// The manifest's clip descriptions, as [`frames::Clip`]s.
-pub fn clips() -> Option<&'static Manifest> {
-    static MANIFEST: OnceLock<Option<Manifest>> = OnceLock::new();
-    MANIFEST
-        .get_or_init(|| {
-            let dir = assets_dir()?;
-            let text = std::fs::read_to_string(dir.join("manifest.json")).ok()?;
-            let manifest: Manifest = serde_json::from_str(&text).ok()?;
-            if manifest.version != MANIFEST_VERSION {
-                log::warn!(
-                    "Nexora: assets are manifest version {} ({} expected)",
-                    manifest.version,
-                    MANIFEST_VERSION
-                );
-                return None;
-            }
-            Some(manifest)
-        })
-        .as_ref()
-}
+/// Nexora's pack, by the id the game knows it under.
+pub const PACK_ID: &str = "file/Nexora";
 
-/// The manifest version this game reads (`tools/nexora_assets.py` writes it).
-pub const MANIFEST_VERSION: u32 = 1;
+/// The pack's name in `resourcepacks/`: the screen shows this, and [`PACK_ID`] names it.
+const PACK_DIR: &str = "Nexora";
 
-#[derive(serde::Deserialize)]
-pub struct Manifest {
-    pub version: u32,
-    pub loading: LoadingSpec,
-    pub intro: ClipSpec,
-    pub background: ClipSpec,
-}
+/// Where 133's build put the pack, before it was named after Nexora itself.
+const OLD_DIR: &str = "rust-nexora";
 
-/// The loading screen's picture and where its bar and percentage sit on it,
-/// as fractions of the picture (`u0, v0, u1, v1`).
-#[derive(serde::Deserialize)]
-pub struct LoadingSpec {
-    pub image: String,
-    pub bar: [f32; 4],
-    pub label: [f32; 4],
-}
+/// A note in the game folder once the pack has been switched on that first time: after it, the
+/// Resource Packs screen alone decides.
+const PACK_SEEN: &str = ".nexora-pack-seen";
 
-/// A clip: `frames` JPEG frames `NNNNN.jpg` in `dir`, `fps` a second, each
-/// `width x height`; `audio` the clip's sound as mono `f32` samples at
-/// `audio_rate` hertz; `loop` starts over at the end.
-#[derive(serde::Deserialize, Clone)]
-pub struct ClipSpec {
-    pub dir: String,
-    pub fps: f32,
-    pub width: u32,
-    pub height: u32,
-    pub frames: u32,
-    pub audio: Option<String>,
-    #[serde(default)]
-    pub audio_rate: u32,
-    #[serde(default, rename = "loop")]
-    pub loop_: bool,
-}
-
-impl Manifest {
-    /// The loading picture's path.
-    pub fn loading_image(&self) -> PathBuf {
-        assets_dir().expect("the manifest was read").join(&self.loading.image)
+/// Installs [`PACK_ID`] into `game_home/resourcepacks/` and switches it on the first time only.
+pub fn apply_resource_pack(settings: &mut crate::settings::Settings, game_home: &Path) {
+    let packs = game_home.join("resourcepacks");
+    // 133's older copy, under its former name: the player's list would show both.
+    let _ = std::fs::remove_dir_all(packs.join(OLD_DIR));
+    if !install(&packs.join(PACK_DIR)) {
+        return;
     }
-
-    /// The intro clip, which plays once from the loading screen to the title.
-    pub fn intro(&self) -> frames::Clip {
-        self.clip(&self.intro)
+    if game_home.join(PACK_SEEN).is_file() {
+        return;
     }
-
-    /// The title backdrop, which loops.
-    pub fn background(&self) -> frames::Clip {
-        let mut clip = self.clip(&self.background);
-        clip.loop_ = true;
-        clip
+    let _ = std::fs::write(game_home.join(PACK_SEEN), b"on\n");
+    if !settings.resource_packs.iter().any(|id| id == PACK_ID) {
+        settings.resource_packs.push(PACK_ID.to_owned());
     }
+    log::info!("Nexora: resource pack {PACK_ID} is on (first launch)");
+}
 
-    fn clip(&self, spec: &ClipSpec) -> frames::Clip {
-        let root = assets_dir().expect("the manifest was read");
-        frames::Clip {
-            dir: root.join(&spec.dir),
-            fps: spec.fps,
-            width: spec.width,
-            height: spec.height,
-            frames: spec.frames,
-            loop_: spec.loop_,
-            audio: spec
-                .audio
-                .as_ref()
-                .filter(|_| spec.audio_rate > 0)
-                .map(|name| root.join(name)),
-            audio_rate: spec.audio_rate,
+/// Copies the pack out of the assets into `dir`, replacing an older copy, and answers whether the
+/// folder holds a pack afterwards. A build whose assets hold no pack keeps whatever the player
+/// has there, rather than emptying the folder.
+fn install(dir: &Path) -> bool {
+    let Some(source) = assets_dir().map(|root| root.join("pack")) else {
+        log::warn!("Nexora: no assets, so no resource pack to install");
+        return false;
+    };
+    if !source.join("pack.mcmeta").is_file() {
+        log::warn!("Nexora: {} holds no pack", source.display());
+        return false;
+    }
+    let staging = dir.with_extension("installing");
+    let _ = std::fs::remove_dir_all(&staging);
+    if let Err(e) = copy_tree(&source, &staging) {
+        log::warn!("Nexora: the resource pack was not installed: {e}");
+        let _ = std::fs::remove_dir_all(&staging);
+        return false;
+    }
+    let _ = std::fs::remove_dir_all(dir);
+    if let Err(e) = std::fs::rename(&staging, dir) {
+        log::warn!("Nexora: the resource pack was not put in place: {e}");
+        return false;
+    }
+    true
+}
+
+/// Copies the files of `from` into `to`, making the folders they need.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let (src, dst) = (entry.path(), to.join(entry.file_name()));
+        if entry.file_type()?.is_dir() {
+            copy_tree(&src, &dst)?;
+        } else {
+            std::fs::copy(&src, &dst)?;
         }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod pack_tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("volt-nexora-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The pack is in the folder and on the stack the first time only; after that the Resource
+    /// Packs screen decides and nothing here overrides it.
+    #[test]
+    fn the_pack_is_switched_on_once_and_then_the_screen_decides() {
+        let home = scratch("once");
+        let mut settings = crate::settings::Settings::default();
+        settings.resource_packs = vec!["vanilla".into(), "file/pixels.zip".into()];
+
+        apply_resource_pack(&mut settings, &home);
+
+        assert_eq!(settings.resource_packs, ["vanilla", "file/pixels.zip", PACK_ID]);
+        let pack = home.join("resourcepacks").join(PACK_DIR);
+        assert!(pack.join("pack.mcmeta").is_file());
+        assert!(pack.join("assets/minecraft/textures/gui/sprites/widget/button.png").is_file());
+
+        // Turned off in the screen: the next launch leaves it off, and still lists it.
+        settings.resource_packs.retain(|id| id != PACK_ID);
+        apply_resource_pack(&mut settings, &home);
+        assert_eq!(settings.resource_packs, ["vanilla", "file/pixels.zip"]);
+        assert!(pack.join("pack.mcmeta").is_file());
+    }
+
+    /// The pack copies out with the folders and files it is made of.
+    #[test]
+    fn the_pack_copies_out_whole() {
+        let home = scratch("copy");
+        let source = home.join("pack");
+        let sprites = source.join("assets/minecraft/textures/gui/sprites/widget");
+        std::fs::create_dir_all(&sprites).unwrap();
+        std::fs::write(source.join("pack.mcmeta"), b"{\"pack\":{}}").unwrap();
+        for name in ["button", "button_highlighted", "button_disabled"] {
+            std::fs::write(sprites.join(format!("{name}.png")), b"png").unwrap();
+        }
+        let to = home.join("resourcepacks").join(PACK_DIR);
+
+        copy_tree(&source, &to).unwrap();
+
+        assert_eq!(
+            std::fs::read(to.join("pack.mcmeta")).unwrap(),
+            b"{\"pack\":{}}".to_vec()
+        );
+        assert_eq!(
+            std::fs::read(
+                to.join("assets/minecraft/textures/gui/sprites/widget/button_highlighted.png")
+            )
+            .unwrap(),
+            b"png".to_vec()
+        );
     }
 }

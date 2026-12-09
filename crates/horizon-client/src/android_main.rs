@@ -293,8 +293,8 @@ fn android_main(app: AndroidApp) {
             log::error!("Cannot unpack engine data: {error}");
         }
     }
-    // Nexora's clips (the APK's `nexora.zip`) go to `files/nexora/` once, and
-    // the game is told where they are: the launcher's "Launch with Nexora" uses them.
+    // Nexora's pack (the APK's `nexora.zip`) goes to `files/nexora/` once, and the game is told
+    // where it is: it is installed into the game folder's `resourcepacks/Nexora/` from there.
     if let Some(mut data) = nexora_assets {
         let archive = home.join("nexora.zip");
         let copied = (|| -> std::io::Result<()> {
@@ -308,11 +308,11 @@ fn android_main(app: AndroidApp) {
         }) {
             Ok(changed) => {
                 if changed {
-                    log::info!("Nexora: assets unpacked to {}/nexora", home.display());
+                    log::info!("Nexora: the pack unpacked to {}/nexora", home.display());
                 }
                 horizon_client::nexora::set_assets_dir(Some(home.join("nexora")));
             }
-            Err(error) => log::warn!("Nexora: cannot unpack the assets: {error}"),
+            Err(error) => log::warn!("Nexora: cannot unpack the pack: {error}"),
         }
     }
     let mut launcher = launcher::Launcher::new(home.clone());

@@ -1025,6 +1025,17 @@ pub fn wallpaper_start(path: &std::path::Path, source: [u32; 2], output: [u32; 2
     result.map_err(|e| e.to_string())
 }
 
+/// Runs `f` with this app's activity on the calling thread: `None` before the Android UI exists
+/// (a process that is not the launcher's). The activity is a global reference, so this is safe
+/// from any thread a launcher frame runs on.
+pub(crate) fn with_activity<R>(
+    f: impl FnOnce(&mut JNIEnv<'_>, &jni::objects::JObject<'_>) -> R,
+) -> Option<R> {
+    let ui = UI.get()?;
+    let mut env = ui.vm.attach_current_thread().ok()?;
+    Some(f(&mut env, ui.activity.as_obj()))
+}
+
 pub fn wallpaper_stop() {
     if let Some(ui) = UI.get() && let Ok(mut env) = ui.vm.attach_current_thread() {
         if env.call_method(&ui.activity, "stopWallpaper", "()V", &[]).is_err() { let _ = env.exception_clear(); }

@@ -145,31 +145,36 @@ Contributions, bug reports and optimisations are welcome.
   Questions, bug reports and builds: <a href="https://discord.gg/pSVVJ7PbrJ">Discord</a> · <a href="https://github.com/decreased890-del/volt-plus">GitHub</a>
 </p>
 
-### Nexora assets
+### Play
 
-The launcher’s Nexora toggle starts the game with `--nexora`; leaving it off
-keeps the normal Volt+ experience. The baked clips and loading image are in
-`crates/horizon-client/assets/nexora`. For desktop distribution, copy that
-folder to `nexora` beside the game version, or to the launcher's data directory
-as `nexora`. The Android build packages this folder as `nexora.zip` and unpacks
-it into app storage.
+**Play** starts the game built into this app, as it always has — nothing is bundled beside it and
+nothing else is installed: `packaging/android/AndroidManifest.xml` asks for no install permission,
+there is no second APK in the assets, and no game activity outside this app is ever opened.
 
-With Nexora on, the title's own screens (Options, world select, multiplayer)
-keep the title's video behind them and its crystal-red buttons; a world's menus
-do not. The loading picture carries a small **Nexora: ON** switch in its
-top-right corner: tapping it turns Nexora off for that run, and the game
-carries on with the normal loading screen and title.
+**Nexora is not a client.** It used to be one — a `--nexora` run with its own loading screen,
+logo reveal, title screen and Customize panel; all of that is gone. Nexora is **a resource pack
+now**, and nothing in the launcher switches it on.
 
-While a world is joining — from the moment it is picked until the player is in
-it — the loading picture covers the window in place of the title screen and the
-level loading screens, and it is presented before the work that opens the world
-blocks the loop, so the title never stays on screen mid-join.
+### Nexora: the resource pack
 
-To regenerate the assets from the original videos, install Python 3 and ffmpeg,
-then run:
+The crystal-red buttons are `crates/horizon-client/assets/nexora/pack/`:
+`gui/sprites/widget/button{,_highlighted,_disabled}.png` with their nine-slice
+metadata and a `pack.png` icon, drawn by `tools/nexora_pack.py`. The same files,
+zipped with `pack.mcmeta` at its root, are a resource pack any Minecraft-format
+game folder takes — drop it into `resourcepacks/` and pick it in **Options →
+Resource Packs**.
 
-```sh
-python3 tools/nexora_assets.py --intro intro.mp4 --background creature.mp4 \
-  --loading design/nexora/loading-screen.png \
-  --out crates/horizon-client/assets/nexora --intro-fps 30 --width 854
-```
+The game installs the pack into the game folder's `resourcepacks/Nexora/` on
+**every** launch, so **Options → Resource Packs always lists it** and the player
+turns it on and off there like any other pack — that screen is the switch. The
+only thing the game does by itself is put it on the stack the first time it sees
+it (`.nexora-pack-seen` in the game folder marks that), so a fresh install looks
+like Nexora without anyone hunting for a toggle; after that `options.txt` is the
+truth and nothing overrides the player's choice.
+
+The Android build packages the pack as `nexora.zip` in the APK's assets and unpacks
+it into app storage, which is where the game installs it from. For a desktop run
+from the sources the pack is found in `assets/nexora` directly.
+
+To redraw the pack's buttons, run `python3 tools/nexora_pack.py`; it also writes
+the downloadable `Nexora.zip` with `--zip Nexora.zip`.

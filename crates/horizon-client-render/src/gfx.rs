@@ -459,6 +459,45 @@ pub mod upload_budget;
 /// Section copies are submitted early past this many staged bytes, which
 /// bounds the staging memory frames that are not drawn can hold.
 const SECTION_COPY_LIMIT: u64 = 64 << 20;
+/// Polls `device` with `poll`, as `Device::poll` would, but never lets its panic out: wgpu
+/// panics *inside* `Device::poll` once the parent device is lost ("Error in Device::poll:
+/// Validation Error … Parent device is lost"), which would end the whole run over one frame.
+/// A phone whose memory runs out while a shader pack allocates its targets loses the device
+/// exactly there, so the poll is contained and the loss returned as an error the caller ends
+/// the frame (and, on the loading screen, the run) with.
+///
+/// `Ok(done)` is wgpu's own answer, `Err(why)` the panic's message.
+pub(crate) fn poll_device(
+    device: &wgpu::Device,
+    poll: wgpu::PollType,
+) -> std::result::Result<bool, String> {
+    match crate::crash::contain(|| device.poll(poll).is_ok()) {
+        Ok(done) => Ok(done),
+        Err(why) => {
+            log::error!("Horizon renderer: polling the graphics device failed: {why}");
+            Err(why)
+        }
+    }
+}
+
+impl Renderer {
+    /// [`poll_device`] with this renderer's record of the loss kept: a poll that panicked means
+    /// the device is gone, so the loss is remembered and every later call says so at once,
+    /// instead of asking wgpu again.
+    fn poll_checked(&self, poll: wgpu::PollType) -> Result<bool> {
+        if self.device_lost.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err("the graphics device was lost".into());
+        }
+        match poll_device(&self.device, poll) {
+            Ok(done) => Ok(done),
+            Err(why) => {
+                self.device_lost
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                Err(why.into())
+            }
+        }
+    }
+}
 pub struct Frame<'a> {
     pub camera: DVec3,
     pub yaw: f32,
@@ -4313,7 +4352,7 @@ impl Renderer {
     /// shared device/adapter context so the caller can drop `self` before
     /// constructing the replacement renderer.
     pub fn take_replacement_context(&mut self) -> ReplacementContext {
-        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let _ = self.poll_checked(wgpu::PollType::wait_indefinitely());
         self.in_flight.clear();
         self.release_surface();
         self.replacement_context()
@@ -4323,7 +4362,7 @@ impl Renderer {
         if previous.suspended {
             return Err("cannot attach a renderer while the window is suspended".into());
         }
-        let _ = previous.device.poll(wgpu::PollType::wait_indefinitely());
+        let _ = previous.poll_checked(wgpu::PollType::wait_indefinitely());
         previous.in_flight.clear();
         previous.release_surface();
         self.surface = previous
@@ -4357,7 +4396,7 @@ impl Renderer {
         self.suspended = true;
         self.in_flight.clear();
         self.android_in_flight_timeouts = 0;
-        let _ = self.device.poll(wgpu::PollType::Poll);
+        let _ = self.poll_checked(wgpu::PollType::Poll);
         self.surface = None;
         self.spare_surface
             .get_mut()
@@ -4414,7 +4453,7 @@ impl Renderer {
         // connected, and then refuses the next surface for that window.
         #[cfg(target_os = "android")]
         {
-            let _ = self.device.poll(wgpu::PollType::Poll);
+            let _ = self.poll_checked(wgpu::PollType::Poll);
             self.in_flight.clear();
             self.android_in_flight_timeouts = 0;
         }
@@ -4928,7 +4967,7 @@ impl Renderer {
         self.emission_stats = emission_stats;
         self.arena.prewarm(&self.device);
         self.queue.submit([]);
-        let _ = self.device.poll(wgpu::PollType::Poll);
+        let _ = self.poll_checked(wgpu::PollType::Poll);
         Ok(())
     }
     /// The world's depth, which occlusion culling's test and post effects may read.
@@ -5082,7 +5121,7 @@ impl Renderer {
         // Copies staged since the last frame are dropped rather than kept alive.
         self.section_copies = None;
         self.section_copy_bytes = 0;
-        let _ = self.device.poll(wgpu::PollType::Poll);
+        let _ = self.poll_checked(wgpu::PollType::Poll);
     }
     /// Whether `MenuBlur` holds a valid cached blurred backdrop for the current window and radius.
     pub fn has_cached_menu_blur(&self, radius: f32) -> bool {
@@ -6589,7 +6628,9 @@ impl Renderer {
                     return Ok(false);
                 }
             }
-            let _ = self.device.poll(wgpu::PollType::Poll);
+            // A device that is already gone is not asked again: wgpu's own poll panics on a lost
+            // parent device, which used to turn one lost frame into a crash with a pack loaded.
+            self.poll_checked(wgpu::PollType::Poll)?;
             let max_in_flight = if self.pack_post.as_ref().is_some_and(|p| p.1.is_some())
                 || self.native.is_some()
             {
@@ -6602,12 +6643,11 @@ impl Renderer {
                     break;
                 };
                 if self
-                    .device
-                    .poll(wgpu::PollType::Wait {
+                    .poll_checked(wgpu::PollType::Wait {
                         submission_index: Some(index),
                         timeout: Some(std::time::Duration::from_millis(16)),
                     })
-                    .is_ok()
+                    .unwrap_or(false)
                 {
                     self.in_flight.pop_front();
                     self.android_in_flight_timeouts = 0;
@@ -9881,7 +9921,7 @@ impl Renderer {
     pub fn wait_in_flight(&mut self) {
         while self.in_flight.len() > 2 {
             let index = self.in_flight.pop_front();
-            let _ = self.device.poll(wgpu::PollType::Wait {
+            let _ = self.poll_checked(wgpu::PollType::Wait {
                 submission_index: index,
                 timeout: Some(std::time::Duration::from_secs(5)),
             });
@@ -9924,9 +9964,7 @@ impl Renderer {
         buffer.map_async(wgpu::MapMode::Read, .., move |r| {
             let _ = sender.send(r);
         });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| e.to_string())?;
+        self.poll_checked(wgpu::PollType::wait_indefinitely())?;
         receiver
             .recv()
             .map_err(|e| e.to_string())?

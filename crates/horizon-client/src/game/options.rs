@@ -440,7 +440,8 @@ impl Game<'_> {
                 Event::Language(code) => {
                     self.load_language(&code);
                 }
-                Event::Packs(_) => {
+                Event::Packs(ids) => {
+                    self.settings.resource_packs = ids;
                     self.settings.save(&Self::options_path());
                     self.reload_packs();
                 }

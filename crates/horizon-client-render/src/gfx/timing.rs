@@ -247,7 +247,7 @@ impl GpuTimer {
     }
     /// GPU milliseconds of frames whose timestamps have arrived, oldest first.
     pub fn collect(&mut self, device: &wgpu::Device, out: &mut Vec<f32>) {
-        let _ = device.poll(wgpu::PollType::Poll);
+        let _ = crate::gfx::poll_device(device, wgpu::PollType::Poll);
         self.collect_ready(out);
     }
     /// Read completed mappings after the renderer has already polled the device.

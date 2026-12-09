@@ -18,7 +18,6 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {'x86_64': 'x86_64-linux-android', 'arm64-v8a': 'aarch64-linux-android',
            'armeabi-v7a': 'armv7-linux-androideabi', 'x86': 'i686-linux-android'}
 
-
 def latest(directory):
     return max(directory.iterdir(), key=lambda p: tuple(int(v) for v in p.name.split('.')))
 
@@ -221,18 +220,18 @@ def main():
         (assets / 'bedrock-controls.zip').unlink(missing_ok=True)
     else:
         shutil.copyfile(controls, assets / 'bedrock-controls.zip')
-    # Nexora's clips (the launcher's "Launch with Nexora"): the APK's `nexora.zip`,
-    # unpacked to `files/nexora/` at start (android_main.rs). Only when they were baked
-    # (`tools/nexora_assets.py`): without them the switch does nothing.
+    # Nexora's resource pack: the APK's `nexora.zip`, unpacked to `files/nexora/` at start
+    # (android_main.rs) and installed into `resourcepacks/Nexora/` by the game. Without it the
+    # game simply has no Nexora pack to install.
     nexora = ROOT / 'crates/horizon-client/assets/nexora'
     (assets / 'nexora.zip').unlink(missing_ok=True)
-    if (nexora / 'manifest.json').is_file() and any(nexora.glob('intro/*.jpg')):
+    if (nexora / 'pack' / 'pack.mcmeta').is_file():
         with zipfile.ZipFile(assets / 'nexora.zip', 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
             for path in sorted(nexora.rglob('*')):
                 if path.is_file() and not path.name.startswith('.'):
                     archive.write(path, path.relative_to(nexora).as_posix())
     else:
-        print('nexora: no baked clips in crates/horizon-client/assets/nexora; the APK ships without them')
+        print('nexora: no pack in crates/horizon-client/assets/nexora; the APK ships without it')
     key = ROOT / '.local/android/debug.keystore'
     if not key.exists():
         run([args.java_home / 'bin' / ('keytool' + suffix), '-genkeypair', '-keystore', key, '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey', '-keyalg', 'RSA', '-validity', '3650', '-dname', 'CN=Horizon Android Development'])

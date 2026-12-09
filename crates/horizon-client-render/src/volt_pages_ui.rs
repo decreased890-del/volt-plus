@@ -1568,14 +1568,16 @@ impl VoltHorizonUi {
         for (i, (hdr, entry)) in entries.iter().enumerate() {
             let ry = placed[i];
             if let Some(text) = hdr {
-                let hy = header_y[i].unwrap_or(ry);
+                // Anchored to the row it names, so a group's name is always the band above its
+                // first row and can never land on the row itself.
+                let hy = (ry - shell::GROUP_ROW).min(header_y[i].unwrap_or(ry));
                 if hy + shell::GROUP_ROW > cols.top && hy < cols.bottom {
                     batch.text_styled(
                         atlas,
                         &Text::literal(text.clone()),
                         cols.list_x + 2.0,
                         hy + 3.0,
-                        shell::with_alpha(crate::graphics_style::STYLE.header_color, page_alpha),
+                        shell::with_alpha(shell::ink::group(), page_alpha),
                         true,
                     );
                 }
@@ -1593,7 +1595,7 @@ impl VoltHorizonUi {
                     batch,
                     atlas,
                     [cols.list_x + 8.0, ry, cols.list_w - 16.0, 1.0],
-                    shell::with_alpha(crate::hud::rgba(255, 255, 255, 26), page_alpha),
+                    shell::with_alpha(shell::ink::rule(), page_alpha),
                 );
             }
             previous_header = hdr.is_some();
@@ -1614,7 +1616,7 @@ impl VoltHorizonUi {
                     batch,
                     atlas,
                     [row[0] + 2.0, ry + 1.0, row[2] - 4.0, shell::ROW - 2.0],
-                    shell::with_alpha(crate::hud::rgba(255, 255, 255, 34), page_alpha * hv),
+                    shell::with_alpha(shell::ink::hover(), page_alpha * hv),
                 );
             }
             if selected || focused {
@@ -1622,7 +1624,7 @@ impl VoltHorizonUi {
                     batch,
                     atlas,
                     [row[0] + 3.0, ry + 3.0, 2.0, shell::ROW - 6.0],
-                    shell::with_alpha(crate::graphics_style::STYLE.header_color, page_alpha),
+                    shell::with_alpha(shell::ink::focus(), page_alpha),
                 );
             }
             if over {
@@ -1642,56 +1644,83 @@ impl VoltHorizonUi {
             let chip_y = ry + 2.0;
             let text_color = shell::with_alpha(
                 if live {
-                    crate::graphics_style::WHITE
+                    shell::ink::text()
                 } else {
-                    crate::graphics_style::STYLE.description_color
+                    shell::ink::dim()
                 },
                 page_alpha,
             );
-            crate::graphics_style::fill(
-                batch,
-                atlas,
-                [chip_x, chip_y, chip_w, 16.0],
-                shell::with_alpha(crate::hud::rgba(24, 23, 34, 210), page_alpha),
-            );
-            // Under the pointer the chip's own edge lights up; no second ring on top of it.
-            if over || focused {
+            // A page's row reads as a button ("Open", vanilla's grey); a value is written on the
+            // plate between its arrows, as the light screens write it.
+            if is_page {
+                crate::graphics_style::fill(
+                    batch,
+                    atlas,
+                    [chip_x, chip_y, chip_w, 16.0],
+                    shell::with_alpha(shell::ink::control(), page_alpha),
+                );
                 crate::graphics_style::ring(
                     batch,
                     atlas,
                     [chip_x, chip_y, chip_w, 16.0],
-                    shell::with_alpha(crate::graphics_style::STYLE.header_color, page_alpha),
+                    shell::with_alpha(
+                        if over || focused {
+                            shell::ink::control_lit()
+                        } else {
+                            shell::ink::control_edge()
+                        },
+                        page_alpha,
+                    ),
                 );
-            }
-            if !is_page {
-                let arrow = shell::with_alpha(crate::graphics_style::STYLE.description_color, page_alpha);
+                crate::ui::centered_text(
+                    batch,
+                    atlas,
+                    &Text::literal(shown_value),
+                    chip_x + 10.0,
+                    chip_y + 4.0,
+                    (chip_w - 20.0).max(8.0),
+                    text_color,
+                );
+            } else {
+                let arrow = shell::with_alpha(
+                    if over || focused {
+                        shell::ink::text()
+                    } else {
+                        shell::ink::arrow()
+                    },
+                    page_alpha,
+                );
+                let lt = "<";
+                let gt = ">";
+                let gt_w = atlas.font.width(gt);
+                batch.text_styled(atlas, &Text::literal(lt), tx, chip_y + 4.0, arrow, false);
                 batch.text_styled(
                     atlas,
-                    &Text::literal("<"),
-                    chip_x + 5.0,
+                    &Text::literal(gt),
+                    tx + tw - gt_w,
                     chip_y + 4.0,
                     arrow,
                     false,
                 );
-                let gt = atlas.font.width(">");
+                // Right-aligned against the arrow, the way the light screens write a value.
+                let value_x = tx + tw - gt_w - 6.0 - atlas.font.width(&shown_value);
                 batch.text_styled(
                     atlas,
-                    &Text::literal(">"),
-                    chip_x + chip_w - gt - 5.0,
+                    &Text::literal(shown_value),
+                    value_x.floor(),
                     chip_y + 4.0,
-                    arrow,
-                    false,
+                    text_color,
+                    true,
                 );
+                if over || focused {
+                    crate::graphics_style::ring(
+                        batch,
+                        atlas,
+                        [tx, chip_y, tw, 16.0],
+                        shell::with_alpha(shell::ink::control_lit(), page_alpha),
+                    );
+                }
             }
-            crate::ui::centered_text(
-                batch,
-                atlas,
-                &Text::literal(shown_value),
-                chip_x + 10.0,
-                chip_y + 4.0,
-                (chip_w - 20.0).max(8.0),
-                text_color,
-            );
             let name_max = (chip_x - (cols.list_x + shell::INSET) - 6.0).max(24.0);
             let shown = shell::fit(atlas, &caption, name_max);
             batch.text_styled(
@@ -1716,7 +1745,7 @@ impl VoltHorizonUi {
                 &Text::literal(lang::get("No settings match.")),
                 cols.list_x + 2.0,
                 cols.top + 4.0,
-                shell::with_alpha(crate::graphics_style::STYLE.description_color, page_alpha),
+                shell::with_alpha(shell::ink::dim(), page_alpha),
                 true,
             );
         }

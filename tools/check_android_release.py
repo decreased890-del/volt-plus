@@ -17,7 +17,7 @@ ASSETS = {'assets/engine-data.zip', 'assets/bedrock-controls.zip'}
 # AndroidX build-time optimization profiles, not player/account profiles.
 BUILD_ASSETS = {'assets/dexopt/baseline.prof', 'assets/dexopt/baseline.profm'}
 LICENSE_ASSETS = {'assets/LICENSE.txt', 'assets/THIRD_PARTY_NOTICES.md'}
-# User-provided Nexora media, still recursively inspected for private data.
+# Nexora's resource pack, still recursively inspected for private data.
 NEXORA_ASSETS = {'assets/nexora.zip'}
 # The user-provided intro is the only additional media allowed in a release APK.
 INTRO_ASSET = 'assets/intro.mp4'
