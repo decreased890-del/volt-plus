@@ -441,9 +441,6 @@ impl Game<'_> {
                     self.load_language(&code);
                 }
                 Event::Packs(ids) => {
-                    // Nexora's pack is the player's to turn off: remember what the screen said,
-                    // so the next Nexora launch honours it instead of switching it back on.
-                    horizon_client::nexora::remember_pack_choice(&ids);
                     self.settings.resource_packs = ids;
                     self.settings.save(&Self::options_path());
                     self.reload_packs();

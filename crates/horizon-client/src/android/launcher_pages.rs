@@ -10856,7 +10856,7 @@ impl Launcher {
                 self.catalog.status = if self.catalog.config.launch_with_nexora {
                     "Launch with Nexora: Play starts Nexora (its loading screen, logo and title)."
                 } else {
-                    "Nexora off: Play starts rust, the game built into this app."
+                    "Nexora off: Play starts the game as it is."
                 }
                 .into();
             }

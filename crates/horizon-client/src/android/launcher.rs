@@ -1566,59 +1566,6 @@ impl Launcher {
         }
     }
 
-    /// Play with the Nexora switch off: rust, the game this APK carries (`starling_game`), which
-    /// is installed once from the bundle and then entered straight into its game activity — never
-    /// Starling's launcher. Answers whether rust took the tap; a build without the bundle answers
-    /// no and Play falls through to the engine built into the app.
-    pub(super) fn play_rust(&mut self) -> Result<bool> {
-        // volt's folder and rust's are kept in step, newest file wins: what the player built in
-        // volt is in `rust/` before rust starts, and the other way round before volt starts.
-        let volt = self.catalog.config.game_home(&self.home);
-        let rust = crate::worlds_sync::rust_home(&self.home);
-        match crate::worlds_sync::sync(&volt, &rust) {
-            Ok(0) => {}
-            Ok(files) => log::info!("rust: {files} file(s) copied over from volt"),
-            Err(error) => log::warn!("rust: could not copy volt's worlds: {error}"),
-        }
-        use crate::starling_game::Play;
-        match crate::starling_game::play() {
-            Play::Started => {
-                self.catalog.status = "Starting rust...".into();
-                self.error = None;
-                self.launching = false;
-            }
-            Play::Installing => {
-                self.catalog.status = "rust is installing: confirm the install to play".into();
-                self.launching = false;
-            }
-            Play::Permission => {
-                self.catalog.status =
-                    "Allow \"install unknown apps\" for this app, then tap again".into();
-                self.launching = false;
-            }
-            Play::Failed => {
-                // Say what Android said: "not installed" and "the installer refused" are
-                // different problems, and only this line tells them apart.
-                let why = crate::starling_game::last_error();
-                let message = if why.is_empty() {
-                    "rust could not be installed or started".to_owned()
-                } else {
-                    format!("rust: {why}")
-                };
-                log::warn!("Play rust: {message}");
-                self.catalog.status = message.clone();
-                self.error = Some(message);
-            }
-            // A build without the bundle: rust is not in this APK, so the engine built into
-            // the app plays instead.
-            Play::Missing => {
-                self.launching = false;
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
     fn action(&mut self, events: &ActiveEventLoop) -> Result<()> {
         if self.exit_confirmation
             || self.chooser.is_some()
@@ -1629,12 +1576,6 @@ impl Launcher {
             return Ok(());
         }
         if self.login.pending() {
-            return Ok(());
-        }
-        // Play starts the game this APK carries: rust, unless the Nexora switch is on, which is
-        // the one thing that asks for this app's own engine with Nexora's loading screen, logo
-        // and title on top of it.
-        if !self.catalog.config.launch_with_nexora && self.play_rust()? {
             return Ok(());
         }
         crate::diagnostics::heartbeat(
@@ -1824,14 +1765,6 @@ impl Launcher {
             } else {
                 self.pending_server.take()
             };
-            // What was built in rust comes back to volt, newest file wins — right before the
-            // engine starts, so the world list it opens is this launch's.
-            let rust_home = crate::worlds_sync::rust_home(&self.home);
-            match crate::worlds_sync::sync(&rust_home, &game_home) {
-                Ok(0) => {}
-                Ok(files) => log::info!("volt: {files} file(s) copied over from rust"),
-                Err(error) => log::warn!("volt: could not copy rust's worlds: {error}"),
-            }
             let request = crate::game_launch::LaunchRequest {
                 resources: self
                     .home

@@ -86,85 +86,71 @@ pub fn assets_dir() -> Option<&'static Path> {
     .as_deref()
 }
 
-/// Nexora's resource pack: the crystal-red buttons the title and the game's menus wear.
+/// Nexora's pack: the crystal-red buttons the title and the game's menus wear.
 ///
-/// It used to be drawn by code (`ui::nexora_button`, `ui::nexora_edge_line`); it is a pack now,
-/// `assets/nexora/pack/` — `gui/sprites/widget/button{,_highlighted,_disabled}.png` with their
-/// `nine_slice` metadata and a `pack.png` icon. It sits in the game folder's `resourcepacks/` in
-/// every launch, so the Resource Packs screen always lists it as a pack the player can turn on or
-/// off. A run whose Nexora switch is on puts it on the stack by itself, unless the player turned
-/// it off there ([`remember_pack_choice`]); any other run leaves it off, whichever way the last
-/// Nexora run left `options.txt`.
+/// It used to be drawn by code (`ui::nexora_button`, `ui::nexora_edge_line`); it is a resource
+/// pack now — `assets/nexora/pack/`: `gui/sprites/widget/button{,_highlighted,_disabled}.png`
+/// with their `nine_slice` metadata and a `pack.png` icon. It is installed into the game folder's
+/// `resourcepacks/` on every launch, so **Options → Resource Packs always lists it**, and the
+/// player turns it on and off there like any other pack. The one thing this code does is put it
+/// on the stack the first time the game sees it, so a fresh install looks like Nexora without
+/// anyone going looking for a switch; from then on the selection in `options.txt` is the truth
+/// and is never overridden.
 pub const PACK_ID: &str = "file/Nexora";
 
-/// The pack's name, in `resourcepacks/`: the screen shows this, and [`PACK_ID`] names it.
+/// The pack's name in `resourcepacks/`: the screen shows this, and [`PACK_ID`] names it.
 const PACK_DIR: &str = "Nexora";
 
 /// Where 133's build put the pack, before it was named after Nexora itself.
 const OLD_DIR: &str = "rust-nexora";
 
-/// A marker in the game folder while the player has turned the pack off in the Resource Packs
-/// screen, so a Nexora run does not switch it back on behind their back. Absent: on by default.
-const PACK_OFF: &str = ".nexora-pack-off";
+/// A note in the game folder once the pack has been switched on that first time: after it, the
+/// Resource Packs screen alone decides.
+const PACK_SEEN: &str = ".nexora-pack-seen";
 
-/// Installs [`PACK_ID`] into `game_home/resourcepacks/` and applies it to `settings` for this
-/// run: on with the Nexora switch (unless the player turned it off), off without it.
+/// Installs [`PACK_ID`] into `game_home/resourcepacks/` and switches it on the first time only.
 pub fn apply_resource_pack(settings: &mut crate::settings::Settings, game_home: &Path) {
     let packs = game_home.join("resourcepacks");
-    let dir = packs.join(PACK_DIR);
     // 133's older copy, under its former name: the player's list would show both.
     let _ = std::fs::remove_dir_all(packs.join(OLD_DIR));
-    install(&dir);
-    // Without Nexora's client the look is never on, whatever the screen says: the pack stays in
-    // the list, off the stack, so nothing of Nexora's paints in a launch that did not ask.
-    if !enabled() || game_home.join(PACK_OFF).is_file() {
-        settings.resource_packs.retain(|id| id != PACK_ID);
+    if !install(&packs.join(PACK_DIR)) {
         return;
     }
+    if game_home.join(PACK_SEEN).is_file() {
+        return;
+    }
+    let _ = std::fs::write(game_home.join(PACK_SEEN), b"on\n");
     if !settings.resource_packs.iter().any(|id| id == PACK_ID) {
         settings.resource_packs.push(PACK_ID.to_owned());
     }
-    log::info!("Nexora: resource pack {PACK_ID} is on");
+    log::info!("Nexora: resource pack {PACK_ID} is on (first launch)");
 }
 
-/// The player's choice in the Resource Packs screen, remembered for later Nexora runs: off there
-/// means off at the next launch too.
-pub fn remember_pack_choice(selected: &[String]) {
-    if !enabled() {
-        return;
-    }
-    let path = std::env::current_dir()
-        .unwrap_or_default()
-        .join(PACK_OFF);
-    if selected.iter().any(|id| id == PACK_ID) {
-        let _ = std::fs::remove_file(&path);
-    } else {
-        let _ = std::fs::write(&path, b"off\n");
-    }
-}
-
-/// Copies the pack out of the assets into `dir`, replacing an older copy. A build whose assets
-/// hold no pack keeps whatever the player has there, rather than emptying the folder.
-fn install(dir: &Path) {
+/// Copies the pack out of the assets into `dir`, replacing an older copy, and answers whether the
+/// folder holds a pack afterwards. A build whose assets hold no pack keeps whatever the player
+/// has there, rather than emptying the folder.
+fn install(dir: &Path) -> bool {
     let Some(source) = assets_dir().map(|root| root.join("pack")) else {
         log::warn!("Nexora: no assets, so no resource pack to install");
-        return;
+        return false;
     };
     if !source.join("pack.mcmeta").is_file() {
         log::warn!("Nexora: {} holds no pack", source.display());
-        return;
+        return false;
     }
     let staging = dir.with_extension("installing");
     let _ = std::fs::remove_dir_all(&staging);
     if let Err(e) = copy_tree(&source, &staging) {
         log::warn!("Nexora: the resource pack was not installed: {e}");
         let _ = std::fs::remove_dir_all(&staging);
-        return;
+        return false;
     }
     let _ = std::fs::remove_dir_all(dir);
     if let Err(e) = std::fs::rename(&staging, dir) {
         log::warn!("Nexora: the resource pack was not put in place: {e}");
+        return false;
     }
+    true
 }
 
 /// Copies the files of `from` into `to`, making the folders they need.
@@ -193,21 +179,26 @@ mod pack_tests {
         dir
     }
 
-    /// Nexora off: the pack is off the stack, still in the folder so the screen lists it, and a
-    /// player's own packs stay picked.
+    /// The pack is in the folder and on the stack the first time only; after that the Resource
+    /// Packs screen decides and nothing here overrides it.
     #[test]
-    fn a_plain_run_takes_the_pack_off_the_stack() {
-        let home = scratch("off");
-        let dir = home.join("resourcepacks").join(PACK_DIR);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("pack.mcmeta"), b"{}").unwrap();
+    fn the_pack_is_switched_on_once_and_then_the_screen_decides() {
+        let home = scratch("once");
         let mut settings = crate::settings::Settings::default();
-        settings.resource_packs = vec!["vanilla".into(), "file/pixels.zip".into(), PACK_ID.into()];
+        settings.resource_packs = vec!["vanilla".into(), "file/pixels.zip".into()];
 
         apply_resource_pack(&mut settings, &home);
 
+        assert_eq!(settings.resource_packs, ["vanilla", "file/pixels.zip", PACK_ID]);
+        let pack = home.join("resourcepacks").join(PACK_DIR);
+        assert!(pack.join("pack.mcmeta").is_file());
+        assert!(pack.join("assets/minecraft/textures/gui/sprites/widget/button.png").is_file());
+
+        // Turned off in the screen: the next launch leaves it off, and still lists it.
+        settings.resource_packs.retain(|id| id != PACK_ID);
+        apply_resource_pack(&mut settings, &home);
         assert_eq!(settings.resource_packs, ["vanilla", "file/pixels.zip"]);
-        assert!(dir.join("pack.mcmeta").is_file());
+        assert!(pack.join("pack.mcmeta").is_file());
     }
 
     /// The pack copies out with the folders and files it is made of.

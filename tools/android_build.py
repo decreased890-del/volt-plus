@@ -18,67 +18,6 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {'x86_64': 'x86_64-linux-android', 'arm64-v8a': 'aarch64-linux-android',
            'armeabi-v7a': 'armv7-linux-androideabi', 'x86': 'i686-linux-android'}
 
-# The game that ships inside the APK: Starling's engine, called rust wherever the player reads it
-# (crates/horizon-client/src/android/starling_game.rs). A pinned release and the SHA-256 of each
-# of its APKs, so a build either carries exactly that game or carries none and says so.
-RUST_RELEASE = 'preview-2026.12.05'
-RUST_APKS = {
-    'arm64-v8a': ('starling-preview-arm64-v8a.apk',
-                  '967b47a48a2ffe9d97b72c67f41fb7ed46d2f5eba4b232622a55218c0186f3a7'),
-    'armeabi-v7a': ('starling-preview-armeabi-v7a.apk',
-                    'b6726cdef967a8d1091635ef0201ae349d2a1f275df5a3be89618d9a4b2d1bc9'),
-    'x86': ('starling-preview-x86.apk',
-            'e16d10688ff4601f7cbe82e0f2da5e375609947556d671c1569d3d4177d87917'),
-    'x86_64': ('starling-preview-x86_64.apk',
-               '5c6033fb7141d2466bcd1f9d539810866482baacf95221332fdc98c869f2a974'),
-}
-RUST_URL = 'https://github.com/starling-client/starling/releases/download/'
-
-
-def stage_game_apk(assets, abi):
-    """Put the game's APK into the APK's assets as `rust.apk`, from a verified download.
-
-    The download is cached in .local/android/rust-bundle, so a rebuild does not fetch 90 MB
-    again. `HORIZON_SKIP_GAME_BUNDLE=1`, an unknown ABI or an unreachable network leaves the
-    build without a game: the launcher then plays the engine built into the app, as before,
-    and says so (starling_game.rs's `Play::Missing`).
-    """
-    target = Path(assets) / 'rust.apk'
-    target.unlink(missing_ok=True)
-    if os.environ.get('HORIZON_SKIP_GAME_BUNDLE'):
-        print('rust: the bundle is switched off (HORIZON_SKIP_GAME_BUNDLE)')
-        return
-    chosen = RUST_APKS.get(abi)
-    if chosen is None:
-        print(f'rust: no game for {abi}; the built-in engine plays')
-        return
-    name, digest = chosen
-    cache = ROOT / '.local/android/rust-bundle'
-    cache.mkdir(parents=True, exist_ok=True)
-    apk = cache / name
-    if not (apk.is_file() and hashlib.sha256(apk.read_bytes()).hexdigest() == digest):
-        url = f'{RUST_URL}{RUST_RELEASE}/{name}'
-        print(f'rust: fetching {url}', flush=True)
-        try:
-            import urllib.request
-            partial = apk.with_suffix('.part')
-            with urllib.request.urlopen(url, timeout=300) as response, open(partial, 'wb') as out:
-                shutil.copyfileobj(response, out, 1 << 20)
-            got = hashlib.sha256(partial.read_bytes()).hexdigest()
-            if got != digest:
-                partial.unlink(missing_ok=True)
-                print(f'rust: {name} is not the released file ({got}); the built-in engine plays')
-                return
-            partial.rename(apk)
-        except Exception as error:
-            print(f'rust: could not fetch {name} ({error}); the built-in engine plays')
-            return
-    shutil.copyfile(apk, target)
-    size = target.stat().st_size
-    print(f'rust: {name} is in the APK as assets/rust.apk ({size / 1_048_576:.1f} MiB)', flush=True)
-
-
-
 def latest(directory):
     return max(directory.iterdir(), key=lambda p: tuple(int(v) for v in p.name.split('.')))
 
@@ -293,7 +232,6 @@ def main():
                     archive.write(path, path.relative_to(nexora).as_posix())
     else:
         print('nexora: no baked clips in crates/horizon-client/assets/nexora; the APK ships without them')
-    stage_game_apk(assets, args.abi)
     key = ROOT / '.local/android/debug.keystore'
     if not key.exists():
         run([args.java_home / 'bin' / ('keytool' + suffix), '-genkeypair', '-keystore', key, '-storepass', 'android', '-keypass', 'android', '-alias', 'androiddebugkey', '-keyalg', 'RSA', '-validity', '3650', '-dname', 'CN=Horizon Android Development'])
