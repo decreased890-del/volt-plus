@@ -84,9 +84,6 @@ pub struct Config {
     pub ui_scale_percent: u32,
     #[serde(default)]
     pub super_perf_mode: bool,
-    /// "Launch with Nexora": Play starts the game with `--nexora`.
-    #[serde(default)]
-    pub launch_with_nexora: bool,
     #[serde(default)]
     pub battery_perf_mode: bool,
     #[serde(default = "default_true")]
@@ -175,7 +172,6 @@ impl Default for Config {
             mod_source: crate::shader_catalog::Origin::Horizon,
             ui_scale_percent: 0,
             super_perf_mode: false,
-            launch_with_nexora: false,
             battery_perf_mode: false,
             max_fps_mode: true,
             zero_latency_touch: true,

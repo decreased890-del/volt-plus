@@ -316,7 +316,7 @@ impl Rotation {
         self.yaw
     }
     /// The yaw as it is, with `now` as the new reference: the cube stands still
-    /// (Nexora's title covers it), and a later `update` does not jump.
+    /// (a title that covers it), and a later `update` does not jump.
     pub fn frozen(&mut self, now: f32) -> f32 {
         self.last = now;
         self.yaw

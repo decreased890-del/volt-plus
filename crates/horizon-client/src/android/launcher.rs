@@ -1720,20 +1720,6 @@ impl Launcher {
                     Err(e) => return Err(e.into()),
                 }
             };
-            // "Launch with Nexora" is the one thing that decides: a `--nexora` left in
-            // `android-launch.json` by an earlier debug run must not keep Nexora's clips and its
-            // crystal screens on for a player who turned the switch off.
-            extra_arguments.retain(|arg| arg != "--nexora");
-            // On: the game runs with `--nexora`, and finds this launcher's wardrobe (the
-            // Customize panel's skins and capes) by its home.
-            if self.catalog.config.launch_with_nexora {
-                extra_arguments.push("--nexora".into());
-            }
-            // The game runs in this process: tell Nexora's Customize where the
-            // wardrobe is, whatever the switch says (so turning it on later is enough).
-            horizon_client::nexora::platform::set_launcher_home(&self.home);
-            horizon_client::nexora::platform::set_game_home(&self.catalog.config.game_home(&self.home));
-
             self.audio = None;
             self.error = None;
             let _ = std::fs::remove_file(self.home.join("android-error.txt"));

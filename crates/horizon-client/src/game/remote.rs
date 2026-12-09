@@ -819,8 +819,7 @@ impl Game<'_> {
                         std::env::current_dir()?.join("saves"),
                         &self.options.resources,
                     )
-                    .with_user(|| self.options.player_name())
-                    .when_nexora(),
+                    .with_user(|| self.options.player_name()),
                 );
             }
             let skip = self.settings.file.bool("skipMultiplayerWarning");
@@ -1269,8 +1268,7 @@ impl Game<'_> {
         }
         let saves = std::env::current_dir()?.join("saves");
         let mut title = horizon_client::title::Title::new(saves.clone(), &self.options.resources)
-            .with_user(|| self.options.player_name())
-            .when_nexora();
+            .with_user(|| self.options.player_name());
         title.last_server = self.settings.file.string("lastServer");
         title.skip_multiplayer_warning = self.settings.file.bool("skipMultiplayerWarning");
         if single_player && reason.is_none() {
@@ -10122,19 +10120,6 @@ impl Game<'_> {
             return false;
         }
         let (w, h) = (batch.width, batch.height);
-        // Built in: while a world is joining, the old title screen does not
-        // show behind the connecting screens; Nexora's loading picture does.
-        // A portal or a respawn into another dimension is not a join, and
-        // keeps its own screen.
-        if horizon_client::nexora::enabled()
-            && horizon_client::nexora::loading::available()
-            && r.reconfiguring.is_none()
-            && r.level_load.reason == horizon_client::level_loading::Reason::Other
-        {
-            let progress = (r.joined || loading).then_some(self.loading_progress);
-            horizon_client::nexora::loading::draw_join(batch, &self.gui.atlas, progress.unwrap_or(0.3));
-            return true;
-        }
         if let Some(since) = r.reconfiguring {
             // ServerReconfigScreen narrates its title.
             horizon_client::widgets::begin_screen(|| {

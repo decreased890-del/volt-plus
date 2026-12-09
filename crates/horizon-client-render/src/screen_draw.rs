@@ -872,16 +872,6 @@ pub fn paint(batch: &mut HudBatch, atlas: &HudAtlas, draws: &[Draw]) {
                 let key = texture
                     .trim_start_matches("textures/")
                     .trim_end_matches(".png");
-                if batch.nexora_menu_background && matches!(key, "gui/menu_background" | "gui/menu_list_background" | "gui/tab_header_background") {
-                    // A Nexora title's screen: a faint tint, the video stays in view.
-                    let tint = if key == "gui/menu_background" {
-                        crate::hud::NEXORA_SCREEN_TINT
-                    } else {
-                        crate::hud::NEXORA_LIST_TINT
-                    };
-                    batch.fill(atlas, *x as f32, *y as f32, *w as f32, *h as f32, tint);
-                    continue;
-                }
                 let key = if atlas.sprites.contains_key(key) {
                     key
                 } else {

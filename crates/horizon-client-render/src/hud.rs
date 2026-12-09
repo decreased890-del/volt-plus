@@ -1232,18 +1232,7 @@ pub struct HudBatch {
     pub controls_at: Option<u32>,
     /// Player object profiles encountered while painting text this frame.
     pub inline_profiles: Vec<serde_json::Value>,
-    /// Draw translucent menu backgrounds over the Nexora title video. Only
-    /// set on title-menu batches; world and vanilla batches remain unchanged.
-    pub nexora_menu_background: bool,
 }
-/// The tints over a Nexora title's video on the title's own screens (Options,
-/// world select, multiplayer): the whole screen, a list between its
-/// separators, and a tiled panel or tab header. The clip is dark (its mean
-/// red is about 31 of 255), so the tints are faint: a heavier one took the
-/// video to black and the screens looked as if it were not there at all.
-pub const NEXORA_SCREEN_TINT: u32 = 0x1C04_000A; // rgba(10, 0, 4, 28)
-pub const NEXORA_LIST_TINT: u32 = 0x2C04_000A; // rgba(10, 0, 4, 44)
-pub const NEXORA_PANEL_TINT: u32 = 0x4005_000C; // rgba(12, 0, 5, 64)
 /// How a run of HUD vertices blends and tests depth.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Blend {
@@ -1313,7 +1302,6 @@ impl HudBatch {
             blur_at: 0,
             controls_at: None,
             inline_profiles: Vec::new(),
-            nexora_menu_background: false,
         }
     }
     /// Draw the vertices added since `start` with the inverting blend.
@@ -3526,7 +3514,6 @@ mod tests {
                 blur_at: 0,
                 controls_at: None,
                 inline_profiles: Vec::new(),
-            nexora_menu_background: false,
             };
             for (image_width, image_height) in [(195, 136), (176, 166), (176, 222)] {
                 assert_eq!(

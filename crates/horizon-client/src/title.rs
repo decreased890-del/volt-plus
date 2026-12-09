@@ -15,7 +15,6 @@ use std::{
     sync::mpsc,
 };
 
-mod analysis;
 mod confirm_experiments;
 mod create_world;
 mod experiments;
@@ -356,8 +355,6 @@ pub enum Action {
     None,
     Quit,
     Options,
-    /// Open the graphics performance controls from Nexora's title.
-    NexoraBoost,
     Accessibility,
     Language,
     /// AccessibilityOnboardingScreen's Music & Sounds button.
@@ -387,8 +384,6 @@ pub enum Action {
         dir: PathBuf,
         selected: Vec<String>,
     },
-    /// Nexora's Customize button: the skin, the cape and the account, over the title.
-    Customize,
 }
 pub struct Title {
     pub mode: Mode,
@@ -450,15 +445,10 @@ pub struct Title {
     pub onboarding_finished: bool,
     /// Focused button id, for keyboard navigation.
     pub focused_button: Option<u8>,
-    /// Nexora's title screen: a left-hand menu and a character at the right;
-    /// the logo and backdrop are the clips drawn by `game`. Off, the title is Horizon's.
-    pub nexora: bool,
     /// CreateWorldScreen's Experiments screen, over Create New World.
     experiments: RefCell<Option<experiments::ExperimentsScreen>>,
     /// ConfirmExperimentalFeaturesScreen, over Create New World.
     confirm_experiments: RefCell<Option<confirm_experiments::ConfirmExperimentsScreen>>,
-    /// Read-only local statistics, loaded once when Analysis opens.
-    nexora_analysis: Option<analysis::Summary>,
     /// The world creation data is being read: the screen says
     /// `createWorld.preparing` until it is done.
     preparing: bool,
@@ -668,27 +658,10 @@ impl Title {
         }
         self
     }
-    /// The title as Nexora's (see [`Title::nexora`]).
-    pub fn with_nexora(mut self) -> Self {
-        self.nexora = true;
-        self
-    }
-    /// Whether this is the main title screen (`Mode::Main`), where Nexora draws its
-    /// clips behind and its character beside the buttons; the other modes draw
+    /// Whether this is the main title screen (`Mode::Main`); the other modes draw
     /// their own background over it.
     pub fn is_main(&self) -> bool {
         matches!(self.mode, Mode::Main) && !self.preparing
-    }
-
-    /// The title as Nexora's when the game runs with `--nexora`
-    /// ([`crate::nexora::enabled`]) and its clips are there ([`crate::nexora::clips`]);
-    /// without them the title is Horizon's, whatever the launcher asked.
-    pub fn when_nexora(self) -> Self {
-        if crate::nexora::enabled() && crate::nexora::clips().is_some() {
-            self.with_nexora()
-        } else {
-            self
-        }
     }
     pub fn new(saves: PathBuf, resources: &Path) -> Self {
         vpn::restore_saved_vpn();
@@ -743,11 +716,9 @@ impl Title {
             rules: RefCell::new(None),
             onboarding_finished: false,
             focused_button: None,
-            nexora: false,
             experiments: RefCell::new(None),
             confirm_experiments: RefCell::new(None),
             preparing: false,
-            nexora_analysis: None,
             reopen_data_packs: false,
         }
     }
@@ -1619,9 +1590,6 @@ impl Title {
         };
         match &self.mode {
             Mode::Main => {
-                if self.nexora {
-                    return crate::nexora::title::main_buttons(w, h, self.allows_multiplayer);
-                }
                 let cx = (w / 2.0).floor();
                 let y = (h / 4.0).floor() + 48.0;
                 let mut buttons = vec![
@@ -2324,38 +2292,6 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         hide_splash: bool,
     ) {
         let (w, h) = (batch.width.ceil(), batch.height.ceil());
-        if let Some(summary) = &self.nexora_analysis {
-            batch.fill(atlas, 0.0, 0.0, w, h, rgba(8, 0, 3, 235));
-            let x = (w / 2.0 - 95.0).max(4.0);
-            let y = (h / 2.0 - 90.0).max(4.0);
-            batch.text(atlas, "PLAY ANALYSIS", x, y, rgba(255, 80, 80, 255), true);
-            let minutes = summary.play_ticks / 20 / 60;
-            let lines = [
-                format!("Local worlds: {}", summary.worlds),
-                format!("Player statistics files: {}", summary.files),
-                format!("Total play time: {}h {}m", minutes / 60, minutes % 60),
-                format!("Deaths: {}", summary.deaths),
-                format!("Mob kills: {}", summary.mob_kills),
-                format!("Jumps: {}", summary.jumps),
-            ];
-            for (i, line) in lines.iter().enumerate() {
-                batch.text(atlas, line, x, y + 20.0 + i as f32 * 14.0, u32::MAX, true);
-            }
-            let bx = (w / 2.0 - 75.0).max(0.0);
-            let by = (h - 32.0).max(0.0);
-            let hover = (bx..bx + 150.0).contains(&cursor.0) && (by..by + 20.0).contains(&cursor.1);
-            // The sprite, as everywhere else: Nexora's pack paints it crystal red.
-            let sprite = if hover {
-                "gui/sprites/widget/button_highlighted"
-            } else {
-                "gui/sprites/widget/button"
-            };
-            crate::ui::nine_slice(batch, atlas, sprite, bx, by, 150.0, 20.0, u32::MAX);
-            let label = "Back";
-            batch.text(atlas, label, w / 2.0 - HudBatch::text_width(atlas, label) / 2.0, by + 6.0, u32::MAX, true);
-            crate::widgets::record(label, [bx, by, 150.0, 20.0], true);
-            return;
-        }
         if let Some(rules) = self.rules.borrow_mut().as_mut() {
             return rules.draw(batch, atlas, cursor);
         }
@@ -2391,11 +2327,8 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         }
         match &self.mode {
             Mode::Main => {
-                // Nexora's logo and backdrop are its clips', drawn by `game` before this.
-                if !self.nexora {
-                    draw_logo(atlas, batch, w);
-                }
-                if !self.nexora && !hide_splash && let Some(splash) = self.splash.as_deref() {
+                draw_logo(atlas, batch, w);
+                if !hide_splash && let Some(splash) = self.splash.as_deref() {
                     let tw = HudBatch::text_width(atlas, splash);
                     let start = batch.vertices.len();
                     batch.text(
@@ -2429,9 +2362,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 );
                 #[cfg(not(target_os = "android"))]
                 let version = format!("Horizon {} (Rust)", horizon_core::VANILLA_VERSION);
-                // Nexora's buttons fill the lower left: its version sits at the top left.
-                let version_x = if self.nexora { (w - HudBatch::text_width(atlas, &version) - 3.0).max(2.0) } else { 2.0 };
-                batch.text(atlas, &version, version_x, if self.nexora { 2.0 } else { h - 10.0 }, u32::MAX, true);
+                batch.text(atlas, &version, 2.0, h - 10.0, u32::MAX, true);
                 // A nightly names its build in the top-left corner, the one spot no button reaches at any GUI
                 // scale, so screenshots and reports say which build they come from.
                 if let Some(nightly) = horizon_core::release::nightly_label() {
@@ -3064,8 +2995,6 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 cursor,
             ),
         }
-        // Nexora's crystal red comes from its resource pack, on every screen the
-        // title owns, not the main menu alone; the pointer's highlight rides on it.
         for b in self.buttons(w, h) {
             crate::widgets::record(&b.label, [b.x, b.y, b.w, 20.0], b.enabled);
             let inside =
@@ -3224,16 +3153,6 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     /// The action and whether to play `AbstractWidget.playButtonClickSound`.
     /// Navigation buttons can return `Action::None` while still sounding.
     pub fn click(&mut self, x: f32, y: f32, size: (f32, f32)) -> (Action, bool) {
-        if self.nexora_analysis.is_some() {
-            let (w, h) = size;
-            let bx = (w.ceil() / 2.0 - 75.0).max(0.0);
-            let by = (h.ceil() - 32.0).max(0.0);
-            if (bx..bx + 150.0).contains(&x) && (by..by + 20.0).contains(&y) {
-                self.nexora_analysis = None;
-                return (Action::None, true);
-            }
-            return (Action::None, false);
-        }
         self.remember_direct_address();
         // The game rules take the press in `press_rules`, which has the atlas.
         if self.rules.get_mut().is_some()
@@ -3310,14 +3229,6 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 Action::None
             }
             (Mode::Main, Some(2)) => Action::Quit,
-            // Nexora's Customize button (its layout alone has id 60).
-            (Mode::Main, Some(crate::nexora::title::CUSTOMIZE_ID)) => Action::Customize,
-            (Mode::Main, Some(crate::nexora::title::BOOST_ID)) => Action::NexoraBoost,
-            (Mode::Main, Some(crate::nexora::title::ANALYSIS_ID)) => {
-                self.nexora_analysis = Some(analysis::Summary::load(&self.saves));
-                self.focused_button = None;
-                Action::None
-            },
             (Mode::BanNotice(_), Some(id @ 120..=122)) => {
                 // BanNoticeScreens' callback: Open in Browser opens the link, Copy copies it
                 // and answers no; all of them run `next`.
@@ -3835,9 +3746,6 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     /// `confirm_key` with actual viewport size for button geometry lookup.
     /// Returns the triggered action and whether a UI button click sound should play.
     pub fn confirm_key_size(&mut self, size: (f32, f32)) -> (Action, bool) {
-        if self.nexora_analysis.take().is_some() {
-            return (Action::None, true);
-        }
         self.remember_direct_address();
         if self.rules.get_mut().is_some() {
             return (Action::None, false);
@@ -4346,9 +4254,6 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         }
     }
     pub fn escape(&mut self) {
-        if self.nexora_analysis.take().is_some() {
-            return;
-        }
         // GenericMessageScreen.shouldCloseOnEsc is false: the preparing
         // read takes no input, the player's options survive it.
         if self.preparing {
@@ -4519,22 +4424,6 @@ mod classic_tests {
         assert!(matches!(title.mode, Mode::BanNotice(Notice::Skin)));
         title.next_ban_notice();
         assert!(matches!(title.mode, Mode::Main));
-    }
-
-    #[test]
-    fn nexora_boost_and_analysis_buttons_work() {
-        let mut title = Title::new(PathBuf::new(), Path::new("/nonexistent/horizon-test-resources"))
-            .with_nexora();
-        let size = (427.0, 240.0);
-        let buttons = title.buttons(size.0, size.1);
-        let boost = buttons.iter().find(|b| b.id == crate::nexora::title::BOOST_ID).unwrap();
-        assert_eq!(title.click(boost.x + 1.0, boost.y + 1.0, size), (Action::NexoraBoost, true));
-        let analysis = buttons.iter().find(|b| b.id == crate::nexora::title::ANALYSIS_ID).unwrap();
-        assert_eq!(title.click(analysis.x + 1.0, analysis.y + 1.0, size), (Action::None, true));
-        assert!(title.nexora_analysis.is_some());
-        assert_eq!(title.click(0.0, 0.0, size), (Action::None, false));
-        title.escape();
-        assert!(title.nexora_analysis.is_none());
     }
 
     #[test]

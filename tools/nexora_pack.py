@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""Draw Nexora's buttons as textures, for the resource pack the game applies on a Nexora run.
+"""Draw Nexora's buttons as textures: the resource pack, and only that.
 
 Nexora's crystal-red buttons used to be painted by code (`ui::nexora_button`). They are three
 ordinary GUI sprites now — `widget/button`, `_highlighted`, `_disabled` — at the vanilla sprite's
 size (200 × 20, three-pixel border), so the resource pack loader draws them like any other pack's
 buttons: `crates/horizon-client/assets/nexora/pack/`, zipped into the APK's `nexora.zip` by
-`tools/android_build.py`, installed into the game's `resourcepacks/` and enabled only by a run
-with `--nexora`.
+`tools/android_build.py` and installed into the game's `resourcepacks/`, where the Resource Packs
+screen turns it on and off.
 
-    python3 tools/nexora_pack.py
+    python3 tools/nexora_pack.py                    # the pack's folder
+    python3 tools/nexora_pack.py --zip Nexora.zip   # and a zip anyone can drop in resourcepacks/
 
 Writes the three PNGs and `pack.mcmeta`. Standard library only (no Pillow): the PNG encoder is
 twenty lines at the bottom.
 """
 import struct
+import sys
+import zipfile
 import zlib
 from pathlib import Path
 
@@ -127,6 +130,16 @@ def png(rows) -> bytes:
     )
 
 
+def zip_pack(into: Path) -> None:
+    """The pack as a zip with `pack.mcmeta` at its root, as a game folder's `resourcepacks/` takes."""
+    into.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(into, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for path in sorted(PACK.rglob("*")):
+            if path.is_file():
+                archive.write(path, path.relative_to(PACK).as_posix())
+    print(f"wrote {into}")
+
+
 def main() -> int:
     SPRITES.mkdir(parents=True, exist_ok=True)
     for name, hover, disabled in (
@@ -150,13 +163,15 @@ def main() -> int:
         '{\n  "pack": {\n'
         '    "min_format": 97,\n'
         '    "max_format": 97,\n'
-        '    "description": "Nexora: crystal-red buttons. On by itself when the game starts '
-        'with Nexora."\n  }\n}\n',
+        '    "description": "Nexora: crystal-red buttons."\n  }\n}\n',
         encoding="utf-8",
     )
     print(f"wrote {PACK / 'pack.mcmeta'}")
     (PACK / "pack.png").write_bytes(png(icon()))
     print(f"wrote {PACK / 'pack.png'}")
+    if "--zip" in sys.argv:
+        at = sys.argv.index("--zip")
+        zip_pack(Path(sys.argv[at + 1]) if len(sys.argv) > at + 1 else Path("Nexora.zip"))
     return 0
 
 
