@@ -103,6 +103,12 @@ class ReleaseAuditTests(unittest.TestCase):
         report = self.inspect(extra={'lib/arm64-v8a/libtest.so': b'ELF\x00' + token})
         self.assertEqual(report['findings'][0]['kind'], 'github_token')
         self.assertNotIn(token.decode(), str(report))
+        aws = b'AKIA' + b'A1B2C3D4E5F6G7H8'
+        report_aws = self.inspect(extra={'lib/arm64-v8a/libtest.so': b'ELF\x00' + aws + b'\x00'})
+        self.assertEqual(report_aws['findings'][0]['kind'], 'aws_key')
+        self.assertNotIn(aws.decode(), str(report_aws))
+        # Unframed 20-byte run inside ARMv7/ARM64 machine code is not a C/JSON/env string literal.
+        self.assertEqual(self.inspect(extra={'lib/armeabi-v7a/libcode.so': b'\xd0\xf8' + aws + b'\x70\x47'})['findings'], [])
 
     def test_personal_build_path_and_private_key_are_rejected(self):
         key = b'-----BEGIN ' + b'PRIVATE KEY-----'

@@ -39,7 +39,10 @@ PRIVATE_SUFFIXES = {'.keystore', '.jks', '.p12', '.pfx', '.log', '.hprof'}
 PATTERNS = {
     'private_key': re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----'),
     'github_token': re.compile(rb'gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,}'),
-    'aws_key': re.compile(rb'AKIA[A-Z0-9]{16}'),
+    # AWS access keys start with AKIA followed by 16 uppercase/digit chars inside a C/JSON/env
+    # string boundary (`\0`, quote, `=`, whitespace, newline); an unframed 20-byte run in the
+    # middle of a 100 MB ARMv7 `.text` section is random Thumb2 machine code, not a string literal.
+    'aws_key': re.compile(rb'(?<=[\x00"\'=:\s])AKIA[A-Z0-9]{16}(?=[\x00"\',\s\r\n}])|^AKIA[A-Z0-9]{16}(?=[\x00"\',\s\r\n}]|$)'),
     'jwt': re.compile(rb'eyJ[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}'),
     'saved_token': re.compile(rb'"(?:access_token|refresh_token|minecraft_token)"\s*:\s*"[A-Za-z0-9._~+/-]{24,}"'),
     'personal_build_path': re.compile(rb'[A-Za-z]:[\\/]+Users[\\/]+[^\\/\x00\r\n ]+[\\/]'),
