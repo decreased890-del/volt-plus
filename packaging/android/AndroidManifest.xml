@@ -17,6 +17,7 @@
         <package android:name="com.discord.beta" />
         <package android:name="com.discord.alpha" />
         <package android:name="com.discord.canary" />
+        <package android:name="dev.sunrise.android" />
         <intent>
             <action android:name="com.discord.socialsdk.rpc.IDiscordRpcService" />
         </intent>
@@ -36,18 +37,24 @@
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>
         </provider>
+        <provider android:name="io.github.juanluci.starling.UpdateProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true" />
         <!-- Records the screen from the game's own overlay (see RecorderService). -->
         <service android:name="dev.horizon.android.RecorderService" android:exported="false" android:foregroundServiceType="mediaProjection" android:stopWithTask="true" />
-        <service android:name="dev.horizon.android.RustActivity$WorkService" android:exported="false" android:process=":rust" android:foregroundServiceType="dataSync" />
+        <!-- Keeps the bundled `rust` (Starling) process alive during external sign-in or preparation. -->
+        <service android:name="io.github.juanluci.starling.WorkService" android:exported="false" android:process=":rust" android:foregroundServiceType="dataSync" />
         <activity android:name="dev.horizon.android.HorizonActivity" android:exported="false" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|density|screenLayout" android:windowSoftInputMode="adjustResize" android:theme="@style/HorizonGameTheme">
             <meta-data android:name="android.app.lib_name" android:value="horizon_android" />
             <meta-data android:name="android.app.func_name" android:value="horizon_on_create" />
         </activity>
-        <activity android:name="dev.horizon.android.RustActivity" android:label="rust" android:exported="false" android:process=":rust" android:screenOrientation="sensorLandscape" android:resizeableActivity="false" android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender" android:theme="@style/HorizonGameTheme">
-            <meta-data android:name="android.app.lib_name" android:value="rust_bridge" />
-            <meta-data android:name="android.app.func_name" android:value="rust_on_create" />
+        <!-- Bundled prebuilt Starling (`rust`) NativeActivity in its own `:rust` process. -->
+        <activity android:name="io.github.juanluci.starling.GameActivity" android:label="rust" android:exported="false" android:process=":rust" android:screenOrientation="sensorLandscape" android:resizeableActivity="false" android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender" android:theme="@style/Starling.Game">
+            <meta-data android:name="android.app.lib_name" android:value="sunrise_android" />
+            <meta-data android:name="android.app.func_name" android:value="starling_on_create" />
         </activity>
-        <activity android:name="dev.horizon.android.RustActivity$RestartRelayActivity" android:exported="false" android:excludeFromRecents="true" android:noHistory="true" android:theme="@style/HorizonGameTheme" />
+        <!-- Relay activity for in-game restarts of the `:rust` process. -->
+        <activity android:name="io.github.juanluci.starling.LauncherActivity" android:exported="false" android:process=":rust_launcher" android:taskAffinity="${applicationId}.rust_launcher" android:excludeFromRecents="true" android:noHistory="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- Standalone recovery/diagnostics window for the bundled `rust` engine. -->
+        <activity android:name="io.github.juanluci.starling.DiagnosticsActivity" android:exported="false" android:process=":diagnostics" android:theme="@style/Starling.Game" android:hardwareAccelerated="false" />
         <!-- The video needs its own regular window: NativeActivity takes over its window surface. -->
         <activity android:name="dev.horizon.android.IntroActivity" android:exported="false" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|density|screenLayout" android:theme="@style/HorizonGameTheme" />
         <!-- Keep installed launcher shortcuts targeting the previous component. -->

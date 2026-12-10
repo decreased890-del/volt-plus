@@ -210,31 +210,23 @@ def main():
                                environment.get('HORIZON_ANDROID_BUILD_COMMIT', 'unknown'))
     assets = ROOT / '.local/android/gradle-assets'
     assets.mkdir(parents=True, exist_ok=True)
-    # Fetch and unpack the pinned prebuilt Starling v0.9.1 APK (`libsunrise_android.so`,
-    # `libstarling_java*.so`, `libc++_shared.so`, adrenotools on arm64-v8a, and runtime assets)
-    # and compile the thin `librust_bridge.so` JNI/NativeActivity shim linked against it.
+    # Fetch and unpack the prebuilt Starling APK (`lib/<abi>/*.so` including `libsunrise_android.so`,
+    # `libstarling_java*.so`, `libc++_shared.so`, `libemutls.so` / Rust dylibs, adrenotools on
+    # arm64-v8a, and runtime assets) into Volt+'s single-APK Gradle staging directory.
     import sys
     sys.path.insert(0, str(ROOT / 'tools'))
     import fetch_starling_apk
-    starling_override = args.starling_apk or (
-        Path(os.environ['VOLT_STARLING_APK']) if os.environ.get('VOLT_STARLING_APK') else None
-    )
-    fetch_starling_apk.fetch_and_stage(
+    starling_result = fetch_starling_apk.fetch_and_stage(
         args.abi,
         jni_dir=staging,
         assets_dir=assets,
-        apk_override=starling_override,
+        apk_override=args.starling_apk,
     )
-    bridge_out = staging / 'librust_bridge.so'
-    run([
-        clang, '-O2', '-shared', '-fPIC', '-Wall', '-Wextra',
-        '-Wl,-z,max-page-size=16384',
-        '-o', bridge_out,
-        ROOT / 'packaging/android/native/rust_bridge.c',
-        f'-L{staging}', '-l:libsunrise_android.so', '-llog', '-landroid',
-    ], cwd=ROOT, env=environment)
-    if args.profile != 'dev':
-        run([ndk / 'bin' / ('llvm-strip' + suffix), '--strip-unneeded', bridge_out])
+    print(
+        f"Bundled Starling ({args.abi}): {len(starling_result['libraries'])} native libraries, "
+        f"{len(starling_result['assets'])} assets",
+        flush=True,
+    )
     shutil.copyfile(ROOT / 'LICENSE', assets / 'LICENSE.txt')
     shutil.copyfile(ROOT / 'THIRD_PARTY_NOTICES.md', assets / 'THIRD_PARTY_NOTICES.md')
     shutil.copyfile(engine_data(public_tables), assets / 'engine-data.zip')

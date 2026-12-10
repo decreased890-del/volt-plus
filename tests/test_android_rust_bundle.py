@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import importlib.util
-import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -41,6 +39,11 @@ def _make_fixture_starling_apk(apk_path: Path, abi: str) -> None:
             f"lib/{abi}/libhook_impl.so",
             f"lib/{abi}/libfile_redirect_hook.so",
             f"lib/{abi}/libmain_hook.so",
+            # Starling arm64-v8a release builds use `-C prefer-dynamic` + `libemutls.so`:
+            # every dynamic Rust crate and emulated-TLS runtime in `lib/arm64-v8a/` MUST be staged!
+            f"lib/{abi}/libemutls.so",
+            f"lib/{abi}/libstd-0123456789abcdef.so",
+            f"lib/{abi}/libsunrise_mod_host-fedcba9876543210.so",
         ])
     with zipfile.ZipFile(apk_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for lib in libs:
@@ -64,22 +67,37 @@ class AndroidRustBundleTests(unittest.TestCase):
             self.assertTrue(all(c in "0123456789abcdef" for c in spec["sha256"]))
             self.assertGreater(spec["size"], 50_000_000)
 
-    def test_fixture_apk_unpacks_all_native_libs_and_assets_and_passes_release_audit(self) -> None:
+    def test_fixture_apk_unpacks_all_native_libs_including_dylibs_and_passes_release_audit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
             fixture_apk = tmp / "starling-0.9.1-arm64-v8a.apk"
             _make_fixture_starling_apk(fixture_apk, "arm64-v8a")
 
             jni_dir = tmp / "jni" / "arm64-v8a"
+            jni_dir.mkdir(parents=True, exist_ok=True)
+            # Volt+'s own launcher library must be preserved when staging/replacing Starling APKs.
+            (jni_dir / "libhorizon_android.so").write_bytes(b"\x7fELFvolt")
+            # Stale third-party .so from an older Starling APK must be cleaned up automatically.
+            (jni_dir / "libold_stale_crate.so").write_bytes(b"\x7fELFstale")
+
             assets_dir = tmp / "assets"
             result = fetch_starling_apk.stage_from_apk(
                 fixture_apk, "arm64-v8a", jni_dir, assets_dir, verify_hash=False
             )
 
-            self.assertIn("libsunrise_android.so", result["libraries"])
-            self.assertIn("libstarling_java.so", result["libraries"])
-            self.assertIn("libadrenotools.so", result["libraries"])
-            self.assertTrue((jni_dir / "libsunrise_android.so").is_file())
+            for expected_lib in (
+                "libsunrise_android.so",
+                "libstarling_java.so",
+                "libadrenotools.so",
+                "libemutls.so",
+                "libstd-0123456789abcdef.so",
+                "libsunrise_mod_host-fedcba9876543210.so",
+            ):
+                self.assertIn(expected_lib, result["libraries"])
+                self.assertTrue((jni_dir / expected_lib).is_file())
+
+            self.assertTrue((jni_dir / "libhorizon_android.so").is_file())
+            self.assertFalse((jni_dir / "libold_stale_crate.so").exists())
             self.assertTrue((assets_dir / "prepare-kit.zip").is_file())
             self.assertTrue((assets_dir / "StarlingVisuals.zip").is_file())
 
@@ -88,8 +106,6 @@ class AndroidRustBundleTests(unittest.TestCase):
             with zipfile.ZipFile(merged_apk, "w") as out_apk:
                 out_apk.writestr("AndroidManifest.xml", b"binary-manifest")
                 out_apk.writestr("classes.dex", b"dex")
-                out_apk.writestr("lib/arm64-v8a/libhorizon_android.so", b"\x7fELFvolt")
-                out_apk.writestr("lib/arm64-v8a/librust_bridge.so", b"\x7fELFbridge")
                 for so in sorted(jni_dir.glob("*.so")):
                     out_apk.write(so, f"lib/arm64-v8a/{so.name}")
                 for asset in sorted(assets_dir.rglob("*")):
@@ -106,102 +122,77 @@ class AndroidRustBundleTests(unittest.TestCase):
             report = check_android_release.inspect_payload(merged_apk, public=True)
             self.assertEqual(report["findings"], [])
 
-    def test_rust_bridge_c_compiles_cleanly_and_exports_all_jni_symbols(self) -> None:
-        gcc = shutil.which("gcc") or shutil.which("cc")
-        if not gcc:
-            self.skipTest("No host C compiler available")
+    def test_replaceable_dropin_override_discovery(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
-            # Minimal standalone jni.h stub to verify C syntax, types, and exported symbol names
-            # when an Android NDK sysroot is not present on the host runner.
-            (tmp / "jni.h").write_text(
-                """
-                #ifndef JNI_H_STUB
-                #define JNI_H_STUB
-                typedef void* jobject;
-                typedef jobject jclass;
-                typedef jobject jstring;
-                typedef int jint;
-                typedef unsigned char jboolean;
-                typedef struct JNINativeInterface_* JNIEnv;
-                #define JNIEXPORT __attribute__((visibility("default")))
-                #define JNICALL
-                #endif
-                """,
-                encoding="utf-8",
+            override_apk = tmp / "starling-custom.apk"
+            _make_fixture_starling_apk(override_apk, "armeabi-v7a")
+            jni_dir = tmp / "jni"
+            assets_dir = tmp / "assets"
+            res = fetch_starling_apk.fetch_and_stage(
+                "armeabi-v7a",
+                jni_dir=jni_dir,
+                assets_dir=assets_dir,
+                apk_override=override_apk,
             )
-            stub_sunrise = tmp / "sunrise_stub.c"
-            stub_sunrise.write_text(
-                """
-                #include <stddef.h>
-                #include "jni.h"
-                void starling_on_create(void *a, void *s, size_t n) { (void)a; (void)s; (void)n; }
-                JNIEXPORT void JNICALL Java_io_github_juanluci_starling_StarlingActivity_onStorage(JNIEnv *e, jclass c, jstring f) { (void)e; (void)c; (void)f; }
-                JNIEXPORT void JNICALL Java_io_github_juanluci_starling_StarlingActivity_nativeDocumentResult(JNIEnv *e, jobject a, jint r, jint res, jstring u) { (void)e; (void)a; (void)r; (void)res; (void)u; }
-                JNIEXPORT void JNICALL Java_io_github_juanluci_starling_StarlingActivity_onImeHeight(JNIEnv *e, jclass c, jint p) { (void)e; (void)c; (void)p; }
-                JNIEXPORT void JNICALL Java_io_github_juanluci_starling_StarlingActivity_onSafeInsets(JNIEnv *e, jclass c, jint l, jint t, jint r, jint b) { (void)e; (void)c; (void)l; (void)t; (void)r; (void)b; }
-                JNIEXPORT void JNICALL Java_io_github_juanluci_starling_StarlingActivity_onPointerCaptureLost(JNIEnv *e, jclass c) { (void)e; (void)c; }
-                JNIEXPORT void JNICALL Java_io_github_juanluci_starling_TextMirror_onMirrorEdit(JNIEnv *e, jclass c, jstring t, jint cur, jint anc, jint gen) { (void)e; (void)c; (void)t; (void)cur; (void)anc; (void)gen; }
-                JNIEXPORT void JNICALL Java_io_github_juanluci_starling_TextMirror_onMirrorAction(JNIEnv *e, jclass c) { (void)e; (void)c; }
-                JNIEXPORT void JNICALL Java_io_github_juanluci_starling_TextMirror_onMirrorKey(JNIEnv *e, jclass c, jint code) { (void)e; (void)c; (void)code; }
-                JNIEXPORT jstring JNICALL Java_io_github_juanluci_starling_DiagnosticsActivity_makeReport(JNIEnv *e, jobject a, jstring pf, jstring gf, jboolean ex) { (void)e; (void)a; (void)pf; (void)gf; (void)ex; return 0; }
-                """,
-                encoding="utf-8",
-            )
-            so_out = tmp / "librust_bridge.so"
-            subprocess.run(
-                [
-                    gcc,
-                    "-O2",
-                    "-shared",
-                    "-fPIC",
-                    "-Wall",
-                    "-Wextra",
-                    "-Werror",
-                    f"-I{tmp}",
-                    str(ROOT / "packaging/android/native/rust_bridge.c"),
-                    str(stub_sunrise),
-                    "-o",
-                    str(so_out),
-                ],
-                check=True,
-            )
-            nm = shutil.which("nm")
-            if nm:
-                symbols = subprocess.check_output([nm, "-D", str(so_out)], text=True)
-                for expected in (
-                    "rust_on_create",
-                    "Java_dev_horizon_android_RustActivity_onStorage",
-                    "Java_dev_horizon_android_RustActivity_nativeDocumentResult",
-                    "Java_dev_horizon_android_RustActivity_onImeHeight",
-                    "Java_dev_horizon_android_RustActivity_onSafeInsets",
-                    "Java_dev_horizon_android_RustActivity_onPointerCaptureLost",
-                    "Java_dev_horizon_android_RustActivity_00024TextMirror_onMirrorEdit",
-                    "Java_dev_horizon_android_RustActivity_00024TextMirror_onMirrorAction",
-                    "Java_dev_horizon_android_RustActivity_00024TextMirror_onMirrorKey",
-                    "Java_dev_horizon_android_RustActivity_makeReport",
-                ):
-                    self.assertIn(expected, symbols)
+            self.assertEqual(res["apk"], str(override_apk))
+            self.assertIn("libsunrise_android.so", res["libraries"])
 
-    def test_manifest_and_direct_play_wiring(self) -> None:
+    def test_starling_runtime_classes_and_manifest_wiring(self) -> None:
         manifest = (ROOT / "packaging/android/AndroidManifest.xml").read_text(encoding="utf-8")
-        self.assertNotIn("starling", manifest.lower())
         self.assertNotIn("REQUEST_INSTALL_PACKAGES", manifest)
-        self.assertIn('android:name="dev.horizon.android.RustActivity"', manifest)
+        self.assertNotIn("MANAGE_EXTERNAL_STORAGE", manifest)
+        self.assertIn('android:name="io.github.juanluci.starling.GameActivity"', manifest)
         self.assertIn('android:label="rust"', manifest)
         self.assertIn('android:process=":rust"', manifest)
-        self.assertIn('android:value="rust_bridge"', manifest)
-        self.assertIn('android:value="rust_on_create"', manifest)
+        self.assertIn('android:value="sunrise_android"', manifest)
+        self.assertIn('android:value="starling_on_create"', manifest)
+        self.assertIn('android:theme="@style/Starling.Game"', manifest)
+        self.assertIn('android:name="io.github.juanluci.starling.LauncherActivity"', manifest)
+        self.assertIn('android:name="io.github.juanluci.starling.DiagnosticsActivity"', manifest)
+        self.assertIn('android:name="io.github.juanluci.starling.WorkService"', manifest)
+        self.assertIn('android:name="io.github.juanluci.starling.UpdateProvider"', manifest)
+
+        # Ensure Starling's exact JNI-bound host classes exist in the Java source tree.
+        starling_pkg = ROOT / "packaging/android/java/io/github/juanluci/starling"
+        for required_java in (
+            "GameActivity.java",
+            "StarlingActivity.java",
+            "LauncherActivity.java",
+            "DiagnosticsActivity.java",
+            "WorkService.java",
+            "TextMirror.java",
+            "DisplayPreferences.java",
+            "NativeMods.java",
+            "StartupRecovery.java",
+            "SunriseImport.java",
+            "UpdateProvider.java",
+            "GameFolder.java",
+            "GameFolderProvider.java",
+        ):
+            java_file = starling_pkg / required_java
+            self.assertTrue(java_file.is_file(), f"Missing {required_java}")
+            rel_path = java_file.relative_to(ROOT).as_posix()
+            self.assertFalse(check_public_tree.prohibited(rel_path), f"Prohibited {rel_path}")
+
+        self.assertTrue(
+            check_public_tree.prohibited("packaging/android/java/dev/horizon/android/OtherActivity.java")
+        )
+
+        # Verify Starling.Game style and diagnostic/folder resources are present.
+        styles_xml = (ROOT / "packaging/android/res/values/styles.xml").read_text(encoding="utf-8")
+        styles_v31_xml = (ROOT / "packaging/android/res/values-v31/styles.xml").read_text(encoding="utf-8")
+        starling_res_xml = (ROOT / "packaging/android/res/values/starling.xml").read_text(encoding="utf-8")
+        self.assertIn('style name="Starling.Game"', styles_xml)
+        self.assertIn('style name="Starling.Game"', styles_v31_xml)
+        self.assertIn('string name="open_folder_failed"', starling_res_xml)
+        self.assertIn('color name="starling_page"', starling_res_xml)
 
         pages = (ROOT / "crates/horizon-client/src/android/launcher_pages.rs").read_text(encoding="utf-8")
         self.assertIn('"Play rust"', pages)
 
         launcher = (ROOT / "crates/horizon-client/src/android/launcher.rs").read_text(encoding="utf-8")
         self.assertIn("crate::rust_handoff::launch(&handoff)?;", launcher)
-
-        # Ensure public-tree check allows RustActivity.java while continuing to reject unknown Java files.
-        self.assertFalse(check_public_tree.prohibited("packaging/android/java/dev/horizon/android/RustActivity.java"))
-        self.assertTrue(check_public_tree.prohibited("packaging/android/java/dev/horizon/android/OtherActivity.java"))
 
 
 if __name__ == "__main__":

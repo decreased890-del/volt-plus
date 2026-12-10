@@ -799,8 +799,8 @@ pub fn apply_high_refresh_rate(preferred_hz: u16) {
     });
 }
 
-/// Launches the bundled `rust` NativeActivity (`dev.horizon.android.RustActivity`) in process
-/// `:rust`, passing the storage folder prepared by Volt Plus.
+/// Launches the bundled `rust` NativeActivity (`io.github.juanluci.starling.GameActivity`) in
+/// process `:rust`, passing the storage folder prepared by Volt Plus.
 pub fn launch_rust(storage_folder: &std::path::Path) -> bool {
     let folder_str = storage_folder.to_string_lossy().into_owned();
     with_context(|env, activity| {
@@ -816,8 +816,9 @@ pub fn launch_rust(storage_folder: &std::path::Path) -> bool {
     .unwrap_or(false)
 }
 
-/// Seals `secret_json` under `RustActivity`'s Android Keystore key so `rust`'s in-game profile
-/// renewal (`accounts::resume`) seamlessly recognizes Volt Plus's active account.
+/// Seals `secret_json` under `StarlingActivity`'s Android Keystore key (`starling-account`) so
+/// `rust`'s in-game profile renewal (`accounts::resume`) seamlessly recognizes Volt Plus's active
+/// account.
 pub fn sync_rust_account_secret(key: &str, secret_json: &str) -> bool {
     with_context(|env, activity| {
         let j_key = JObject::from(env.new_string(key)?);

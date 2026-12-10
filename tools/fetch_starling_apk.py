@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-"""Fetch and unpack the pinned prebuilt Starling v0.9.1 APK into Volt+'s Android staging directories.
+"""Fetch and unpack the prebuilt Starling APK into Volt+'s Android staging directories.
 
-Downloads the ABI-matching prebuilt APK from starling-client/starling, verifies its SHA-256
-digest against the pinned release table, and extracts its native libraries and runtime assets
-for single-APK bundling alongside Volt+'s launcher (`libhorizon_android.so`).
+By default downloads the ABI-matching prebuilt APK from starling-client/starling (`v0.9.1`),
+verifies its SHA-256 digest against the pinned release table, and extracts ALL native libraries
+(`lib/<abi>/*.so`, including `libsunrise_android.so`, `libstarling_java*.so`, `libc++_shared.so`,
+`libadrenotools*.so`, and any `libemutls.so` / Rust dylibs) plus runtime assets into Volt+'s
+Gradle staging folders for single-APK bundling alongside `libhorizon_android.so`.
+
+Replacing the bundled Starling APK in the future requires NO engine or bridge rewrites:
+  1. Drop a replacement APK into `packaging/android/starling/starling-<abi>.apk` (git-ignored)
+     or pass `--starling-apk /path/to/starling.apk` (or `VOLT_STARLING_APK=...` / `VOLT_STARLING_APK_URL=...`), OR
+  2. Update `RELEASE_TAG` and `PINNED_APKS` below for a new upstream Starling release.
 """
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import urllib.request
@@ -15,6 +23,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_TAG = 'v0.9.1'
 RELEASE_BASE_URL = f'https://github.com/starling-client/starling/releases/download/{RELEASE_TAG}'
+DROPIN_DIR = ROOT / '.local/android/starling-override'
 
 # Verified SHA-256 digests and sizes from starling-client/starling release v0.9.1.
 PINNED_APKS = {
@@ -47,22 +56,30 @@ REQUIRED_LIBS = frozenset({
     'libc++_shared.so',
 })
 
-OPTIONAL_ABI_LIBS = {
-    'arm64-v8a': frozenset({
-        'libadrenotools.so',
-        'libhook_impl.so',
-        'libmain_hook.so',
-        'libfile_redirect_hook.so',
-    }),
-}
+# Never let a replacement Starling APK overwrite Volt Plus's own launcher library.
+RESERVED_VOLT_LIBS = frozenset({
+    'libhorizon_android.so',
+})
 
-BUNDLED_ASSETS = (
+REQUIRED_ASSETS = (
     'assets/prepare-kit.zip',
     'assets/lowbudget.zip',
     'assets/StarlingVisuals.zip',
     'assets/diagnostic-fonts/Geist-Regular.ttf',
     'assets/diagnostic-fonts/Geist-SemiBold.ttf',
 )
+
+# Volt Plus's own assets that must not be clobbered when extracting a Starling APK.
+RESERVED_VOLT_ASSETS = frozenset({
+    'assets/engine-data.zip',
+    'assets/bedrock-controls.zip',
+    'assets/nexora.zip',
+    'assets/intro.mp4',
+    'assets/LICENSE.txt',
+    'assets/THIRD_PARTY_NOTICES.md',
+    'assets/dexopt/baseline.prof',
+    'assets/dexopt/baseline.profm',
+})
 
 
 def sha256_file(path: Path) -> str:
@@ -85,6 +102,23 @@ def verify_pinned_apk(apk_path: Path, abi: str) -> None:
         raise ValueError(
             f"{apk_path.name}: SHA-256 mismatch for {abi}: expected {meta['sha256']}, got {actual_sha}"
         )
+
+
+def download_from_url(url: str, destination: Path, expected_sha256: str | None = None) -> Path:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    partial = destination.with_suffix('.apk.part')
+    request = urllib.request.Request(url, headers={'User-Agent': 'volt-plus-build/1.0'})
+    with urllib.request.urlopen(request, timeout=180) as response, partial.open('wb') as out:
+        shutil.copyfileobj(response, out, length=1024 * 1024)
+    if expected_sha256:
+        actual = sha256_file(partial)
+        if actual != expected_sha256.lower():
+            partial.unlink(missing_ok=True)
+            raise ValueError(
+                f"Downloaded APK SHA-256 mismatch from {url}: expected {expected_sha256}, got {actual}"
+            )
+    partial.replace(destination)
+    return destination
 
 
 def download_apk(abi: str, cache_dir: Path | None = None) -> Path:
@@ -114,6 +148,29 @@ def download_apk(abi: str, cache_dir: Path | None = None) -> Path:
     return destination
 
 
+def discover_local_override(abi: str) -> Path | None:
+    """Discover an optional drop-in replacement APK for `abi` before falling back to pinned release."""
+    env_abi = os.environ.get(f"VOLT_STARLING_APK_{abi.upper().replace('-', '_')}")
+    if env_abi:
+        path = Path(env_abi)
+        if not path.is_file():
+            raise FileNotFoundError(f'Override APK from environment does not exist: {path}')
+        return path
+    env_any = os.environ.get('VOLT_STARLING_APK')
+    if env_any:
+        path = Path(env_any)
+        if not path.is_file():
+            raise FileNotFoundError(f'VOLT_STARLING_APK does not exist: {path}')
+        return path
+    for candidate in (
+        DROPIN_DIR / f'starling-{abi}.apk',
+        DROPIN_DIR / 'starling.apk',
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def stage_from_apk(
     apk_path: Path,
     abi: str,
@@ -126,13 +183,18 @@ def stage_from_apk(
     if verify_hash:
         verify_pinned_apk(apk_path, abi)
 
-    allowed_libs = set(REQUIRED_LIBS) | set(OPTIONAL_ABI_LIBS.get(abi, ()))
     expected_prefix = f'lib/{abi}/'
     staged_libs = []
     staged_assets = []
 
     jni_dir.mkdir(parents=True, exist_ok=True)
     assets_dir.mkdir(parents=True, exist_ok=True)
+
+    # Clean up any previously staged Starling libraries in `jni_dir` while preserving Volt+'s own
+    # `libhorizon_android.so` so switching APKs never leaves stale `.so` files behind.
+    for existing in jni_dir.glob('*.so'):
+        if existing.name not in RESERVED_VOLT_LIBS:
+            existing.unlink(missing_ok=True)
 
     with zipfile.ZipFile(apk_path, 'r') as archive:
         names = set(archive.namelist())
@@ -143,28 +205,45 @@ def stage_from_apk(
             raise ValueError(
                 f"APK {apk_path.name} is missing required {abi} libraries: {sorted(missing_libs)}"
             )
-        missing_assets = [asset for asset in BUNDLED_ASSETS if asset not in names]
+        missing_assets = [asset for asset in REQUIRED_ASSETS if asset not in names]
         if missing_assets:
             raise ValueError(
                 f"APK {apk_path.name} is missing required assets: {missing_assets}"
             )
 
+        # Extract EVERY `.so` library under `lib/<abi>/` from the Starling APK, including
+        # `libemutls.so` and all dynamic Rust crates (`libstd-*.so`, `libsunrise_*.so`, etc.).
         for member in sorted(names):
             if member.startswith(expected_prefix):
                 lib_name = member[len(expected_prefix):]
-                if '/' in lib_name or lib_name not in allowed_libs:
+                if (
+                    '/' in lib_name
+                    or not lib_name.endswith('.so')
+                    or lib_name in RESERVED_VOLT_LIBS
+                ):
                     continue
                 target = jni_dir / lib_name
                 with archive.open(member) as src, target.open('wb') as dst:
-                    shutil.copyfileobj(src, dst)
+                    shutil.copyfileobj(src, dst, length=1024 * 1024)
                 staged_libs.append(lib_name)
 
-        for asset in BUNDLED_ASSETS:
-            rel_asset = asset[len('assets/'):]
+        # Extract all runtime assets shipped in the Starling APK (`prepare-kit.zip`,
+        # `lowbudget.zip`, `StarlingVisuals.zip`, `diagnostic-fonts/*`, etc.).
+        for member in sorted(names):
+            if (
+                not member.startswith('assets/')
+                or member.endswith('/')
+                or member in RESERVED_VOLT_ASSETS
+                or member.startswith('assets/dexopt/')
+            ):
+                continue
+            rel_asset = member[len('assets/'):]
+            if not rel_asset or '..' in Path(rel_asset).parts:
+                continue
             target = assets_dir / rel_asset
             target.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(asset) as src, target.open('wb') as dst:
-                shutil.copyfileobj(src, dst)
+            with archive.open(member) as src, target.open('wb') as dst:
+                shutil.copyfileobj(src, dst, length=1024 * 1024)
             staged_assets.append(rel_asset)
 
     return {
@@ -180,13 +259,32 @@ def fetch_and_stage(
     jni_dir: Path | None = None,
     assets_dir: Path | None = None,
     apk_override: Path | None = None,
+    apk_url: str | None = None,
+    apk_sha256: str | None = None,
     cache_dir: Path | None = None,
 ) -> dict:
     target_jni = jni_dir or (ROOT / '.local/android/gradle-jni' / abi)
     target_assets = assets_dir or (ROOT / '.local/android/gradle-assets')
-    if apk_override is not None:
+    override_path = apk_override or discover_local_override(abi)
+    if override_path is not None:
         return stage_from_apk(
-            apk_override,
+            override_path,
+            abi,
+            target_jni,
+            target_assets,
+            verify_hash=False,
+        )
+    custom_url = apk_url or os.environ.get(f"VOLT_STARLING_APK_URL_{abi.upper().replace('-', '_')}") or os.environ.get('VOLT_STARLING_APK_URL')
+    if custom_url:
+        custom_sha = apk_sha256 or os.environ.get('VOLT_STARLING_APK_SHA256')
+        cache_root = cache_dir or (ROOT / '.local/android/starling-cache/custom')
+        downloaded = download_from_url(
+            custom_url,
+            cache_root / f'starling-custom-{abi}.apk',
+            expected_sha256=custom_sha,
+        )
+        return stage_from_apk(
+            downloaded,
             abi,
             target_jni,
             target_assets,
@@ -200,6 +298,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--abi', choices=sorted(PINNED_APKS), default='arm64-v8a')
     parser.add_argument('--apk', type=Path, help='Local prebuilt APK override (skips network download)')
+    parser.add_argument('--apk-url', help='Custom Starling APK URL override (replaces pinned release URL)')
+    parser.add_argument('--apk-sha256', help='Optional expected SHA-256 digest when using --apk-url')
     parser.add_argument('--jni-dir', type=Path, help='Destination ABI jniLibs directory')
     parser.add_argument('--assets-dir', type=Path, help='Destination assets directory')
     parser.add_argument('--cache-dir', type=Path, help='Download cache directory')
@@ -209,11 +309,14 @@ def main() -> None:
         jni_dir=args.jni_dir,
         assets_dir=args.assets_dir,
         apk_override=args.apk,
+        apk_url=args.apk_url,
+        apk_sha256=args.apk_sha256,
         cache_dir=args.cache_dir,
     )
     print(
-        f"Staged rust ({RELEASE_TAG}, {result['abi']}): "
-        f"{len(result['libraries'])} libraries, {len(result['assets'])} assets",
+        f"Staged rust ({result['apk']}, {result['abi']}): "
+        f"{len(result['libraries'])} libraries ({', '.join(result['libraries'])}), "
+        f"{len(result['assets'])} assets",
         flush=True,
     )
 

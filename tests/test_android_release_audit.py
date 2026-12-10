@@ -127,10 +127,10 @@ class ReleaseAuditTests(unittest.TestCase):
         workflow = (root / '.github/workflows/volt-plus.yml').read_text(encoding='utf-8')
         pages_sync = (root / 'tools/build_pages_site.py').read_text(encoding='utf-8')
 
-        # Play starts this app's own engine: the game is not bundled, so nothing here asks to
-        # install a second app, serves APKs, or looks for one.
+        # Play starts the bundled in-APK engine directly (`io.github.juanluci.starling.GameActivity`
+        # in `:rust`): nothing installs a separate external APK or requests package-install permissions.
         self.assertNotIn('REQUEST_INSTALL_PACKAGES', manifest)
-        self.assertNotIn('starling', manifest.lower())
+        self.assertIn('io.github.juanluci.starling.GameActivity', manifest)
         self.assertFalse((root / 'packaging/android/java/dev/horizon/android/InstallGame.java').exists())
         self.assertNotIn('ApkUpdateProvider', manifest)
         self.assertFalse((root / 'packaging/android/java/dev/horizon/android/ApkUpdateProvider.java').exists())

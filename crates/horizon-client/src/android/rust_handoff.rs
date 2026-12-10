@@ -1,8 +1,8 @@
 //! Direct-play handoff from the Volt Plus launcher to the bundled prebuilt `rust` engine
-//! (`RustActivity` in process `:rust`).
+//! (`io.github.juanluci.starling.GameActivity` in process `:rust`).
 //!
 //! Volt Plus owns the launcher UI, profiles, settings, account sign-in (Microsoft, Ely.by, or
-//! offline), and wardrobe. Before launching `RustActivity`, this module synchronizes all active
+//! offline), and wardrobe. Before launching `GameActivity`, this module synchronizes all active
 //! configuration, touch layouts, mods, skin/cape appearance, and session credentials into the
 //! exact file contracts the bundled `rust` engine reads so tapping **Play** enters `rust`
 //! directly without showing a second launcher, onboarding wizard, folder prompt, or update prompt.
@@ -349,7 +349,7 @@ fn write_rust_args(handoff: &RustHandoff) -> Result<(), String> {
     std::fs::write(handoff.private_home.join(RUST_ARGS_FILE), body).map_err(|e| e.to_string())
 }
 
-/// Prepares all configuration, appearance, and session files and launches `RustActivity`
+/// Prepares all configuration, appearance, and session files and launches `GameActivity`
 /// directly into `rust`.
 pub fn launch(handoff: &RustHandoff) -> Result<(), String> {
     std::fs::create_dir_all(&handoff.game_home).map_err(|e| e.to_string())?;

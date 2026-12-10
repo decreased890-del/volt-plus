@@ -770,16 +770,14 @@ public final class HorizonActivity extends android.app.NativeActivity {
     }
 
     /**
-     * Launch the bundled `rust` game engine (`RustActivity` in process `:rust`), passing the
-     * shared game folder prepared by the Volt Plus launcher.
+     * Launch the bundled `rust` game engine (`io.github.juanluci.starling.GameActivity` in
+     * process `:rust`), handing focus directly to the game.
      */
     public boolean launchRust(final String storageFolder) {
         try {
             final android.content.Intent intent =
-                    new android.content.Intent(this, RustActivity.class);
-            if (storageFolder != null && !storageFolder.trim().isEmpty()) {
-                intent.putExtra(RustActivity.EXTRA_STORAGE_FOLDER, storageFolder.trim());
-            }
+                    new android.content.Intent(
+                            this, io.github.juanluci.starling.GameActivity.class);
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
@@ -801,6 +799,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
     }
 
     public boolean syncRustAccountSecret(String key, String secretJson) {
-        return RustActivity.writeRustSealedSecret(this, key, secretJson);
+        return io.github.juanluci.starling.StarlingActivity.writeSealedAccountSecret(
+                this, key, secretJson);
     }
 }
