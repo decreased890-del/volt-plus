@@ -2039,7 +2039,7 @@ impl Launcher {
                 format!("Installing {}", self.catalog.downloading_title)
             };
             let sub_left = format!(
-                "Minecraft 26.3 • {} • Profile {}",
+                "rust 26.3 • {} • Profile {}",
                 source_id.label(),
                 self.catalog.config.profile + 1
             );
@@ -2145,9 +2145,9 @@ impl Launcher {
                 button(&mut ui, &mut self.targets, game_button, "Play Cross the Road", Action::OpenRoadGame, true);
             } else {
                 let is_launching = self.launching || self.session_worker.is_some();
-                let label = if is_launching { "Launching..." } else if installed {
-                    "Play Minecraft 26.3"
-                } else if self.error.is_some() { "Retry installation" } else { "Download Minecraft 26.3" };
+                let label = if is_launching { "Launching rust..." } else if installed {
+                    "Play rust"
+                } else { "Play rust (26.3)" };
                 let play_w = (w * 0.34).clamp(210.0, 310.0);
                 let play_rect = [(w - play_w) * 0.5, h - 46.0, play_w, 40.0];
                 ui.rounded(play_rect[0], play_rect[1], play_rect[2], play_rect[3], 20.0, my3_surface_high());
@@ -13914,7 +13914,7 @@ impl Launcher {
                 (
                     Icon::Check,
                     "You Are Ready to Play!",
-                    "That covers every tab and option on your Volt+ dashboard. Tap anywhere to close this guide and jump into Minecraft 26.3.",
+                    "That covers every tab and option on your Volt+ dashboard. Tap anywhere to close this guide and jump into rust.",
                     [
                         play_rect[0] - 6.0,
                         play_rect[1] - 6.0,

@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
-    <!-- The screen recorder: a mediaProjection capture keeps running in a foreground service. -->
+    <!-- The screen recorder and background preparation: foreground services keep work alive. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Discord Rich Presence: the Discord app publishes cards through a bound service, and
          Android 11 and later only let the app see a package it declares here. -->
@@ -36,10 +38,16 @@
         </provider>
         <!-- Records the screen from the game's own overlay (see RecorderService). -->
         <service android:name="dev.horizon.android.RecorderService" android:exported="false" android:foregroundServiceType="mediaProjection" android:stopWithTask="true" />
+        <service android:name="dev.horizon.android.RustActivity$WorkService" android:exported="false" android:process=":rust" android:foregroundServiceType="dataSync" />
         <activity android:name="dev.horizon.android.HorizonActivity" android:exported="false" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|density|screenLayout" android:windowSoftInputMode="adjustResize" android:theme="@style/HorizonGameTheme">
             <meta-data android:name="android.app.lib_name" android:value="horizon_android" />
             <meta-data android:name="android.app.func_name" android:value="horizon_on_create" />
         </activity>
+        <activity android:name="dev.horizon.android.RustActivity" android:label="rust" android:exported="false" android:process=":rust" android:screenOrientation="sensorLandscape" android:resizeableActivity="false" android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|density|screenSize|smallestScreenSize|layoutDirection|colorMode|fontWeightAdjustment|grammaticalGender" android:theme="@style/HorizonGameTheme">
+            <meta-data android:name="android.app.lib_name" android:value="rust_bridge" />
+            <meta-data android:name="android.app.func_name" android:value="rust_on_create" />
+        </activity>
+        <activity android:name="dev.horizon.android.RustActivity$RestartRelayActivity" android:exported="false" android:excludeFromRecents="true" android:noHistory="true" android:theme="@style/HorizonGameTheme" />
         <!-- The video needs its own regular window: NativeActivity takes over its window surface. -->
         <activity android:name="dev.horizon.android.IntroActivity" android:exported="false" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|density|screenLayout" android:theme="@style/HorizonGameTheme" />
         <!-- Keep installed launcher shortcuts targeting the previous component. -->

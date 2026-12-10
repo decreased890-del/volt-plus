@@ -798,3 +798,37 @@ pub fn apply_high_refresh_rate(preferred_hz: u16) {
         Ok(())
     });
 }
+
+/// Launches the bundled `rust` NativeActivity (`dev.horizon.android.RustActivity`) in process
+/// `:rust`, passing the storage folder prepared by Volt Plus.
+pub fn launch_rust(storage_folder: &std::path::Path) -> bool {
+    let folder_str = storage_folder.to_string_lossy().into_owned();
+    with_context(|env, activity| {
+        let j_folder = JObject::from(env.new_string(&folder_str)?);
+        env.call_method(
+            activity,
+            "launchRust",
+            "(Ljava/lang/String;)Z",
+            &[JValue::Object(&j_folder)],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+/// Seals `secret_json` under `RustActivity`'s Android Keystore key so `rust`'s in-game profile
+/// renewal (`accounts::resume`) seamlessly recognizes Volt Plus's active account.
+pub fn sync_rust_account_secret(key: &str, secret_json: &str) -> bool {
+    with_context(|env, activity| {
+        let j_key = JObject::from(env.new_string(key)?);
+        let j_secret = JObject::from(env.new_string(secret_json)?);
+        env.call_method(
+            activity,
+            "syncRustAccountSecret",
+            "(Ljava/lang/String;Ljava/lang/String;)Z",
+            &[JValue::Object(&j_key), JValue::Object(&j_secret)],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}

@@ -111,6 +111,7 @@ def main():
     parser.add_argument('--gradle', type=Path, help='Gradle 8.14 executable (otherwise discover the cached distribution)')
     parser.add_argument('--check', action='store_true', help='Only type-check the Android target')
     parser.add_argument('--clippy', action='store_true', help='Run Android Clippy with warnings denied')
+    parser.add_argument('--starling-apk', type=Path, help='Local prebuilt Starling v0.9.1 APK override for offline packaging')
     parser.add_argument('--bootstrap', type=Path, help=argparse.SUPPRESS)  # Old scripts: no longer used.
     args = parser.parse_args()
     if args.debug_apk and (args.public or args.release_candidate or args.release_version_code is not None):
@@ -209,6 +210,31 @@ def main():
                                environment.get('HORIZON_ANDROID_BUILD_COMMIT', 'unknown'))
     assets = ROOT / '.local/android/gradle-assets'
     assets.mkdir(parents=True, exist_ok=True)
+    # Fetch and unpack the pinned prebuilt Starling v0.9.1 APK (`libsunrise_android.so`,
+    # `libstarling_java*.so`, `libc++_shared.so`, adrenotools on arm64-v8a, and runtime assets)
+    # and compile the thin `librust_bridge.so` JNI/NativeActivity shim linked against it.
+    import sys
+    sys.path.insert(0, str(ROOT / 'tools'))
+    import fetch_starling_apk
+    starling_override = args.starling_apk or (
+        Path(os.environ['VOLT_STARLING_APK']) if os.environ.get('VOLT_STARLING_APK') else None
+    )
+    fetch_starling_apk.fetch_and_stage(
+        args.abi,
+        jni_dir=staging,
+        assets_dir=assets,
+        apk_override=starling_override,
+    )
+    bridge_out = staging / 'librust_bridge.so'
+    run([
+        clang, '-O2', '-shared', '-fPIC', '-Wall', '-Wextra',
+        '-Wl,-z,max-page-size=16384',
+        '-o', bridge_out,
+        ROOT / 'packaging/android/native/rust_bridge.c',
+        f'-L{staging}', '-l:libsunrise_android.so', '-llog', '-landroid',
+    ], cwd=ROOT, env=environment)
+    if args.profile != 'dev':
+        run([ndk / 'bin' / ('llvm-strip' + suffix), '--strip-unneeded', bridge_out])
     shutil.copyfile(ROOT / 'LICENSE', assets / 'LICENSE.txt')
     shutil.copyfile(ROOT / 'THIRD_PARTY_NOTICES.md', assets / 'THIRD_PARTY_NOTICES.md')
     shutil.copyfile(engine_data(public_tables), assets / 'engine-data.zip')

@@ -19,6 +19,15 @@ BUILD_ASSETS = {'assets/dexopt/baseline.prof', 'assets/dexopt/baseline.profm'}
 LICENSE_ASSETS = {'assets/LICENSE.txt', 'assets/THIRD_PARTY_NOTICES.md'}
 # Nexora's resource pack, still recursively inspected for private data.
 NEXORA_ASSETS = {'assets/nexora.zip'}
+# Bundled prebuilt `rust` (Starling v0.9.1) on-device preparation kit, setup UI pack,
+# bundled visuals shader pack, and diagnostic fonts (still recursively inspected for private data).
+RUST_ENGINE_ASSETS = {
+    'assets/prepare-kit.zip',
+    'assets/lowbudget.zip',
+    'assets/StarlingVisuals.zip',
+    'assets/diagnostic-fonts/Geist-Regular.ttf',
+    'assets/diagnostic-fonts/Geist-SemiBold.ttf',
+}
 # The user-provided intro is the only additional media allowed in a release APK.
 INTRO_ASSET = 'assets/intro.mp4'
 INTRO_SHA256 = '7917a156073ebf9b6534881764eb350e7b51f9929d61416d8d758868c722cccd'
@@ -63,7 +72,7 @@ def inspect_payload(path, public=False):
                 raise ValueError('APK exceeds audit decompression limits')
             if any(part.lower() in PRIVATE_PARTS for part in parts) or PurePosixPath(name).suffix.lower() in PRIVATE_SUFFIXES:
                 findings.append({'path': full, 'kind': 'private_file'})
-            if depth == 0 and name.startswith('assets/') and name not in ASSETS | BUILD_ASSETS | LICENSE_ASSETS | NEXORA_ASSETS | {INTRO_ASSET}:
+            if depth == 0 and name.startswith('assets/') and name not in ASSETS | BUILD_ASSETS | LICENSE_ASSETS | NEXORA_ASSETS | RUST_ENGINE_ASSETS | {INTRO_ASSET}:
                 findings.append({'path': full, 'kind': 'unexpected_asset'})
             data = archive.read(entry)
             if depth == 0 and name == INTRO_ASSET and hashlib.sha256(data).hexdigest() != INTRO_SHA256:

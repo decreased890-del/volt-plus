@@ -56,6 +56,8 @@ mod native_ime;
 mod performance;
 #[path = "android/platform.rs"]
 mod platform;
+#[path = "android/rust_handoff.rs"]
+mod rust_handoff;
 #[path = "android/discord.rs"]
 mod discord_presence_android;
 #[path = "android/recorder.rs"]

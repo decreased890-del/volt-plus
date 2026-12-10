@@ -768,4 +768,39 @@ public final class HorizonActivity extends android.app.NativeActivity {
         }
         return false;
     }
+
+    /**
+     * Launch the bundled `rust` game engine (`RustActivity` in process `:rust`), passing the
+     * shared game folder prepared by the Volt Plus launcher.
+     */
+    public boolean launchRust(final String storageFolder) {
+        try {
+            final android.content.Intent intent =
+                    new android.content.Intent(this, RustActivity.class);
+            if (storageFolder != null && !storageFolder.trim().isEmpty()) {
+                intent.putExtra(RustActivity.EXTRA_STORAGE_FOLDER, storageFolder.trim());
+            }
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        WallpaperPlayer.get().stop();
+                        MusicPlayer.get().onAppPause();
+                        startActivity(intent);
+                        overridePendingTransition(0, 0);
+                    } catch (Throwable error) {
+                        android.util.Log.e("HorizonActivity", "Could not start rust activity", error);
+                    }
+                }
+            });
+            return true;
+        } catch (Throwable error) {
+            android.util.Log.e("HorizonActivity", "Failed preparing rust intent", error);
+            return false;
+        }
+    }
+
+    public boolean syncRustAccountSecret(String key, String secretJson) {
+        return RustActivity.writeRustSealedSecret(this, key, secretJson);
+    }
 }
