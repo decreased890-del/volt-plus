@@ -133,7 +133,7 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
         // and write to both `game_home` and `private_home`.
         use sha2::{Digest, Sha256};
         if let Ok(raw_bytes) = std::fs::read(&src) {
-            let normalized_bytes = crate::android::skins::read_cape_sheet(&raw_bytes)
+            let normalized_bytes = crate::skins::read_cape_sheet(&raw_bytes)
                 .ok()
                 .and_then(|(img, _)| {
                     let resized = if img.width() == 64 && img.height() == 32 {
