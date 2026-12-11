@@ -35,6 +35,16 @@ jobs:
           filter: tree:0
           sparse-checkout: tools/ci/dco_check.py
           sparse-checkout-cone-mode: false
+      # This fork's base branch does not carry the checker, so the base checkout comes up empty
+      # and the check below can never pass. Fall back to the pull request's copy of the same
+      # pinned script, never to a different tool: DCO is meaningless here without it.
+      - name: Fall back to the pull request's checker when the base has none
+        if: hashFiles('tools/ci/dco_check.py') == ''
+        env:
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags origin "$HEAD"
+          git checkout "$HEAD" -- tools/ci/dco_check.py
       - name: The pull request's commits
         env:
           HEAD: ${{ github.event.pull_request.head.sha }}
