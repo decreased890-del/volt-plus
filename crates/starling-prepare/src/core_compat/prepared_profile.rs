@@ -96,7 +96,7 @@ impl Manifest {
         };
         let mut problems = Vec::new();
         for name in files {
-            if !crate::prepared_files::server_resource(name)
+            if !crate::core_compat::prepared_files::server_resource(name)
                 || name.contains(['\\', ':'])
                 || name.split('/').any(|part| matches!(part, "" | "." | ".."))
             {

@@ -33,8 +33,7 @@ fn request(url: &str) -> Result<ureq::Request, String> {
     ) {
         return Err(format!("Not a Mojang download URL: {url}"));
     }
-    let agent = ureq::AgentBuilder::new().redirects(0).build()
-        .map_err(|e| format!("{url}: {e}"))?;
+    let agent = ureq::AgentBuilder::new().redirects(0).build();
     Ok(agent.get(url))
 }
 
