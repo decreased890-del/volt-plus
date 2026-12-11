@@ -26,6 +26,10 @@ SUNRISE_PIPELINE = {
     "test_release_branches",
     "test_release_job_graph",
     "test_release_train",
+    # The daily legs and release gates it asserts on (fn-replace-check.yml, machine-sample.yml,
+    # modding-book.yml, ignored-tests.yml, dyna-ci.yml) are Sunrise's, not this fork's; the
+    # concurrency group it wants from dyna-ci.yml is likewise upstream's.
+    "test_ci_concurrency",
 }
 # Single cases of modules Starling runs otherwise, which read a workflow of that pipeline (dyna-ci.yml,
 # ignored-tests.yml).

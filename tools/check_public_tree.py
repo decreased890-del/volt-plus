@@ -3,7 +3,8 @@
 
 import argparse
 import collections
-from pathlib import PurePosixPath
+import json
+from pathlib import Path, PurePosixPath
 import subprocess
 import sys
 
@@ -51,7 +52,42 @@ ORIGINAL_ANDROID = {
     # checks every commit of the branch, and those paths are in its history as written then).
     "packaging/android/java/dev/" + "horizon/android/" + "Horizon" + "Activity.java",
     "packaging/android/java/io/github/juanluci/starling/" + "Horizon" + "Import.java",
+    # The Volt Plus Android app's own classes (this fork's, like the Starling ones above); in the
+    # history only: the Volt Plus app tree was replaced by the Starling engine.
+    "packaging/android/java/dev/horizon/android/DiscordPresence.java",
+    "packaging/android/java/dev/horizon/android/EngineRecorder.java",
+    "packaging/android/java/dev/horizon/android/HorizonDocumentsProvider.java",
+    "packaging/android/java/dev/horizon/android/IntroActivity.java",
+    "packaging/android/java/dev/horizon/android/MusicPlayer.java",
+    "packaging/android/java/dev/horizon/android/NativeMods.java",
+    "packaging/android/java/dev/horizon/android/RecorderService.java",
+    "packaging/android/java/dev/horizon/android/ReplayVideoEncoder.java",
+    "packaging/android/java/dev/horizon/android/RustActivity.java",
+    "packaging/android/java/dev/horizon/android/ScreenRecorder.java",
+    "packaging/android/java/dev/horizon/android/WallpaperPlayer.java",
+    "packaging/android/java/dev/horizon/android/ApkUpdateProvider.java",
 }
+# Exact pinned upstream files (see tools/upstream_control_sources.json): the Pojav/Zalith control
+# engines and exp4j, not a blanket exception for arbitrary Java. Loaded on first use, so a copy of
+# this script alone still runs (the pre-push tests do exactly that).
+_UPSTREAM_CONTROL_JAVA = None
+
+
+def upstream_control_java():
+    global _UPSTREAM_CONTROL_JAVA
+    if _UPSTREAM_CONTROL_JAVA is None:
+        manifest = Path(__file__).with_name("upstream_control_sources.json")
+        _UPSTREAM_CONTROL_JAVA = frozenset(
+            path
+            for path in json.loads(manifest.read_text())["files"]
+            if path.endswith(".java")
+            and path.startswith((
+                "third_party/pojav-control-engine/src/customcontrols/",
+                "third_party/pojav-control-engine/exp4j/src/main/java/",
+                "third_party/zalith-control-engine/InputMap/",
+            ))
+        )
+    return _UPSTREAM_CONTROL_JAVA
 # The prepared folder's files in one file (crates/sunrise-core/src/prepared_files.rs): Mojang's data.
 PRIVATE_NAMES = {"sunrise-data.bin"}
 # Vanilla's 1.13 data fixer tables, copied from its code until 2026-11; sunrise-prepare now exports them from the
@@ -107,6 +143,9 @@ def prohibited(path):
     parsed = PurePosixPath(path)
     # Original JDK-only tools are an exact allowlist; recovered game Java stays private.
     if path in ORIGINAL_JDK_TOOLS or path in ORIGINAL_ANDROID:
+        return False
+    # Pinned upstream control-engine files: exact, and asked for lazily.
+    if parsed.suffix.lower() == ".java" and path in upstream_control_java():
         return False
     # Original Sunrise mod sources may also be tracked.
     # History keeps the paths from before the Sunrise rename (mods/horizon, dev.horizonlab).
