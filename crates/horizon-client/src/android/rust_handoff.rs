@@ -375,3 +375,187 @@ pub fn launch(handoff: &RustHandoff) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Unpacks `assets/prepare-kit.zip` into `kit`, downloads the pinned Mojang files and Android
+/// JRE 25, runs `starling-prepare` with the bundled `libstarling_java.so` / `libstarling_javac.so`,
+/// and activates `<private_home>/resources/sunrise-resources.json` — all from Volt Plus's own
+/// dashboard progress bar so Starling never shows its own setup screen.
+pub fn install_controlled(
+    private_home: &Path,
+    library_dir: &Path,
+    kit_bytes: &[u8],
+    on_progress: impl Fn(horizon_client::official_install::InstallProgress) -> bool + Sync,
+) -> Result<(), String> {
+    use horizon_client::official_install::{InstallProgress, InstallStage};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let cancelled = AtomicBool::new(false);
+    let report = |stage: InstallStage, done: u64, total: u64| {
+        if !on_progress(InstallProgress { stage, done, total }) {
+            cancelled.store(true, Ordering::Relaxed);
+        }
+    };
+
+    report(InstallStage::Metadata, 0, 1);
+
+    // 1. Unpack assets/prepare-kit.zip into <private>/preparer/kit
+    let prep_home = private_home.join("preparer");
+    let kit = prep_home.join("kit");
+    let _ = std::fs::remove_dir_all(&kit);
+    std::fs::create_dir_all(&kit).map_err(|e| format!("prepare-kit dir: {e}"))?;
+    {
+        let cursor = std::io::Cursor::new(kit_bytes);
+        let mut archive =
+            zip::ZipArchive::new(cursor).map_err(|e| format!("prepare-kit.zip: {e}"))?;
+        for i in 0..archive.len() {
+            let mut entry = archive
+                .by_index(i)
+                .map_err(|e| format!("prepare-kit.zip entry: {e}"))?;
+            let Some(rel) = entry.enclosed_name().map(Path::to_path_buf) else {
+                continue;
+            };
+            let dest = kit.join(rel);
+            if entry.is_dir() {
+                std::fs::create_dir_all(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+            } else {
+                if let Some(parent) = dest.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| format!("{}: {e}", parent.display()))?;
+                }
+                let mut out = std::fs::File::create(&dest)
+                    .map_err(|e| format!("{}: {e}", dest.display()))?;
+                std::io::copy(&mut entry, &mut out)
+                    .map_err(|e| format!("{}: {e}", dest.display()))?;
+            }
+        }
+    }
+    if !starling_prepare::exporters::available(&kit) {
+        return Err("The bundled Starling exporter kit is missing or damaged.".into());
+    }
+
+    // 2. Read the pinned Minecraft version from the bundled Starling prepare-kit's research-lock.json
+    let lock_text = std::fs::read_to_string(kit.join("research-lock.json"))
+        .map_err(|e| format!("research-lock.json: {e}"))?;
+    let lock_json: serde_json::Value = serde_json::from_str(&lock_text)
+        .map_err(|e| format!("Invalid research-lock.json: {e}"))?;
+    let pins = starling_prepare::account_files::Pins::read(&lock_json)
+        .ok_or("research-lock.json is missing the pinned Minecraft version.")?;
+    report(InstallStage::Metadata, 1, 1);
+
+    // 3. Download official Minecraft jars & assets from Mojang into <private>/minecraft
+    let minecraft_dir = private_home.join("minecraft");
+    std::fs::create_dir_all(&minecraft_dir).map_err(|e| format!("minecraft dir: {e}"))?;
+    let installed = starling_prepare::account_files::download(
+        &starling_prepare::account_files::Sources::live(),
+        &pins,
+        &minecraft_dir,
+        starling_prepare::account_files::Wanted {
+            server: true,
+            libraries: false,
+            assets: true,
+        },
+        &|p| {
+            let total = p.bytes_total.max(1);
+            report(InstallStage::Download, p.bytes.min(total), total);
+        },
+        &|| cancelled.load(Ordering::Relaxed),
+    )?;
+    if cancelled.load(Ordering::Relaxed) {
+        return Err("Download cancelled.".into());
+    }
+    let server_jar = installed
+        .server_jar
+        .ok_or("The Minecraft server jar was not downloaded.")?;
+
+    // 4. Download & unpack the Android Java 25 runtime
+    let runtime = starling_prepare::account_java::android_runtime(std::env::consts::ARCH)
+        .ok_or("No Android Java 25 runtime is available for this CPU architecture.")?;
+    let jre = prep_home.join("jre25");
+    report(InstallStage::Extract, 0, runtime.size.max(1));
+    starling_prepare::account_java::install(
+        runtime,
+        &jre,
+        &|done, total| {
+            report(InstallStage::Extract, done.min(total.max(1)), total.max(1));
+        },
+        &|| cancelled.load(Ordering::Relaxed),
+    )?;
+    if cancelled.load(Ordering::Relaxed) {
+        return Err("Download cancelled.".into());
+    }
+
+    // 5. Run starling-prepare using the bundled libstarling_java.so / libstarling_javac.so
+    let temp = prep_home.join("tmp");
+    std::fs::create_dir_all(&temp).map_err(|e| format!("preparer tmp: {e}"))?;
+    let env_str = |p: &Path| p.display().to_string();
+    starling_prepare::java::supply(starling_prepare::java::Supplied {
+        java: library_dir.join("libstarling_java.so"),
+        javac: library_dir.join("libstarling_javac.so"),
+        env: vec![
+            ("STARLING_JAVA_HOME".into(), env_str(&jre)),
+            (
+                "LD_LIBRARY_PATH".into(),
+                format!("{}:{}", env_str(&jre.join("lib")), env_str(library_dir)),
+            ),
+            ("JAVA_HOME".into(), env_str(&jre)),
+            ("TMPDIR".into(), env_str(&temp)),
+            (
+                "JAVA_TOOL_OPTIONS".into(),
+                format!("-Djava.io.tmpdir={}", env_str(&temp)),
+            ),
+        ],
+    });
+
+    let prep_step = std::sync::atomic::AtomicU64::new(0);
+    report(InstallStage::WorldData, 0, 100);
+    let made = starling_prepare::prepare(
+        &starling_prepare::Options {
+            root: kit.clone(),
+            import: true,
+            minecraft_dir: Some(minecraft_dir.clone()),
+            server_jar: Some(server_jar),
+            java_home: None,
+            inputs: Default::default(),
+            output: None,
+        },
+        &|_line| {
+            let n = prep_step.fetch_add(1, Ordering::Relaxed).min(95);
+            report(InstallStage::WorldData, n, 100);
+        },
+    )?;
+    report(InstallStage::WorldData, 100, 100);
+
+    // 6. Copy sounds & activate into <private>/resources
+    report(InstallStage::Finalize, 0, 3);
+    let _ = starling_prepare::sounds::sounds(&kit, Some(&minecraft_dir), &|_| {});
+    let _ = starling_prepare::sounds::panorama(&kit, Some(&minecraft_dir), &|_| {});
+    let _ = starling_prepare::sounds::fonts(&kit, Some(&minecraft_dir), &|_| {});
+    let _ = starling_prepare::sounds::languages(&kit, Some(&minecraft_dir), &|_| {});
+    let _ = starling_prepare::sounds::packs(&kit, Some(&minecraft_dir), &|_| {});
+    report(InstallStage::Finalize, 1, 3);
+
+    let resources = private_home.join("resources");
+    let staging = private_home.join("resources.new");
+    let backup = private_home.join("resources.old");
+    let _ = std::fs::remove_dir_all(&staging);
+    let _ = std::fs::remove_dir_all(&backup);
+    std::fs::rename(&made, &staging).map_err(|e| format!("stage resources: {e}"))?;
+    if resources.exists() {
+        std::fs::rename(&resources, &backup).map_err(|e| format!("backup resources: {e}"))?;
+    }
+    if let Err(e) = std::fs::rename(&staging, &resources) {
+        if backup.exists() {
+            let _ = std::fs::rename(&backup, &resources);
+        }
+        return Err(format!("activate resources: {e}"));
+    }
+    let _ = std::fs::remove_dir_all(&backup);
+    report(InstallStage::Finalize, 2, 3);
+
+    // Clean up temporary runtime & work files
+    for dir in [&jre, &kit.join(".local"), &temp] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    report(InstallStage::Finalize, 3, 3);
+    Ok(())
+}

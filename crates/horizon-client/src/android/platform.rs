@@ -833,3 +833,41 @@ pub fn sync_rust_account_secret(key: &str, secret_json: &str) -> bool {
     })
     .unwrap_or(false)
 }
+
+/// Returns the app's extracted native library directory (`ApplicationInfo.nativeLibraryDir`)
+/// containing `libstarling_java.so` and `libstarling_javac.so`.
+pub fn native_library_dir() -> Option<std::path::PathBuf> {
+    with_context(|env, activity| {
+        let info = env
+            .call_method(
+                activity,
+                "getApplicationInfo",
+                "()Landroid/content/pm/ApplicationInfo;",
+                &[],
+            )?
+            .l()?;
+        if info.is_null() {
+            return Ok(None);
+        }
+        let field = env
+            .get_field(&info, "nativeLibraryDir", "Ljava/lang/String;")?
+            .l()?;
+        if field.is_null() {
+            return Ok(None);
+        }
+        let text: String = env.get_string(&field.into())?.into();
+        Ok((!text.is_empty()).then(|| std::path::PathBuf::from(text)))
+    })
+    .flatten()
+}
+
+/// Reads an asset bundled inside the APK (`assets/<name>`) via Android's `AssetManager`.
+pub fn read_apk_asset(name: &str) -> Option<Vec<u8>> {
+    let c_name = std::ffi::CString::new(name).ok()?;
+    crate::APP.with(|slot| {
+        let app = slot.borrow();
+        let app = app.as_ref()?;
+        let mut asset = app.asset_manager().open(&c_name)?;
+        asset.buffer().ok().map(|b| b.to_vec())
+    })
+}

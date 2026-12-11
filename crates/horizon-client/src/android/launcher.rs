@@ -227,8 +227,7 @@ impl Launcher {
         {
             return ready;
         }
-        let ready = crate::rust_handoff::resources_ready(&self.home)
-            || horizon_client::official_install::ready(&self.home);
+        let ready = crate::rust_handoff::resources_ready(&self.home);
         self.installed_cache = Some((Instant::now(), ready));
         ready
     }
@@ -1591,6 +1590,66 @@ impl Launcher {
         crate::device_runtime::configure(self.catalog.config.device);
         let replay_for_volt = self.pending_replay.is_some();
         if !replay_for_volt {
+            if !crate::rust_handoff::resources_ready(&self.home) {
+                if self.worker.is_none() {
+                    let Some(library_dir) = crate::platform::native_library_dir() else {
+                        return Err("Android could not locate the app's native libraries.".into());
+                    };
+                    let Some(kit_bytes) = crate::platform::read_apk_asset("prepare-kit.zip") else {
+                        return Err(
+                            "The bundled prepare-kit.zip asset is missing from this APK.".into(),
+                        );
+                    };
+                    self.error = None;
+                    *self
+                        .install
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Default::default();
+                    self.install_paused
+                        .store(false, std::sync::atomic::Ordering::Relaxed);
+                    self.install_cancelled
+                        .store(false, std::sync::atomic::Ordering::Relaxed);
+                    self.install_transfer.reset();
+                    let home = self.home.clone();
+                    let install = self.install.clone();
+                    let paused = self.install_paused.clone();
+                    let cancelled = self.install_cancelled.clone();
+                    let (sender, receiver) = mpsc::channel();
+                    self.worker = Some(receiver);
+                    std::thread::spawn(move || {
+                        let result = crate::rust_handoff::install_controlled(
+                            &home,
+                            &library_dir,
+                            &kit_bytes,
+                            |update| {
+                                while paused.load(std::sync::atomic::Ordering::Relaxed)
+                                    && !cancelled.load(std::sync::atomic::Ordering::Relaxed)
+                                {
+                                    std::thread::sleep(Duration::from_millis(50));
+                                }
+                                if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+                                    return false;
+                                }
+                                let mut current = install
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                                let done = if current.stage == update.stage {
+                                    current.done.max(update.done)
+                                } else {
+                                    update.done
+                                };
+                                *current = horizon_client::official_install::InstallProgress {
+                                    done,
+                                    ..update
+                                };
+                                true
+                            },
+                        );
+                        let _ = sender.send(result);
+                    });
+                }
+                return Ok(());
+            }
             if !self.launching {
                 self.launching = true;
                 self.error = None;
