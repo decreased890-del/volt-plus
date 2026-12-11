@@ -161,10 +161,19 @@ public class StarlingActivity extends NativeActivity {
     private volatile boolean drawn;
 
     /** Shared storage's Starling folder when the player allowed the app to use it, else null:
-     *  Volt Plus keeps the bundled game's files unified with Volt Plus's private files directory
-     *  so profiles, mods, saves, touch layouts, and skins edited in Volt Plus match the game. */
+     *  StarlingDev for Starling Dev (build_apk.py --dev) and StarlingPreview for Starling Preview
+     *  (--preview), which keep out of the release's. */
     static String sharedFolder(Context context) {
-        return null;
+        boolean allowed = Build.VERSION.SDK_INT >= 30
+                ? Environment.isExternalStorageManager()
+                : context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        == PackageManager.PERMISSION_GRANTED;
+        String id = context.getPackageName();
+        String name = id.endsWith(".dev") ? "StarlingDev"
+                : id.endsWith(".preview") ? "StarlingPreview" : "Starling";
+        return allowed
+                ? new File(Environment.getExternalStorageDirectory(), name).getPath()
+                : null;
     }
 
     public void openDiagnostics() {
@@ -764,27 +773,6 @@ public class StarlingActivity extends NativeActivity {
      * player's language: the world's mods, the launcher, the files moving); null for the default.
      */
     public void restart(String message) {
-        File openMarker = new File(getFilesDir(), "launcher-open");
-        if (openMarker.exists()) {
-            openMarker.delete();
-            try {
-                Intent back = new Intent();
-                back.setClassName(getPackageName(), "dev.horizon.android.HorizonActivity");
-                back.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP
-                        | Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(back);
-            } catch (Throwable error) {
-                android.util.Log.w("starling", "Could not return to Volt Plus launcher", error);
-            }
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    finish();
-                    overridePendingTransition(0, 0);
-                }
-            });
-            return;
-        }
         Intent again = new Intent(this, LauncherActivity.class);
         again.putExtra(LauncherActivity.AFTER, android.os.Process.myPid());
         if (message != null && !message.isEmpty()) {
@@ -868,33 +856,38 @@ public class StarlingActivity extends NativeActivity {
 
     /**
      * The system's file manager on a folder; false where none can show it. A folder of the game's
-     * opens through Volt Plus's documents provider (`HorizonDocumentsProvider`), which shows all
-     * profiles, saves, resource packs, shader packs, mods and screenshots in the Files app.
+     * opens through this app's own provider (GameFolderProvider), which shows it in shared storage
+     * and in the app's own files alike, as Horizon Android did. Another one of shared storage opens
+     * through the storage's provider. When nothing opens, the player is told where to look.
      */
     public boolean openFolder(String path) {
-        if (viewFolder(DocumentsContract.buildDocumentUri(getPackageName() + ".documents", "horizon"))) {
+        File target = new File(path);
+        String id = GameFolder.choose(getFilesDir(), sharedFolder(this)).idOf(target);
+        if (id != null
+                && viewFolder(DocumentsContract.buildDocumentUri(getPackageName() + ".documents", id))) {
             return true;
         }
-        if (path != null) {
-            String root = Environment.getExternalStorageDirectory().getPath();
-            boolean shared = path.startsWith(root + "/");
-            if (shared) {
-                String relative = path.substring(root.length() + 1);
-                Uri folder = DocumentsContract.buildDocumentUri(
-                        "com.android.externalstorage.documents", "primary:" + relative);
-                if (viewFolder(folder)) {
-                    return true;
-                }
+        String root = Environment.getExternalStorageDirectory().getPath();
+        boolean shared = path.startsWith(root + "/");
+        if (shared) {
+            String relative = path.substring(root.length() + 1);
+            Uri folder = DocumentsContract.buildDocumentUri(
+                    "com.android.externalstorage.documents", "primary:" + relative);
+            if (viewFolder(folder)) {
+                return true;
             }
         }
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                Toast.makeText(StarlingActivity.this,
-                        dev.horizon.android.R.string.open_folder_failed,
-                        Toast.LENGTH_LONG).show();
-            }
-        });
+        // A folder the Files app can't show at all (the app's own native mods) is the game's to
+        // explain: it offers the Starling folder.
+        if (id != null || shared) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    Toast.makeText(StarlingActivity.this, R.string.open_folder_failed,
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+        }
         return false;
     }
 
@@ -1000,22 +993,37 @@ public class StarlingActivity extends NativeActivity {
     }
 
     /** This APK's version (versionName), which the update prompt compares with the latest
-     * release's; reports the bundled Starling engine version for native-mod builds. */
+     * release's; null where Android does not say. */
     public String versionName() {
-        return "0.9.1";
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
+        }
     }
 
-    /** Standalone Starling self-updates are disabled inside Volt Plus: Volt Plus owns APK updates. */
+    /** Whether this is a release (signed with the release key, not debuggable): only a release
+     * can install the next one over itself. */
     public boolean releaseBuild() {
-        return false;
+        return (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)
+                == 0;
     }
 
     /**
-     * Android's package installer on an update the game downloaded to files/updates/: disabled
-     * inside Volt Plus so Volt Plus never requests REQUEST_INSTALL_PACKAGES.
+     * Android's package installer on an update the game downloaded to files/updates/: it asks the
+     * player to allow installing from Starling the first time, then to update; once installed it
+     * offers to open the game again. False where no installer takes it.
      */
     public boolean installUpdate(String name) {
-        return false;
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(UpdateProvider.uri(getPackageName(), name), UpdateProvider.TYPE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(intent);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException e) {
+            return false;
+        }
     }
 
     /** The Android Keystore key the account's tokens are sealed with; it never leaves the
@@ -1038,38 +1046,6 @@ public class StarlingActivity extends NativeActivity {
                 .setKeySize(256)
                 .build());
         return generator.generateKey();
-    }
-
-    /** Seals `secretJson` under `SECRET_KEY` and writes it to `files/accounts/secrets/<key>.sealed`
-     *  so the bundled Starling engine can renew and inspect Volt Plus's active account seamlessly. */
-    public static boolean writeSealedAccountSecret(Context context, String key, String secretJson) {
-        if (context == null || key == null || key.isEmpty() || secretJson == null) {
-            return false;
-        }
-        for (int i = 0; i < key.length(); i++) {
-            char c = key.charAt(i);
-            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) {
-                return false;
-            }
-        }
-        try {
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, secretKey());
-            byte[] iv = cipher.getIV();
-            byte[] sealed = cipher.doFinal(secretJson.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            byte[] out = new byte[1 + iv.length + sealed.length];
-            out[0] = (byte) iv.length;
-            System.arraycopy(iv, 0, out, 1, iv.length);
-            System.arraycopy(sealed, 0, out, 1 + iv.length, sealed.length);
-            File dir = new File(new File(context.getFilesDir(), "accounts"), "secrets");
-            dir.mkdirs();
-            File target = new File(dir, key + ".sealed");
-            File part = new File(dir, key + ".sealed.part");
-            java.nio.file.Files.write(part.toPath(), out);
-            return part.renameTo(target);
-        } catch (Exception e) {
-            return false;
-        }
     }
 
     /** `data` sealed with the Keystore key (AES-GCM): the IV's length, the IV, then the

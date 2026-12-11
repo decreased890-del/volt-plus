@@ -9,17 +9,19 @@ book types (through the serverbound settings packet's codec), and saving and
 loading the player's recipeBook compound (with unknown ids dropped, and a
 compound missing a list ignored). The Java oracle
 (VanillaRecipeBookOracle) drives ServerRecipeBook and its codec;
-examples/probe/recipe_book_fixture drives horizon_client::recipe_book. After each
+examples/probe/recipe_book_fixture drives sunrise_client::recipe_book. After each
 operation the count, the known and highlighted recipes, the settings and
 the saved compound are compared.
 """
 import argparse
 import json
 import random
-try:
-    from . import interaction_lab as lib
-except ImportError:
-    import interaction_lab as lib
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import interaction_lab as lib
 
 TYPES = ['CRAFTING', 'FURNACE', 'BLAST_FURNACE', 'SMOKER']
 
@@ -66,9 +68,19 @@ def main():
                     op['drop'] = rng.choice(['recipes', 'toBeDisplayed'])
                 ops.append(op)
         cases.append({'ops': ops})
+    # An empty batch, a recipe the book never had, a highlight taken back
+    # twice, and the settings of all four book types carried through a save
+    # and a load: states the random batches leave out.
+    cases.append({'ops': [{'op': 'give', 'ids': []}, {'op': 'take', 'ids': []}, {'op': 'save'}, {'op': 'load'}]})
+    cases.append({'ops': [{'op': 'take', 'ids': ids[:4]}, {'op': 'seen', 'id': ids[0]},
+                          {'op': 'seen', 'id': ids[0]}, {'op': 'save'}, {'op': 'load'}, {'op': 'seen', 'id': ids[1]}]})
+    cases.append({'ops': [{'op': 'give', 'ids': ids[:6]},
+                          *[{'op': 'set', 'type': t, 'open': o, 'filtering': f}
+                            for t in TYPES for o, f in ((True, False), (False, True))],
+                          {'op': 'save'}, {'op': 'load'}, {'op': 'save'}, {'op': 'load', 'drop': 'toBeDisplayed'}]})
     (work / 'cases.jsonl').write_text(''.join(json.dumps(c) + '\n' for c in cases))
     vanilla.run('VanillaRecipeBookOracle', work / 'cases.jsonl', work / 'native.txt')
-    lib.cargo_example('horizon-client', 'recipe_book_fixture', lib.RESOURCES, work / 'cases.jsonl', work / 'rust.txt')
+    lib.cargo_example('sunrise-client', 'recipe_book_fixture', lib.RESOURCES, work / 'cases.jsonl', work / 'rust.txt')
 
     def by_case(path):
         out, cur = [], []

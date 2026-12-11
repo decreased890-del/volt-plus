@@ -3,33 +3,32 @@ run-name: Volt Plus · ${{ github.sha }}
 
 on:
   push:
-    branches: [android, arena/e973ac10-volt-plus, arena/d4e71eda-volt-plus, arena/8ca21133-volt-plus, arena/16c8aaea-volt-plus]
+    branches: [android]
+    tags: ['v*']
     paths:
       - 'crates/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - 'rust-toolchain.toml'
+      - 'tools/ci/rust-version'
       - 'research-lock.json'
       - 'packaging/android/**'
-      - 'tools/android*.py'
-      - 'tools/fetch_starling_apk.py'
-      - 'tools/universal_apk.py'
+      - 'packaging/icons/**'
+      - 'tools/**'
       - 'mods/**'
+      - 'extras/**'
       - 'third_party/**'
       - 'wallpapers/**'
       - '.github/workflows/volt-plus.yml'
   workflow_dispatch:
     inputs:
       all_abis:
-        description: Also build ARMv7, x86 and x86_64
+        description: Also build x86 and x86_64
         type: boolean
         default: false
 
 permissions:
   contents: write
   actions: read
-  pages: write
-  id-token: write
 concurrency:
   group: volt-plus-${{ github.ref }}
   cancel-in-progress: true
@@ -37,7 +36,7 @@ concurrency:
 jobs:
   build:
     # Only trusted branches can use the permanent signing identity; never PRs.
-    if: (github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/e973ac10-volt-plus' || github.ref == 'refs/heads/arena/d4e71eda-volt-plus' || github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: (github.ref == 'refs/heads/android' || startsWith(github.ref, 'refs/tags/v')) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -45,15 +44,59 @@ jobs:
       matrix:
         abi: ${{ fromJSON(inputs.all_abis && '["arm64-v8a","armeabi-v7a","x86","x86_64"]' || '["arm64-v8a","armeabi-v7a"]') }}
     env:
-      CARGO_BUILD_JOBS: '2'
+      CARGO_BUILD_JOBS: '3'
       CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_TARGET_DIR: ${{ github.workspace }}/.local/ci-target
-      HORIZON_TELEMETRY_URL: 'off'
+      SUNRISE_TELEMETRY_URL: 'off'
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           persist-credentials: false
-      - name: Restore the CI signing identity
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Install the build-tools, platform and NDK build_apk.py pins
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)
+          fi
+          test -x "$sdkmanager"
+          yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --install \
+            "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
+      - name: Install the pinned Rust, Rust for Android and cargo-ndk
+        env:
+          ABI: ${{ matrix.abi }}
+        run: |
+          case "$ABI" in
+            arm64-v8a) target=aarch64-linux-android ;;
+            armeabi-v7a) target=armv7-linux-androideabi ;;
+            x86) target=i686-linux-android ;;
+            x86_64) target=x86_64-linux-android ;;
+          esac
+          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target "$target"
+          cargo install cargo-ndk --version 3.5.4 --locked
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: volt-plus-${{ matrix.abi }}
+          save-if: true
+      # Make room for the fast profile (fewer codegen units): swap, on the large temporary disk.
+      - name: Make room for the release build
+        run: |
+          sudo swapoff -a || true
+          where=/mnt size=20G
+          avail=$(df --output=avail -BG "$where" 2>/dev/null | tail -1 | tr -dc 0-9)
+          if [ "${avail:-0}" -lt 30 ]; then where=$RUNNER_TEMP size=10G; fi
+          sudo fallocate -l "$size" "$where/release.swap"
+          sudo chmod 600 "$where/release.swap"
+          sudo mkswap "$where/release.swap" > /dev/null
+          sudo swapon "$where/release.swap"
+          free -h
+      - name: Restore the release signing identity
         env:
           RELEASE_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -63,7 +106,6 @@ jobs:
           python3 - <<'PY'
           import base64, os
           from pathlib import Path
-          # GitHub secrets may include line breaks from copied base64 output.
           value = ''.join(os.environ.get('RELEASE_KEYSTORE', '').split())
           password = os.environ.get('RELEASE_KEYSTORE_PASSWORD', '')
           alias = os.environ.get('RELEASE_KEY_ALIAS', '')
@@ -84,495 +126,48 @@ jobs:
           path.parent.mkdir(parents=True, exist_ok=True)
           path.write_bytes(decoded)
           path.chmod(0o600)
-          # Gradle resolves a relative storeFile against packaging/android, so pass an
-          # absolute path and the credentials that belong to this keystore.
           with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as env:
-              env.write(f'HORIZON_ANDROID_KEYSTORE={path.resolve()}\n')
-              env.write(f'HORIZON_ANDROID_KEYSTORE_PASSWORD={password}\n')
-              env.write(f'HORIZON_ANDROID_KEY_ALIAS={alias}\n')
-              env.write(f'HORIZON_ANDROID_KEY_PASSWORD={key_password}\n')
+              env.write(f'SUNRISE_ANDROID_KEYSTORE={path.resolve()}\n')
+              env.write(f'SUNRISE_ANDROID_STORE_PASSWORD={password}\n')
+              env.write(f'SUNRISE_ANDROID_KEY_ALIAS={alias}\n')
+              env.write(f'SUNRISE_ANDROID_KEY_PASSWORD={key_password}\n')
           PY
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        with:
-          distribution: temurin
-          java-version: '25'
       - name: Verify signing credentials before building
         run: |
-          python3 - <<'PY'
-          import os, subprocess, tempfile, zipfile
-          from pathlib import Path
-          keytool = ['keytool', '-list', '-keystore', os.environ['HORIZON_ANDROID_KEYSTORE'],
-              '-storepass:env', 'HORIZON_ANDROID_KEYSTORE_PASSWORD']
-          def checked(command):
-              return subprocess.run(command, capture_output=True, text=True).returncode == 0
-          if not checked(keytool):
-              print('::error::Cannot open the keystore with ANDROID_KEYSTORE_PASSWORD; verify both keystore and password.')
-              raise SystemExit(1)
-          if not checked(keytool + ['-alias', os.environ['HORIZON_ANDROID_KEY_ALIAS']]):
-              print('::error::ANDROID_KEY_ALIAS was not found in the keystore.')
-              raise SystemExit(1)
-          with tempfile.TemporaryDirectory() as directory:
-              jar = Path(directory) / 'test.jar'
-              with zipfile.ZipFile(jar, 'w') as archive:
-                  archive.writestr('test.txt', 'signing test')
-              command = ['jarsigner', '-keystore', os.environ['HORIZON_ANDROID_KEYSTORE'],
-                  '-storepass:env', 'HORIZON_ANDROID_KEYSTORE_PASSWORD',
-                  '-keypass:env', 'HORIZON_ANDROID_KEY_PASSWORD', str(jar),
-                  os.environ['HORIZON_ANDROID_KEY_ALIAS']]
-              if not checked(command):
-                  print('::error::Keystore and alias are valid but signing failed; check ANDROID_KEY_PASSWORD and the key entry.')
-                  raise SystemExit(1)
-          PY
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+          keytool -list -keystore "$SUNRISE_ANDROID_KEYSTORE" -storepass:env SUNRISE_ANDROID_STORE_PASSWORD > /dev/null
+          keytool -list -keystore "$SUNRISE_ANDROID_KEYSTORE" -storepass:env SUNRISE_ANDROID_STORE_PASSWORD -alias "$SUNRISE_ANDROID_KEY_ALIAS" > /dev/null
+      - name: Build the Volt Plus APK (engine compiled from source)
+        env:
+          ABI: ${{ matrix.abi }}
+        run: python3 packaging/android/build_apk.py --abi "$ABI" --profile fast
+      - uses: actions/upload-artifact@v4
         with:
-          gradle-version: '8.14'
-      - name: Install Android toolchain
-        env:
-          ABI: ${{ matrix.abi }}
-        run: |
-          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [[ ! -x "$sdkmanager" ]]; then
-            sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)
-          fi
-          test -x "$sdkmanager"
-          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
-          rustup show
-          case "$ABI" in
-            arm64-v8a) target=aarch64-linux-android ;;
-            armeabi-v7a) target=armv7-linux-androideabi ;;
-            x86) target=i686-linux-android ;;
-            x86_64) target=x86_64-linux-android ;;
-          esac
-          rustup target add "$target"
-      - name: Compare signing identity and version with a previous APK
-        if: github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 - <<'PY'
-          import hashlib, json, os, re, subprocess, tempfile
-          from pathlib import Path
-          cert = subprocess.check_output([
-              'keytool', '-exportcert', '-keystore', os.environ['HORIZON_ANDROID_KEYSTORE'],
-              '-alias', os.environ['HORIZON_ANDROID_KEY_ALIAS'],
-              '-storepass:env', 'HORIZON_ANDROID_KEYSTORE_PASSWORD',
-          ])
-          expected = hashlib.sha256(cert).hexdigest()
-          tools = Path(os.environ['ANDROID_HOME']) / 'build-tools/35.0.0'
-          runs = json.loads(subprocess.check_output([
-              'gh', 'run', 'list', '--workflow', 'volt-plus.yml', '--status', 'success',
-              '--limit', '50', '--json', 'databaseId',
-          ], text=True))
-          with tempfile.TemporaryDirectory() as directory:
-              previous = None
-              for run in runs:
-                  result = subprocess.run([
-                      'gh', 'run', 'download', str(run['databaseId']), '--pattern',
-                      'volt-plus-*-arm64-v8a', '--dir', directory,
-                  ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                  apks = list(Path(directory).rglob('*.apk'))
-                  if result.returncode == 0 and len(apks) == 1:
-                      previous = apks[0]
-                      print(f"Comparing against successful run {run['databaseId']}", flush=True)
-                      break
-              if previous is None:
-                  raise SystemExit('No previous successful ARM64 APK artifact available for update verification')
-              output = subprocess.check_output([
-                  'java', '-jar', str(tools / 'lib/apksigner.jar'), 'verify', '--print-certs', str(previous),
-              ], text=True)
-              digests = re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]+)$', output, re.MULTILINE)
-              if len(digests) != 1 or digests[0].lower() != expected:
-                  raise SystemExit('CI release key does not match the previous APK signing certificate')
-              badging = subprocess.check_output([str(tools / 'aapt'), 'dump', 'badging', str(previous)], text=True)
-              package = re.search(r"^package: name='([^']+)' versionCode='(\d+)'", badging, re.MULTILINE)
-              next_code = 2026112100 + int(os.environ['GITHUB_RUN_NUMBER'])
-              if not package or package.group(1) != 'vp.net.voltplus' or int(package.group(2)) >= next_code:
-                  raise SystemExit('Previous APK package or version code is incompatible with this update')
-              print(f'Previous version code: {package.group(2)}; new version code: {next_code}', flush=True)
-              print(f'Release certificate SHA-256: {expected}', flush=True)
-          with open(os.environ['GITHUB_ENV'], 'a') as env:
-              env.write(f'EXPECTED_APK_CERT_SHA256={expected}\n')
-          PY
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            .local/ci-target
-            .local/android/starling-cache
-          key: android-dev-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-${{ github.sha }}
-          restore-keys: |
-            android-dev-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-
-      - name: Check public source and packaging boundaries
-        run: |
-          python3 tools/check_public_tree.py
-          python3 -m unittest discover -s tests -p 'test_android_release_audit.py'
-      - name: Prepare private engine inputs from official downloads
-        run: |
-          set -o pipefail
-          python3 tools/android_prepare.py --java-home "$JAVA_HOME" 2>&1 | tee "$RUNNER_TEMP/volt-build.log"
-      - name: Build optimized public Volt Plus APK
-        env:
-          ABI: ${{ matrix.abi }}
-        run: |
-          set -o pipefail
-          command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
-          python3 tools/android_build.py --abi "$ABI" --public --profile release \
-            --sdk "$ANDROID_HOME" --java-home "${JAVA_HOME_17_X64:-$JAVA_HOME}" --gradle "$(command -v gradle)" \
-            --ndk-version 28.2.13676358 --build-tools-version 35.0.0 \
-            --release-version-code "$((2026112100 + GITHUB_RUN_NUMBER))" 2>&1 | tee "$RUNNER_TEMP/volt-build.log"
-      - name: Verify APK signing certificate
-        if: github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus'
-        env:
-          ABI: ${{ matrix.abi }}
-        run: |
-          python3 - <<'PY'
-          import os, re, subprocess
-          from pathlib import Path
-          expected = os.environ['EXPECTED_APK_CERT_SHA256']
-          apk = Path('.local/android/apk') / os.environ['ABI'] / 'horizon-android-public.apk'
-          signer = Path(os.environ['ANDROID_HOME']) / 'build-tools/35.0.0/lib/apksigner.jar'
-          output = subprocess.check_output(['java', '-jar', str(signer), 'verify', '--verbose', '--print-certs', str(apk)], text=True)
-          print(output, flush=True)
-          digests = re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]+)$', output, re.MULTILINE)
-          if len(digests) != 1 or digests[0].lower() != expected:
-              raise SystemExit('APK signing certificate does not match the expected Volt Plus certificate')
-          PY
-      - name: Summarize compiler errors without credentials
-        if: failure()
-        run: |
-          python3 - <<'PY'
-          import os, re
-          from pathlib import Path
-          path = Path(os.environ['RUNNER_TEMP']) / 'volt-build.log'
-          if path.exists():
-              lines = path.read_text(errors='replace').splitlines()
-              # Never emit credentials, even if a tool accidentally writes one.
-              sensitive = [v for k, v in os.environ.items() if v and ('PASSWORD' in k or 'TOKEN' in k or 'KEYSTORE' in k or k.endswith('_KEY'))]
-              # Put the actual diagnostics where the run's annotations show them.
-              seen = set()
-              stripped = [re.sub(r'\x1b\[[0-9;]*m', '', line).strip() for line in lines]
-              for index, clean in enumerate(stripped):
-                  if not re.search(r'\berror\b|what went wrong|FAILURE:|execution failed for task', clean, re.I):
-                      continue
-                  # Keep the diagnostic with its file, line and help text: the annotation is
-                  # all that can be read back when the raw log is not reachable.
-                  detail = [clean]
-                  for follow in stripped[index + 1:index + 8]:
-                      if not follow:
-                          break
-                      detail.append(follow)
-                  seen.add((index, clean))
-                  for value in sensitive:
-                      for position, item in enumerate(detail):
-                          detail[position] = item.replace(value, '[redacted]')
-                  message = ('\n'.join(detail))[:3800]
-                  message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-                  print('::error::' + message)
-                  if len(seen) >= 30:
-                      break
-              for line in lines[-40:]:
-                  line = re.sub(r'\x1b\[[0-9;]*m', '', line)
-                  for value in sensitive:
-                      line = line.replace(value, '[redacted]')
-                  line = re.sub(r'[A-Za-z0-9+/]{120,}={0,2}', '[redacted]', line)
-                  line = line[:450].replace('%', '%25').replace('\r', '%0D')
-                  print('::notice::' + line)
-          PY
-      - name: Collect only audited APK and public metadata
-        env:
-          ABI: ${{ matrix.abi }}
-        run: |
-          python3 - <<'PY'
-          import hashlib, json, os, shutil
-          from pathlib import Path
-          out = Path('dist')
-          out.mkdir()
-          sha, abi = os.environ['GITHUB_SHA'], os.environ['ABI']
-          name = f'Volt-Plus.{os.environ["GITHUB_RUN_NUMBER"]}.{sha[:12]}-{abi}.apk'
-          apk = out / name
-          shutil.copyfile(Path('.local/android/apk') / abi / 'horizon-android-public.apk', apk)
-          (out / 'SHA256SUMS.txt').write_text(f'{hashlib.sha256(apk.read_bytes()).hexdigest()}  {name}\n')
-          for source, dest in [('LICENSE', 'LICENSE.txt'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')]:
-              shutil.copyfile(source, out / dest)
-          (out / 'BUILD.json').write_text(json.dumps({'commit': sha, 'abi': abi, 'profile': 'release',
-              'version': '1.1.3', 'channel': 'release',
-              'package': 'vp.net.voltplus', 'experimental': False,
-              'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'}, indent=2) + '\n')
-          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.1.3 build.\n\n'
-                  'Download the APK artifact below. In-place updates require the same application ID, signing certificate and a lower installed version code.\n')
-          PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: volt-plus-${{ github.run_number }}-${{ matrix.abi }}
-          path: dist/
+          name: voltplus-apk-${{ matrix.abi }}
+          path: target/android/voltplus-*.apk
           if-no-files-found: error
-          retention-days: 14
-      - name: Remove signing key
-        if: always()
-        run: rm -f .local/android/ci.keystore .local/android/debug.keystore
+          retention-days: 90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voltplus-symbols-${{ matrix.abi }}
+          path: target/android/lib*-symbols.so
+          if-no-files-found: ignore
+          retention-days: 90
 
-  # One APK for phones that do not know their own ABI: both architectures inside, signed
-  # with the same identity so it updates in place over either per-architecture build.
-  universal:
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
     needs: build
-    if: needs.build.result == 'success'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+      - uses: actions/download-artifact@v4
         with:
-          persist-credentials: false
-      - name: Restore the CI signing identity
-        env:
-          RELEASE_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          python3 - <<'PY'
-          import base64, os
-          from pathlib import Path
-          value = ''.join(os.environ.get('RELEASE_KEYSTORE', '').split())
-          password = os.environ.get('RELEASE_KEYSTORE_PASSWORD', '')
-          alias = os.environ.get('RELEASE_KEY_ALIAS', '')
-          key_password = os.environ.get('RELEASE_KEY_PASSWORD', '') or password
-          if not (value and password and alias):
-              raise SystemExit('Missing the release signing secrets')
-          path = Path('.local/android/ci.keystore')
-          path.parent.mkdir(parents=True, exist_ok=True)
-          path.write_bytes(base64.b64decode(value, validate=True))
-          path.chmod(0o600)
-          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as env:
-              env.write(f'HORIZON_ANDROID_KEYSTORE={path.resolve()}\n')
-              env.write(f'HORIZON_ANDROID_KEYSTORE_PASSWORD={password}\n')
-              env.write(f'HORIZON_ANDROID_KEY_ALIAS={alias}\n')
-              env.write(f'HORIZON_ANDROID_KEY_PASSWORD={key_password}\n')
-          PY
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
-        with:
-          distribution: temurin
-          java-version: '25'
-      - name: Install Android build tools
-        run: |
-          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [[ ! -x "$sdkmanager" ]]; then
-            sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)
-          fi
-          test -x "$sdkmanager"
-          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'build-tools;35.0.0'
-      - name: Download both architecture builds
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --pattern 'volt-plus-*-arm*' --dir apks --repo "$GITHUB_REPOSITORY"
-      - name: Merge them into one APK and sign it
-        run: |
-          set -o pipefail
-          arm64=$(find apks -path '*arm64-v8a*' -name '*.apk' | head -n 1)
-          armv7=$(find apks -path '*armeabi-v7a*' -name '*.apk' | head -n 1)
-          echo "arm64=$arm64"; echo "armv7=$armv7"
-          ls -l "$arm64" "$armv7"
-          test -n "$arm64" && test -n "$armv7"
-          mkdir -p dist
-          python3 tools/universal_apk.py --arm64 "$arm64" --armv7 "$armv7" \
-            --out "dist/Volt-Plus.${GITHUB_RUN_NUMBER}.${GITHUB_SHA:0:12}-universal.apk" \
-            --build-tools "$ANDROID_HOME/build-tools/35.0.0" --sign --schemes v2,v3 2>&1 | tee "$RUNNER_TEMP/universal.log"
-      - name: Verify universal APK package and signature
-        run: |
-          set -euo pipefail
-          apk=$(find dist -name '*universal.apk' -print -quit)
-          test -n "$apk"
-          tools="$ANDROID_HOME/build-tools/35.0.0"
-          "$tools/zipalign" -c -p 4 "$apk"
-          "$tools/apksigner" verify --verbose --print-certs "$apk"
-          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
-          grep -q "package: name='vp.net.voltplus'" "$RUNNER_TEMP/apk-badging.txt"
-          grep -q "versionName='1.1.3'" "$RUNNER_TEMP/apk-badging.txt"
-          grep -q "arm64-v8a" "$RUNNER_TEMP/apk-badging.txt"
-          grep -q "armeabi-v7a" "$RUNNER_TEMP/apk-badging.txt"
-          cat "$RUNNER_TEMP/apk-badging.txt"
-      - name: Say why the universal APK failed
-        if: failure()
-        run: |
-          python3 - <<'PY'
-          import os, re
-          from pathlib import Path
-          path = Path(os.environ['RUNNER_TEMP']) / 'universal.log'
-          text = path.read_text(errors='replace') if path.exists() else 'no log was written'
-          text = re.sub(r'\x1b\[[0-9;]*m', '', text)
-          sensitive = [v for k, v in os.environ.items() if v and ('PASSWORD' in k or 'TOKEN' in k or 'KEYSTORE' in k)]
-          for value in sensitive:
-              text = text.replace(value, '[redacted]')
-          message = text[-3000:].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-          print('::error::' + message)
-          PY
-      - name: Checksums, notices and summary
-        run: |
-          python3 - <<'PY'
-          import hashlib, json, os, shutil
-          from pathlib import Path
-          out = Path('dist')
-          apk = next(out.glob('*universal.apk'))
-          digest = hashlib.sha256(apk.read_bytes()).hexdigest()
-          (out / 'SHA256SUMS.txt').write_text(f'{digest}  {apk.name}\n')
-          for source, dest in [('LICENSE', 'LICENSE.txt'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')]:
-              shutil.copyfile(source, out / dest)
-          (out / 'BUILD.json').write_text(json.dumps({
-              'commit': os.environ['GITHUB_SHA'], 'abi': 'universal', 'profile': 'release',
-              'version': '1.1.3', 'channel': 'release',
-              'package': 'vp.net.voltplus', 'experimental': False,
-              'sha256': digest,
-              'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}',
-          }, indent=2) + '\n')
-          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              summary.write(f'### Volt Plus APK: universal\n\n`{apk.name}` — {apk.stat().st_size:,} bytes\n\n'
-                            f'SHA-256: `{digest}`\n\nRuns on both arm64-v8a and armeabi-v7a devices.\n')
-          print(f'{apk.name} {apk.stat().st_size} bytes {digest}')
-          PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: volt-plus-${{ github.run_number }}-universal
-          path: dist/
-          if-no-files-found: error
-          retention-days: 14
-      - name: Remove signing key
-        if: always()
-        run: rm -f .local/android/ci.keystore .local/android/debug.keystore
-
-  install-check:
-    needs: [build, universal]
-    if: needs.build.result == 'success' && needs.universal.result == 'success'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - name: Download release APKs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" --pattern 'volt-plus-*' --dir apks --repo "$GITHUB_REPOSITORY"
-      - name: Enable emulator acceleration
-        run: |
-          if [ -e /dev/kvm ]; then sudo chmod a+rw /dev/kvm; fi
-      - name: Verify clean install and signed upgrade
-        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
-        with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          disable-animations: true
-          script: adb install "$(find apks -name '*arm64-v8a.apk' -print -quit)" && adb install -r "$(find apks -name '*universal.apk' -print -quit)" && adb shell pm path vp.net.voltplus
-
-  publish-release:
-    needs: [build, universal, install-check]
-    if: needs.build.result == 'success' && needs.universal.result == 'success' && needs.install-check.result == 'success'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
-        with:
-          persist-credentials: false
-      - name: Download signed Release APKs
+          pattern: voltplus-apk-*
+          path: dist
+      - name: Publish the release APK(s)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download "$GITHUB_RUN_ID" --pattern 'volt-plus-*' --dir apks --repo "$GITHUB_REPOSITORY"
-      - name: Prepare Release 1.0 assets and checksums
-        run: |
-          python3 - <<'PY'
-          import hashlib, os, shutil
-          from pathlib import Path
-
-          out = Path('release-assets')
-          out.mkdir(parents=True, exist_ok=True)
-          mapping = {
-              'arm64-v8a': 'Volt-Plus-arm64-v8a.apk',
-              'armeabi-v7a': 'Volt-Plus-armeabi-v7a.apk',
-              'universal': 'Volt-Plus-universal.apk',
-          }
-          sums = []
-          for needle, target in mapping.items():
-              matches = [p for p in Path('apks').rglob('*.apk') if needle in p.name]
-              if len(matches) != 1:
-                  raise SystemExit(f'Expected 1 APK for {needle}, found {matches}')
-              dest = out / target
-              shutil.copyfile(matches[0], dest)
-              digest = hashlib.sha256(dest.read_bytes()).hexdigest()
-              sums.append(f'{digest}  {target}')
-          (out / 'SHA256SUMS.txt').write_text('\n'.join(sums) + '\n', encoding='utf-8')
-          shutil.copyfile('LICENSE', out / 'LICENSE.txt')
-          shutil.copyfile('THIRD_PARTY_NOTICES.md', out / 'THIRD_PARTY_NOTICES.md')
-
-          notes = "\n".join([
-              "## Volt Launcher Plus 1.1.3",
-              "",
-              "Official signed Android Release (`vp.net.voltplus`) for **Minecraft: Java Edition 26.3**.",
-              "",
-              "### Downloads",
-              "- **`Volt-Plus-arm64-v8a.apk`** — Recommended for modern 64-bit Android devices",
-              "- **`Volt-Plus-armeabi-v7a.apk`** — For 32-bit ARM Android devices",
-              "- **`Volt-Plus-universal.apk`** — All-in-one installer bundling both ARM64 and ARMv7",
-              "",
-              "### Installation",
-              "- Signed release APKs for 64-bit ARM, 32-bit ARM, and both architectures in one universal APK.",
-              "- The release pipeline checks clean installation and a signed update on an Android emulator.",
-              "- An existing installation can only be updated when the package and signing certificate match; back up worlds before removing any installation.",
-              "",
-              "### SHA-256 Checksums",
-              "```",
-              *sums,
-              "```",
-          ])
-          Path('release-notes.md').write_text(notes + '\n', encoding='utf-8')
-          PY
-      - name: Publish GitHub Release v1.1.3
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view v1.1.3 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            if [ "$GITHUB_REF" = 'refs/heads/arena/d8a7f449-volt-plus' ]; then
-              echo '::error::Release v1.1.3 already exists; refusing to overwrite it.'
-              exit 1
-            fi
-            gh release upload v1.1.3 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
-            gh release edit v1.1.3 \
-              --latest \
-              --title "Volt Launcher Plus 1.1.3" \
-              --notes-file release-notes.md \
-              --draft=false \
-              --prerelease=false \
-              --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create v1.1.3 release-assets/* \
-              --target "$GITHUB_SHA" \
-              --latest \
-              --title "Volt Launcher Plus 1.1.3" \
-              --notes-file release-notes.md \
-              --repo "$GITHUB_REPOSITORY"
-          fi
-
-  deploy-website:
-    needs: [build, universal, publish-release]
-    if: github.ref != 'refs/heads/arena/d8a7f449-volt-plus' && needs.build.result == 'success' && needs.universal.result == 'success' && needs.publish-release.result == 'success'
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
-        with:
-          persist-credentials: false
-      - name: Build GitHub Pages site with all 3 fresh APKs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 tools/build_pages_site.py --repo "${{ github.repository }}" --run-id "${{ github.run_id }}"
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: '_site'
-      - name: Wait for artifact registration
-        run: sleep 5
-      - name: Deploy updated APKs to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          tag="${GITHUB_REF#refs/tags/}"
+          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --title "Volt Launcher Plus ${tag#v}" --generate-notes
+          find dist -name 'voltplus-*.apk' -print0 | xargs -0 gh release upload "$tag" --clobber

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare Horizon's ParticleEngine with the pinned client's ParticleProviders:
+"""Compare Sunrise's ParticleEngine with the pinned client's ParticleProviders:
 every supported particle type is built through its real registered provider
 (real ParticleResources, sprite sets bound to stand-in sprites named after the
 vanilla particles/*.json textures) in a stand-in ClientLevel (air, optionally a
@@ -15,14 +15,16 @@ import random
 import struct
 import subprocess
 
-try:
-    from . import lab, oracle_harness as harness, test_rust_parity as base, test_model_baking_parity as baking
-except ImportError:
-    import lab, oracle_harness as harness, test_rust_parity as base, test_model_baking_parity as baking
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab, oracle_harness as harness, test_rust_parity as base, test_model_baking_parity as baking
 
 STONE = 1  # Block.stateById(1) in 26.3
 
-# Types Horizon implements, with the options each is built with.
+# Types Sunrise implements, with the options each is built with.
 SIMPLE = """angry_villager ash bubble bubble_column_up bubble_pop campfire_cosy_smoke campfire_signal_smoke
 cherry_leaves cloud composter crimson_spore crit current_down damage_indicator dolphin dripping_dripstone_lava
 dripping_dripstone_water dripping_honey dripping_lava dripping_obsidian_tear dripping_water egg_crack enchant
@@ -57,6 +59,10 @@ def options(kind, rng):
         return dict(item=rng.choice(['minecraft:apple', 'minecraft:cooked_beef', 'minecraft:egg']))
     if kind == 'dragon_breath':
         return dict(scale=rng.choice([1.0, 0.25]))
+    if kind in ('geyser', 'geyser_plume'):
+        return dict(water_blocks=rng.choice([1, 2, 3, 5, 8]))
+    if kind in ('geyser_base', 'geyser_poof'):
+        return dict(water_blocks=rng.choice([1, 2, 3, 5, 8]), burst_impulse_base=rng.choice([0.0, 0.25, 0.5, 1.0]))
     if kind == 'sculk_charge':
         return dict(scale=rng.choice([0.0, 1.5707964, 3.1415927]))
     if kind == 'shriek':
@@ -81,6 +87,21 @@ def cases(rng):
     # In still water (sources from y 64 to 67): the bubbles rise until they leave it.
     for kind in ['sulfur_bubbles', 'bubble', 'bubble_column_up']:
         for (pos, floor) in [([0.3125, 64.046875, -0.40625], True), ([-5.75, 66.59375, 3.125], False)]:
+            for vel in velocities:
+                yield dict(type=kind, options={}, pos=pos, vel=vel, floor=floor, water=True,
+                           seed=rng.randrange(-2**63, 2**63), ticks=80)
+    # The sulfur geyser and the noxious gas around it: the types whose options carry a water
+    # column (and, on the base and the poof, the burst impulse), the gas the cloud keeps
+    # spawning, and the plume that rises `water_blocks` blocks high.
+    for kind in ['noxious_gas', 'noxious_gas_cloud', 'geyser', 'geyser_plume', 'geyser_base', 'geyser_poof']:
+        for (pos, floor) in starts:
+            for vel in velocities:
+                yield dict(type=kind, options=options(kind, rng), pos=pos, vel=vel, floor=floor,
+                           seed=rng.randrange(-2**63, 2**63), ticks=80)
+    # In still water: the cloud spawns gas where PotentSulfurBlockEntity.canBeReachedByNoxiousGas
+    # finds a water source under the spawn point, drawing the level random for each attempt.
+    for kind in ['noxious_gas', 'noxious_gas_cloud']:
+        for (pos, floor) in [([0.3125, 65.046875, -0.40625], True), ([-5.75, 66.59375, 3.125], False)]:
             for vel in velocities:
                 yield dict(type=kind, options={}, pos=pos, vel=vel, floor=floor, water=True,
                            seed=rng.randrange(-2**63, 2**63), ticks=80)
@@ -110,14 +131,6 @@ def decode(token):
     return token
 
 
-# Particles whose tick calls Math.cos/sin/pow. On x86-64 HotSpot's intrinsics
-# (Intel's libm) round a fraction of a percent of arguments a unit apart from
-# the platform libm horizon_core::jmath uses, so their motion is compared to
-# 1e-12 relative error; everything else about them, and every other type, exactly.
-LIBM = {'cherry_leaves', 'pale_oak_leaves', 'tinted_leaves', 'red_poplar_leaves', 'orange_poplar_leaves',
-        'yellow_poplar_leaves'}
-
-
 def sections(path):
     out, name = {}, None
     for line in path.read_text(encoding='utf-8', errors='replace').splitlines():
@@ -129,43 +142,16 @@ def sections(path):
     return out
 
 
-def close(a, b):
-    ta, tb = a.split(), b.split()
-    if len(ta) != len(tb):
-        return False
-    for x, y in zip(ta, tb):
-        if x == y:
-            continue
-        if len(x) != 16 or len(y) != 16:
-            return False
-        try:
-            fx, fy = (struct.unpack('>d', bytes.fromhex(t))[0] for t in (x, y))
-        except ValueError:
-            return False
-        if not abs(fx - fy) <= 1e-12 * max(1.0, abs(fx)):
-            return False
-    return True
-
-
-def tolerated(build, cases_path):
-    """Lines of LIBM cases that differ only within the libm tolerance, or None."""
-    rows = cases_path.read_text().splitlines()
-    left, right = sections(build / 'client.txt'), sections(build / 'rust.txt')
-    if left.keys() != right.keys():
-        return None
-    count = 0
-    for name in left:
-        a, b = left[name], right[name]
-        if a == b:
-            continue
-        if json.loads(rows[name])['type'] not in LIBM or len(a) != len(b):
-            return None
-        for x, y in zip(a, b):
-            if x != y:
-                if not close(x, y):
-                    return None
-                count += 1
-    return count
+def ulp_note(a, b):
+    """How far apart the first differing hex float tokens of two lines are, in ULPs."""
+    for x, y in zip(a.split(), b.split()):
+        if x != y and len(x) == len(y) and len(x) in (8, 16):
+            try:
+                width = 4 * len(x)
+                return f' ({lab.ulps(int(x, 16), int(y, 16), width)} ulp at {decode(x)} vs {decode(y)})'
+            except ValueError:
+                return ''
+    return ''
 
 
 def explain(build, cases_path):
@@ -181,7 +167,8 @@ def explain(build, cases_path):
                 a, b = left[name], right.get(name, [])
                 diff = next(((x, y) for x, y in zip(a, b) if x != y), (f'<{len(a)} lines>', f'<{len(b)} lines>'))
                 pretty = [' '.join(decode(t) for t in s.split()) for s in diff]
-                report += f'\n  case {name} {rows[name][:160]}\n    vanilla: {pretty[0]}\n    rust:    {pretty[1]}'
+                report += (f'\n  case {name} {rows[name][:160]}\n    vanilla: {pretty[0]}\n    rust:    {pretty[1]}'
+                           + ulp_note(*diff))
     return f'\n{count} differing cases by type: {kinds}' + report
 
 
@@ -195,9 +182,9 @@ def main():
     report.unlink(missing_ok=True)
     sources = [lab.ROOT / p for p in [
         'tools/test_particle_providers_parity.py', 'tools/oracle_harness.py', 'tools/test_rust_parity.py', 'tools/lab.py',
-        f'mods/horizon/src/test/java/dev/horizonlab/parity/{oracle}.java', 'Cargo.toml', 'Cargo.lock',
-        'crates/horizon-client/Cargo.toml', 'crates/horizon-client-render/src/particles.rs',
-        f'crates/horizon-client/examples/probe/{probe}.rs', 'crates/horizon-core/src/random.rs']]
+        f'mods/sunrise/src/test/java/dev/sunriselab/parity/{oracle}.java', 'Cargo.toml', 'Cargo.lock',
+        'crates/sunrise-client/Cargo.toml', 'crates/sunrise-client-render/src/particles.rs',
+        f'crates/sunrise-client/examples/probe/{probe}.rs', 'crates/sunrise-core/src/random.rs']]
     tested = base.source_hashes(sources)
     cases_path, units = make_cases(build)
     classes, dependencies, _ = harness.compile_oracle(build, oracle, jars, libraries, lock['minecraft']['java_major'])
@@ -205,29 +192,26 @@ def main():
     # The oracle runs first: the probe replays the particle seeds it recovered.
     harness.java_run(build, classes, dependencies, oracle, [cases_path, build / 'client.txt'], 'client')
     harness.run_logged([*command, cases_path, build / 'client.txt', build / 'rust.txt'], build, 'rust')
-    tolerance = 0
     try:
         matched = base.compare(build / 'client.txt', build / 'rust.txt')
     except AssertionError as error:
-        tolerance = tolerated(build, cases_path)
-        if tolerance is None:
-            raise AssertionError(str(error) + explain(build, cases_path)) from None
-        matched = sum(len(v) + 1 for v in sections(build / 'client.txt').values())
+        raise AssertionError(str(error) + explain(build, cases_path)) from None
     base.ensure_sources_unchanged(sources, tested)
     lab.write_json(report, dict(
         schema=1, minecraft=lock['minecraft']['version'], platform=platform.platform(),
         rustc=subprocess.check_output(['rustc', '--version'], text=True).strip(), units=units,
         sources_sha256=tested, input_sha256=lab.digest(cases_path, 'sha256'),
         client_jar_sha256=lab.digest(jars['client'], 'sha256'), matched_output_lines=matched,
-        output_sha256=lab.digest(build / 'rust.txt', 'sha256'), libm_tolerated_lines=tolerance,
-        scope=('Real ParticleResources providers for every type Horizon implements, ticked in an air level with an optional '
+        output_sha256=lab.digest(build / 'rust.txt', 'sha256'),
+        scope=('Real ParticleResources providers for every type Sunrise implements, ticked in an air level with an optional '
                'stone floor and, for the bubbles, still water: construction (provider, level, SpellParticle and particle-local random draws), per-tick '
                'position, previous position, motion, age, lifetime, removal, onGround, quad size at partial 0 and 0.5, '
                'colour, alpha, roll, sprite, UVs and light at partial 0.5 (unloaded chunk), and the particles and sounds '
-               'requested from the level. Flowing fluids, block light, render layers/facing and the ParticleEngine group limits '
+               'requested from the level. The geyser eruption throws its base, plume and poof from the water column it '
+               'carries and the plume rises that many blocks; the noxious gas cloud asks the still water for each gas it '
+               'spawns. Flowing fluids, block light, render layers/facing and the ParticleEngine group limits '
                'are not exercised.')))
-    print(f'{units:,} particle cases match the pinned client ({matched:,} output lines, {tolerance} within '
-          f'the libm tolerance): {report}', flush=True)
+    print(f'{units:,} particle cases match the pinned client bit for bit ({matched:,} output lines): {report}', flush=True)
 
 
 if __name__ == '__main__':

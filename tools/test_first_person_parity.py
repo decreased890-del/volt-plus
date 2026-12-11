@@ -12,10 +12,12 @@ import json
 import random
 import struct
 
-try:
-    from . import lab, oracle_harness as harness
-except ImportError:
-    import lab, oracle_harness as harness
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab, oracle_harness as harness
 
 
 def f32(v):
@@ -61,6 +63,14 @@ def block_hit(pos, face=1):
 
 def scenarios():
     stone = {TARGETS[0]: 'minecraft:stone', TARGETS[1]: 'minecraft:dirt', TARGETS[2]: 'minecraft:glass'}
+    # Busy hands reject new attacks and uses, then recover when paddling stops.
+    # Keep held mining separate: continueAttack is a distinct vanilla path.
+    for creative in (False, True):
+        for hit in [('miss',), ('entity', True), block_hit(TARGETS[0])]:
+            uses = dict(entity='success', block='success', item='success')
+            steps = [step(hit, ac=1, uc=1, busy=True, uses=uses)] * 8
+            steps += [step()] * 5 + [step(hit, ac=1, uc=1, uses=uses)]
+            yield case(steps, creative, ['minecraft:dirt', 64], blocks=stone)
     # Consecutive instant survival breaks have no destroy delay. Cover both
     # zero hardness and a shovel with haste reaching one-tick destroy progress.
     for block, main, haste in [('minecraft:short_grass', None, None),
@@ -192,9 +202,9 @@ def main():
              'turn the player: the real LocalPlayer.applyInput moves xBob and yBob, the hands\' lag behind the view.')
     harness.differential(
         'rust-first-person-parity', 'VanillaFirstPersonOracle', 'first_person_probe', make_cases, scope,
-        sources=[lab.ROOT / 'crates/horizon-client/src/first_person.rs', lab.ROOT / 'crates/horizon-client/src/attack_strength.rs',
-                 lab.ROOT / 'crates/horizon-client-render/src/camera.rs',
-                 lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity/ParityData.java'])
+        sources=[lab.ROOT / 'crates/sunrise-client/src/first_person.rs', lab.ROOT / 'crates/sunrise-sim/src/attack_strength.rs',
+                 lab.ROOT / 'crates/sunrise-client-render/src/camera.rs',
+                 lab.ROOT / 'mods/sunrise/src/test/java/dev/sunriselab/parity/ParityData.java'])
 
 
 if __name__ == '__main__':

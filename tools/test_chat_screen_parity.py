@@ -9,7 +9,7 @@ and clicks (on the suggestion list, on the input). The Java oracle
 (VanillaChatScreenOracle) drives a real ChatScreen, whose CommandSuggestions
 parse with vanilla's client command tree and ask the server's dispatcher
 for the suggestions a node leaves to it; examples/probe/chat_screen_fixture runs
-horizon_client::chat::ChatScreen on Horizon's dispatcher. After the actions
+sunrise_client::chat::ChatScreen on Sunrise's dispatcher. After the actions
 the input's value, cursor, selection and scroll and the screen's GUI calls
 (the input background, the EditBox with its argument colouring, cursor,
 selection and suggestion text, then the suggestion list or the usage lines)
@@ -24,15 +24,13 @@ import random
 import subprocess
 import sys
 
-try:
-    from . import interaction_lab as lib, lab, test_rust_parity as base, test_model_baking_parity as baking
-except ImportError:
-    import interaction_lab as lib
-    import lab
-    import test_rust_parity as base
-    import test_model_baking_parity as baking
+from pathlib import Path
 
-PARITY = lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity'
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import interaction_lab as lib, lab, test_rust_parity as base, test_model_baking_parity as baking
+
+PARITY = lab.ROOT / 'mods/sunrise/src/test/java/dev/sunriselab/parity'
 TEXTS = ['/give @p minecraft:dia', '/tp ', '/gamemode cr', 'hello world', '/effect give @s ', '/execute as @a run ',
          '/time set da', '/xyz', '/give Steve stone 64 extra', '/tell Al', '/scoreboard objectives add k dummy',
          '/summon minecraft:zom', '/setblock ~ ~1 ~ minecraft:oak_stairs[facing=', '/team join r', '/kill @e[type=',
@@ -79,6 +77,48 @@ def cases(count):
                         'chatOnly': True, 'opacity': 0.5, 'mouse': [0, 0], 'blink': 0,
                         'actions': [{'type': 'type', 'text': text}]
                                    + [{'type': 'key', 'key': key} for key in keys]})
+    # The box holds 256 characters: a longer paste is cut there, in the middle
+    # of a selection the room left by the selection is kept, and once full no
+    # key adds anything.
+    for text, keys in [('a' * 300, ['end', 'backspace']),
+                       ('b' * 255 + 'cdefghij', ['left', 'left', 'ctrl+a', 'delete', 'down']),
+                       ('c' * 256, ['home', 'delete', 'right', 'end', 'backspace']),
+                       ('/' + 'd' * 300, ['end', 'ctrl+backspace', 'tab'])]:
+        out.append({'width': 320, 'height': 240, 'initial': '', 'history': [], 'autoSuggest': True,
+                    'chatOnly': True, 'opacity': 0.5, 'mouse': [0, 0], 'blink': 0,
+                    'actions': [{'type': 'type', 'text': text}]
+                               + [{'type': 'key', 'key': key} for key in keys]})
+    # Characters the box never takes (the section sign, DEL, control codes)
+    # beside ones it does, and a value that already holds a `§`: the box draws
+    # its value as the literal component vanilla builds from it, so the code
+    # is a character on the screen, not a format.
+    for text in ['ab\u00a7cd\u007f' + 'e\u0001f\u001fg\u00c9h', '\u00a7', 'x' * 250 + '\u00a7y' * 20]:
+        out.append({'width': 427, 'height': 240, 'initial': '\u00a7z', 'history': [], 'autoSuggest': False,
+                    'chatOnly': False, 'opacity': 1.0, 'mouse': [10, 30], 'blink': 400,
+                    'actions': [{'type': 'type', 'text': text}, {'type': 'key', 'key': 'left'}]})
+    # A command typed with a colour code in it, as a command block's editor
+    # opens with: the code is drawn, the text after it keeps its own colour.
+    for initial in ['/say \u00a7chello', '/tellraw @a {"text":"\u00a7lbold"}', '\u00a7']:
+        out.append({'width': 640, 'height': 360, 'initial': initial, 'history': [], 'autoSuggest': True,
+                    'chatOnly': True, 'opacity': 0.5, 'mouse': [0, 0], 'blink': 0,
+                    'actions': [{'type': 'key', 'key': 'left'}, {'type': 'key', 'key': 'left'},
+                                {'type': 'key', 'key': 'end'}]})
+    # A long value with codes in it, past the box's width: the box scrolls to
+    # the cursor and the drawn window keeps the codes it contains.
+    for keys in ([], ['home'], ['end'], ['shift+home'], ['ctrl+a'], ['home', 'shift+end']):
+        out.append({'width': 320, 'height': 240, 'initial': '\u00a7a' + 'x' * 100 + '\u00a7b' + 'y' * 100,
+                    'history': [], 'autoSuggest': True, 'chatOnly': True, 'opacity': 0.5, 'mouse': [0, 0],
+                    'blink': 0, 'actions': [{'type': 'key', 'key': 'end'}]
+                                            + [{'type': 'key', 'key': key} for key in keys]})
+    # A history entry longer than the box is recalled cut to its length, and
+    # the draft typed before going back through the history is not lost when
+    # the history is walked forward again.
+    out.append({'width': 640, 'height': 360, 'initial': '', 'history': ['h' * 300, '/time set day'],
+                'autoSuggest': True, 'chatOnly': True, 'opacity': 0.5, 'blink': 0,
+                'mouse': [0, 0],
+                'actions': [{'type': 'type', 'text': 'draft'}, {'type': 'key', 'key': 'up'},
+                            {'type': 'key', 'key': 'up'}, {'type': 'key', 'key': 'home'},
+                            {'type': 'key', 'key': 'down'}, {'type': 'key', 'key': 'down'}]})
     return out
 
 
@@ -104,9 +144,9 @@ def main():
          *(PARITY / f'{n}.java' for n in ('ParityData', 'ParityFont', 'VanillaPackScreenOracle', 'VanillaCommandParseOracle',
                                           'VanillaChatScreenOracle'))], 'compile-java')
     java = ['java', '-Xmx2G', '-cp', str(classes) + os.pathsep + dependencies]
-    run([*java, 'dev.horizonlab.parity.VanillaCommandParseOracle', 'registries', build], 'registries')
-    run([*java, 'dev.horizonlab.parity.VanillaChatScreenOracle', inputs, build / 'vanilla.jsonl'], 'vanilla')
-    lib.cargo_example('horizon-client', 'chat_screen_fixture', lib.RESOURCES, build / 'registries.json', inputs, build / 'rust.jsonl')
+    run([*java, 'dev.sunriselab.parity.VanillaCommandParseOracle', 'registries', build], 'registries')
+    run([*java, 'dev.sunriselab.parity.VanillaChatScreenOracle', inputs, build / 'vanilla.jsonl'], 'vanilla')
+    lib.cargo_example('sunrise-client', 'chat_screen_fixture', lib.RESOURCES, build / 'registries.json', inputs, build / 'rust.jsonl')
     vanilla = [json.loads(l) for l in (build / 'vanilla.jsonl').read_text().splitlines()]
     rust = [json.loads(l) for l in (build / 'rust.jsonl').read_text().splitlines()]
     assert len(vanilla) == len(rust) == len(chosen), (len(vanilla), len(rust), len(chosen))
@@ -118,12 +158,12 @@ def main():
         print('MISMATCH', json.dumps({k: c[k] for k in c if k != 'history'})[:1500])
         for k in ('closed', 'value', 'cursor', 'highlight', 'display'):
             if v.get(k) != r.get(k):
-                print(f'   {k}: vanilla {v.get(k)!r} | horizon {r.get(k)!r}')
+                print(f'   {k}: vanilla {v.get(k)!r} | sunrise {r.get(k)!r}')
         a, b = v.get('draws', []), r.get('draws', [])
         i = next((i for i in range(max(len(a), len(b))) if i >= len(a) or i >= len(b) or a[i] != b[i]), None)
         if i is not None:
             print(f'   call {i}: vanilla {json.dumps(a[i]) if i < len(a) else None}')
-            print(f'   call {i}: horizon {json.dumps(b[i]) if i < len(b) else None}')
+            print(f'   call {i}: sunrise {json.dumps(b[i]) if i < len(b) else None}')
     print(f'{len(chosen) - len(bad) - len(errors)}/{len(chosen)} chat screens match; {len(errors)} oracle errors')
     if bad or errors:
         sys.exit(1)

@@ -5,11 +5,13 @@
     pr_labels.py create [--apply]          creates the kind and area labels the repository lacks
     pr_labels.py backfill [--apply]        labels the open pull requests once; prints what it would do without --apply
 
-Kind: the box ticked in the template's "Kind" list. One label, added only when the pull request has no kind label yet;
-unticking the box that set it and ticking another swaps them. A label someone set by hand is never removed.
+Kind: the box ticked in the template's "Kind" list, else the title's `kind(area): ` prefix (`fix` and `feat` count as
+`bug` and `feature`). One label, added only when the pull request has no kind label yet; unticking the box (or
+changing the title's kind) that set it swaps them. A ticked box wins over the title. A label someone set by hand is
+never removed.
 `feature` keeps its release meaning (listed under New, docs/release-flow.md).
-Areas: from the paths the pull request changes (docs/architecture.md), at most 3, each with a tenth of the changed
-lines or more. Added, never removed.
+Areas: the area labels the title names (`perf(chunks,rendering): ...`), then the paths the pull request changes
+(docs/architecture.md), at most 3, each with a tenth of the changed lines or more. Added, never removed.
 
 The workflow runs on `pull_request_target` from main: this script reads the event file and the API's list of changed
 files, never a pull request's code.
@@ -28,56 +30,72 @@ KINDS = [
     ("bug", "bug", "Something isn't working"),
     ("perf", "perf", "Kind: faster, or less memory"),
     ("feature", "feature", "A new feature: listed under New in the release notes (Kira pings for it)"),
-    ("extra", "extra", "Kind: Horizon-only, off by default"),
+    ("extra", "extra", "Kind: Sunrise-only, off by default"),
     ("tooling", "tooling", "Kind: tools, CI, tests, harnesses"),
     ("docs", "documentation", "Improvements or additions to documentation"),
 ]
 KIND_LABELS = {label for _, label, _ in KINDS}
 
-_G = r"crates/horizon-client(?:-render|-core|-input)?/src/"  # the client's crates
-_GAME = _G + r"(?:game/)?"
+_G = r"crates/(?:sunrise-client(?:-render|-core|-input|-gameplay)?|sunrise-gameplay(?:-common)?)/src/"
+_GAME = _G + r"(?:(?:cut_layout/)?game/(?:[^/]+/)?)?"
+_SIDE = r"(?:_(?:common|server|client))?"
 # Area: (label, description, the paths). First match wins for each file.
 AREAS = [
-    ("launcher", "Changes the launcher", r"^launcher/"),
     ("mods", "Area: mods, mod SDK, modpack porting",
-     r"^crates/(?:horizon-mod|cargo-horizon-mod|horizon-port-pack)|" + _GAME
-     + r"(?:mods|mod_content|mod_list|native_\w+)\.rs$|^docs/(?:mods|native-mods|modpacks)"),
-    ("worldgen", "Area: world generation", r"^crates/horizon-world/src/worldgen/|/vanillagen\.rs$"),
+     r"^crates/(?:sunrise-mod|cargo-sunrise-mod|sunrise-port-pack)|" + _GAME
+     + r"(?:native_hooks/|(?:mods|mod_content|mod_list|native_\w+)" + _SIDE + r"\.rs$)|^docs/(?:mods|native-mods|modpacks)"),
+    ("worldgen", "Area: world generation", r"^crates/sunrise-world/src/worldgen/|/vanillagen\.rs$"),
     ("mobs", "Area: mobs, their AI, spawning and models",
      r"/mobs/|/mobs\.rs$|" + _GAME + r"(?:creatures|natural_spawning|spawners?|dragon|wither|villagers|piglins|golems"
-     r"|raids|llamas|wardens?)\.rs$"),
+     r"|raids|llamas|wardens?)" + _SIDE + r"\.rs$"),
     ("rendering", "Area: the renderer, shaders, models, particles",
-     r"\.wgsl$|/gfx(?:\.rs$|/)|/mesher(?:\.rs$|/)|/lod(?:\.rs$|/)|^crates/(?:horizon-shader|horizon-assets|horizon-hdr)|"
+     r"\.wgsl$|/gfx(?:\.rs$|/)|/mesher(?:\.rs$|/)|/lod(?:\.rs$|/)|^crates/(?:sunrise-shader|sunrise-assets|sunrise-hdr)|"
      + _GAME + r"(?:particles|block_entity_render|item_render|fog|clouds|camera|first_person|render_tick|item_draw"
-     r"|sprites|atlas_sources|mipmap|model_library)\.rs$"),
+     r"|sprites|atlas_sources|mipmap|model_library)" + _SIDE + r"\.rs$"),
     ("server", "Area: dedicated and integrated server, hosting",
-     r"^crates/horizon-server|/dedicated(?:\.rs$|/)|" + _GAME + r"(?:integrated|levels|server_travel)\.rs$"
+     r"^crates/sunrise-server|/dedicated(?:\.rs$|/)|" + _GAME + r"(?:integrated|levels|server_travel)" + _SIDE + r"\.rs$"
      r"|^docs/hosting"),
     ("multiplayer", "Area: protocol, LAN, multiplayer client, friends",
-     r"^crates/(?:horizon-protocol|horizon-friends|horizon-relay)/|/lan/|" + _GAME + r"(?:lan\w*|remote\w*|net)\.rs$"),
+     r"^crates/(?:sunrise-protocol|sunrise-friends|sunrise-relay)/|/lan/|" + _GAME + r"(?:lan\w*|remote\w*|net)" + _SIDE + r"\.rs$"),
     ("saves", "Area: saving and loading worlds",
-     r"^crates/horizon-world/src/(?:region|nbt)\.rs$|/datafix/|" + _GAME
-     + r"(?:save|saving|persist|entity_nbt|block_entity_nbt)\.rs$"),
+     r"^crates/sunrise-world/src/(?:region|nbt)\.rs$|/datafix/|" + _GAME
+     + r"(?:save|saving|persist|entity_nbt|block_entity_nbt)" + _SIDE + r"\.rs$"),
     ("commands", "Area: commands and functions",
-     r"^crates/horizon-command/|/commands(?:\.rs$|/)|" + _GAME + r"(?:scoreboard_cmd|data_cmd|functions"
-     r"|command_blocks)\.rs$"),
+     r"^crates/sunrise-command/|/commands(?:\.rs$|/)|" + _GAME + r"(?:scoreboard_cmd|data_cmd|functions"
+     r"|command_blocks)" + _SIDE + r"\.rs$"),
     ("audio", "Area: sound and music",
-     _GAME + r"(?:audio|sound_\w+|music|ambience|subtitle_hud)\.rs$"),
+     _GAME + r"(?:audio|sound_\w+|music|ambience|subtitle_hud)" + _SIDE + r"\.rs$"),
     ("chunks", "Area: chunk streaming, light, sections, tickets",
      _GAME + r"(?:streaming|chunk|chunk_map|light|world|world_loading|ticket_levels|section\w*|\w+_sections"
-     r"|tick_chunk_membership)\.rs$|^crates/horizon-core/src/paletted"),
+     r"|tick_chunk_membership)" + _SIDE + r"\.rs$|^crates/sunrise-core/src/paletted"),
     ("blocks", "Area: blocks, items, redstone, block entities",
-     r"^crates/horizon-world/src/level/|^crates/horizon-items/|" + _GAME + r"(?:dispenser|machines|moving_pistons"
-     r"|block_entity_ticks|hand|consume|potions|crossbow|trident|fishing|shield|stations|crafting|menu)\.rs$"),
+     r"^crates/sunrise-world/src/level/|^crates/sunrise-items/|" + _GAME + r"(?:dispenser|machines|moving_pistons"
+     r"|block_entity_ticks|hand|consume|potions|crossbow|trident|fishing|shield|stations|crafting|menu)" + _SIDE + r"\.rs$"),
     ("ui", "Area: screens, menus, HUD, chat",
-     r"^crates/horizon-theme/|/title(?:\.rs$|/)|" + _GAME + r"(?:\w+_ui|\w+_screen|screens|screen_draw|ui|hud\w*"
-     r"|chat|tab_list|startup_menu|options|sign_edit|books|containers)\.rs$"),
-    ("website", "Area: what playhorizon.dev reads from this repository",
-     r"^docs/api/|^roadmap/|^README\.md$|^launcher/links\.json$"),
+     r"^crates/sunrise-theme/|/title(?:\.rs$|/)|" + _GAME + r"(?:\w+_ui|\w+_screen|screens|screen_draw|ui|hud\w*"
+     r"|chat|tab_list|startup_menu|options|sign_edit|books|containers)" + _SIDE + r"\.rs$"),
+    ("website", "Area: what playsunrise.net reads from this repository",
+     r"^docs/api/|^roadmap/|^README\.md$"),
 ]
 AREA_RES = [(label, re.compile(paths)) for label, _, paths in AREAS]
 MAX_AREAS = 3
 KIND_LINE = re.compile(r"^\s*[-*]\s*\[([ xX])\]\s*\**`?(\w+)`?", re.M)
+# A title's prefix, `kind(area): what changes` (CONTRIBUTING.md "Pull requests"): `parity(mobs): ...`, `perf: ...`.
+TITLE = re.compile(r"^\s*(\w+)(?:\(([^)]*)\))?\s*:\s*\S")
+TITLE_ALIASES = {"fix": "bug", "feat": "feature"}  # Conventional Commits' words
+AREA_LABELS = {label for label, _, _ in AREAS}
+
+
+def titled(title: str | None) -> tuple[str | None, list[str]]:
+    """(kind label, area labels) from a title's `kind(area): ` prefix; (None, []) when it has none."""
+    m = TITLE.match(title or "")
+    if not m:
+        return None, []
+    kind = ({word: label for word, label, _ in KINDS} | TITLE_ALIASES).get(m.group(1).lower())
+    if kind is None:
+        return None, []  # "Nether portals: ..." or "Controllers: ..." is a plain title
+    names = [a.strip().lower() for a in (m.group(2) or "").split(",")]
+    return kind, [a for a in dict.fromkeys(names) if a in AREA_LABELS][:MAX_AREAS]
 
 
 def ticked(body: str | None) -> list[str]:
@@ -106,12 +124,20 @@ def areas(files: list[tuple[str, int]]) -> list[str]:
     return big[:MAX_AREAS]
 
 
-def kind_change(body: str | None, old_body: str | None, have: set[str]) -> tuple[str | None, str | None]:
-    """(label to add, label to remove) for the description's kind. One ticked box only; else nothing."""
-    now = ticked(body)
+def kind_of(body: str | None, title: str | None) -> list[str]:
+    """The kind a pull request states: its one ticked box, else its title's prefix."""
+    if len(boxes := ticked(body)) == 1:
+        return boxes
+    return [kind] if (kind := titled(title)[0]) else []
+
+
+def kind_change(body: str | None, old_body: str | None, have: set[str], title: str | None = None,
+                old_title: str | None = None) -> tuple[str | None, str | None]:
+    """(label to add, label to remove) for the stated kind. One ticked box or a title prefix; else nothing."""
+    now = kind_of(body, title)
     if len(now) != 1 or now[0] in have:
         return None, None
-    before = ticked(old_body)
+    before = kind_of(old_body, old_title)
     kinds_on = have & KIND_LABELS
     if not kinds_on:
         return now[0], None
@@ -165,11 +191,15 @@ def plan_event(event: dict, files: list[tuple[str, int]] | None) -> tuple[list[s
     """(labels to add, label to remove) for one pull_request_target event. `files` is None when they didn't change."""
     pr = event["pull_request"]
     have = {l["name"] for l in pr.get("labels", [])}
-    old_body = ((event.get("changes") or {}).get("body") or {}).get("from")
-    if event.get("action") == "edited" and old_body is None:
-        old_body = pr.get("body")  # a title edit: the tick didn't move
-    add, remove = kind_change(pr.get("body"), old_body, have)
+    changes = event.get("changes") or {}
+    old_body = (changes.get("body") or {}).get("from")
+    old_title = (changes.get("title") or {}).get("from")
+    if event.get("action") == "edited":
+        old_body = pr.get("body") if old_body is None else old_body  # a title edit: the tick didn't move
+        old_title = pr.get("title") if old_title is None else old_title  # a body edit: the title didn't move
+    add, remove = kind_change(pr.get("body"), old_body, have, pr.get("title"), old_title)
     new = [add] if add else []
+    new += [a for a in titled(pr.get("title"))[1] if a not in have and a not in new]
     if files is not None:
         new += [a for a in areas(files) if a not in have and a not in new]
     return new, remove
@@ -191,12 +221,12 @@ def event(api) -> int:
 
 def guess_kind(title: str, body: str | None, files: list[tuple[str, int]]) -> str | None:
     """The kind of an open pull request without a ticked box, only where it is clear; None when unsure."""
-    if (t := ticked(body)) and len(t) == 1:
-        return t[0]
+    if len(k := kind_of(body, title)) == 1:
+        return k[0]
     paths = [p for p, _ in files]
     if paths and all(p.endswith(".md") or p.startswith("docs/") for p in paths):
         return "documentation"
-    if paths and all(re.match(r"^(?:tools/|tests/|\.github/|\.githooks/|xtask/|mods/horizon/src/test/)", p)
+    if paths and all(re.match(r"^(?:tools/|tests/|\.github/|\.githooks/|xtask/|mods/sunrise/src/test/)", p)
                      for p in paths):
         return "tooling"
     if re.search(r"^perf\b|\b(?:faster|stutters?|allocations?|fps|mspt)\b", title, re.I):
@@ -214,7 +244,7 @@ def backfill(api, apply: bool) -> list[tuple[int, list[str]]]:
         add = []
         if not have & KIND_LABELS and (k := guess_kind(pr["title"], pr["body"], files)):
             add.append(k)
-        add += [a for a in areas(files) if a not in have]
+        add += [a for a in titled(pr["title"])[1] + areas(files) if a not in have and a not in add]
         if add:
             out.append((pr["number"], add))
             if apply:
@@ -236,7 +266,7 @@ if __name__ == "__main__":
     if verb == "event" and not rest:
         sys.exit(event(Api(os.environ["REPO"])))
     if verb in ("create", "backfill") and rest in ([], ["--apply"]):
-        api, apply = Api(os.environ.get("REPO", "horizon-rust/horizon")), rest == ["--apply"]
+        api, apply = Api(os.environ.get("REPO", "sunrise-org/sunrise")), rest == ["--apply"]
         for line in (create(api, apply) if verb == "create" else backfill(api, apply)):
             print(line)
         sys.exit(0)

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Horizon's client signing its chat for vanilla's dedicated server, with no real account.
+"""Sunrise's client signing its chat for vanilla's dedicated server, with no real account.
 
 A mock of the Minecraft services stands in for Mojang's: its key set holds a key pair made here, its
 session service lets the player join, and its certificates endpoint (`player` / `getCertificates`) hands
 out a fresh chat key pair whose public key the mock signs (publicKeySignatureV2: SHA1withRSA over the
 profile id, the expiry and the key), as Mojang's does. Vanilla's server finds the mock through
-`-Dminecraft.api.discovery.host`, Horizon's client through `HORIZON_API_DISCOVERY`; the client signs in
+`-Dminecraft.api.discovery.host`, Sunrise's client through `SUNRISE_API_DISCOVERY`; the client signs in
 with a session file naming a made-up access token, as the launcher would hand it over.
 
-Horizon's headless client (`HORIZON_NET_REPORT`, the net harness) joins, sends two chat messages, a
+Sunrise's headless client (`SUNRISE_NET_REPORT`, the net harness) joins, sends two chat messages, a
 `/msg` to itself (a signed command argument) and `/list`, then leaves. Two servers:
 
 - online mode with enforce-secure-profile: the client sends its chat session, the server logs the chat
@@ -16,8 +16,8 @@ Horizon's headless client (`HORIZON_NET_REPORT`, the net harness) joins, sends t
 - offline mode: the server plays the account under its offline id, so the client keeps no session and
   chats unsigned as before ("[Not Secure]" in the log).
 
-    python3 tools/secure_chat_client_e2e.py --binary target/fast/horizon-client \\
-        --resources .local/horizon-client/26.3 --server-jar .local/minecraft/26.3/jars/server.jar \\
+    python3 tools/secure_chat_client_e2e.py --binary target/fast/sunrise-client \\
+        --resources .local/sunrise-client/26.3 --server-jar .local/minecraft/26.3/jars/server.jar \\
         --java /path/to/java25
 
 Needs `openssl` on PATH (the mock's RSA). Logs and reports go to --out.
@@ -41,10 +41,11 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import lab  # noqa: E402
-from integration_env import run_game  # noqa: E402
-from test_dedicated_server_parity import Server  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab
+from tools.integration_env import run_game
+from tools.test_dedicated_server_parity import Server  # noqa: E402
 
 PLAYER = 'Tester'
 PLAYER_ID = uuid.UUID(hashlib.md5(b'account:Tester').hexdigest())
@@ -53,7 +54,20 @@ AFTER = 'signed after the flush, which the last seen must count'
 CHATS = ['hello from a signed client', 'a second message, after the first was seen', HELD, AFTER]
 # Setting Chat Delay to 0 flushes the held message. If the flush didn't count it as seen, the next
 # message's last-seen update would no longer match the server's and it would disconnect the client.
-LINES = [*CHATS[:2], '.delay 60', HELD, '.delay 0', AFTER, f'/msg {PLAYER} a whisper with a signed argument', '/list']
+CLICKED = 'a clicked whisper the player never read'
+# Commands the player didn't type: one with no issue goes, one the server doesn't know asks and goes on yes, one that
+# needs permissions asks (and is /stop: it must not go on no), and one with a message argument only reaches the chat box.
+CLICKS = ['.click list', '.click nosuchcommand', '.answer yes', '.click stop', '.answer no',
+          f'.click msg {PLAYER} {CLICKED}', '.answer yes']
+PARSE_ERRORS = 'multiplayer.confirm_command.parse_errors'
+SIGNATURE_REQUIRED = 'multiplayer.confirm_command.signature_required'
+PROMPTS = {
+    # An op on the online server, where the account's id is known: /stop is in its tree. Offline, it isn't.
+    'online': [None, PARSE_ERRORS, 'multiplayer.confirm_command.permissions_required', SIGNATURE_REQUIRED],
+    'offline': [None, PARSE_ERRORS, PARSE_ERRORS, SIGNATURE_REQUIRED],
+}
+LINES = [*CHATS[:2], '.delay 60', HELD, '.delay 0', AFTER, f'/msg {PLAYER} a whisper with a signed argument', '/list',
+         *CLICKS]
 PROPERTIES = {
     'white-list': 'false',
     'level-type': 'minecraft\\:flat',
@@ -198,8 +212,8 @@ def join(args, port, out, label, discovery):
     session = home / 'session.json'
     session.write_text(json.dumps({'name': PLAYER, 'uuid': str(PLAYER_ID), 'access_token': 'mock-token',
                                    'user_type': 'msa'}))
-    env = dict(os.environ, HORIZON_NET_REPORT=str(report), HORIZON_NET_CHAT=';'.join(LINES),
-               HORIZON_API_DISCOVERY=discovery, RUST_LOG='info')
+    env = dict(os.environ, SUNRISE_NET_REPORT=str(report), SUNRISE_NET_CHAT=';'.join(LINES),
+               SUNRISE_API_DISCOVERY=discovery, RUST_LOG='info')
     with (out / f'{label}-client.log').open('w') as log:
         run_game([str(args.binary), '--resources', str(args.resources), '--render-distance', '2',
                   '--server', f'127.0.0.1:{port}', '--name', PLAYER, '--session-file', str(session)],
@@ -217,6 +231,9 @@ def run(args, scenario, services, out):
     props = dict(PROPERTIES, **SCENARIOS[scenario], **{'server-port': str(port)})
     (directory / 'server.properties').write_text(''.join(f'{k}={v}\n' for k, v in props.items()))
     (directory / 'eula.txt').write_text('eula=true\n')
+    if scenario == 'online':
+        (directory / 'ops.json').write_text(json.dumps(
+            [{'uuid': str(PLAYER_ID), 'name': PLAYER, 'level': 4, 'bypassesPlayerLimit': False}]))
     command = [str(args.java), '-Xmx2g', f'-Dminecraft.api.discovery.host={discovery}', '-jar',
                str(args.server_jar), 'nogui']
     server = Server(command, directory, f'vanilla-{scenario}')
@@ -244,6 +261,17 @@ def run(args, scenario, services, out):
             problems.append(f'the client was not shown {line!r}')
     if not any('a whisper with a signed argument' in c for c in chat):
         problems.append('the whisper did not arrive')
+    if report.get('prompts') != PROMPTS[scenario]:
+        problems.append(f'clicked commands asked {report.get("prompts")}, not {PROMPTS[scenario]}')
+    if not any('nosuchcommand' in c for c in chat):
+        problems.append('the unknown command, answered yes, did not reach the server')
+    if report.get('chat_box') != f'/msg {PLAYER} {CLICKED}':
+        problems.append(f'the chat box holds {report.get("chat_box")!r}')
+    if any(CLICKED in c for c in chat) or any(CLICKED in l for l in log):
+        problems.append('the clicked whisper was sent without the player sending it')
+    left = next(i for i, l in enumerate(log) if re.search(rf'{PLAYER} (left the game|lost connection)', l))
+    if any('Stopping the server' in l for l in log[:left]):
+        problems.append('/stop ran though it was answered no')
     refused = [c for c in chat if re.search(r'(?i)chat disabled|not secure|validation|invalid|missing profile', c)]
     refused += [l for l in log if re.search(r'chat_validation_failed|invalid_signature|missingProfileKey|'
                                             r'Failed to validate|unsigned', l)]

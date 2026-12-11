@@ -5,11 +5,12 @@ Java (VanillaNaturalSpawnOracle) runs vanilla's NaturalSpawner on a stand-in
 ServerLevel built from each case: boxes of blocks, light and biomes, structure
 starts with their pieces, existing mobs, players, the world spawn point and
 unloaded chunks. Rust (natural_spawn_fixture) runs
-horizon_client::mobs::spawn_selection on the same world. Three modes:
+sunrise_client::mobs::spawn_selection on the same world. Modes:
 
 - chunk: createState over the case's mobs (category counts, spawn potential
   charges, local caps), getFilteredSpawningCategories under the global caps,
   then spawnForChunk (local caps, getRandomPosWithin, spawnCategoryForPosition);
+- tick_chunk: the chunk pass with ServerChunkCache.tickSpawningChunk's border gate;
 - pos: spawnCategoryForPosition from a chosen start (surfaces, caves, water,
   lava, structures);
 - gen: spawnMobsForChunkGeneration.
@@ -31,11 +32,11 @@ from pathlib import Path
 import platform
 import random
 import subprocess
-try:
-    from . import lab, test_rust_parity as base
-except ImportError:
-    import lab
-    import test_rust_parity as base
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab, test_rust_parity as base
 
 R = 48  # world boxes span [-R, 16 + R) around chunk (0, 0)
 
@@ -536,6 +537,14 @@ def corpus():
             w.kv['rules'] = 0
         w.kv['chunk'] = f'{rng.randrange(-3, 3)},{rng.randrange(-3, 3)}'
         cases.append(f'gen/{k} mode=gen {w.tokens()}')
+    # Full chunks, partially covered chunks, exact/fractional edges and outside.
+    for size in (2, 16, 16.5, 32, 64):
+        for center in (0, 8, 7.75):
+            for k in range(8):
+                w = make_world(rng, k, dim='overworld', biome='minecraft:plains', ocean=False)
+                w.kv.update(borderx=center, borderz=center, bordersize=size, darken=11)
+                mode = 'tick_chunk' if k % 2 == 0 else 'pos'
+                cases.append(f'border/{size}/{center}/{k} mode={mode} cat=monster start=8,64,8 {w.tokens()}')
     return cases
 
 
@@ -549,11 +558,11 @@ def main():
         lab.prepare()
     lock, jars, libraries = base.verify_artifacts()
     resources = lab.RESOURCES
-    oracle = lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaNaturalSpawnOracle.java'
-    sources = [oracle, Path(__file__), lab.ROOT / 'crates/horizon-client/examples/probe/natural_spawn_fixture.rs',
-               lab.ROOT / 'crates/horizon-client/src/mobs/spawn_selection.rs',
-               lab.ROOT / 'crates/horizon-client-render/src/biome.rs',
-               lab.ROOT / 'crates/horizon-client/src/mobs/spawn_rules.rs']
+    oracle = lab.ROOT / 'mods/sunrise/src/test/java/dev/sunriselab/parity/VanillaNaturalSpawnOracle.java'
+    sources = [oracle, Path(__file__), lab.ROOT / 'crates/sunrise-client/examples/probe/natural_spawn_fixture.rs',
+               lab.ROOT / 'crates/sunrise-sim/src/mobs/spawn_selection.rs',
+               lab.ROOT / 'crates/sunrise-level/src/biome.rs',
+               lab.ROOT / 'crates/sunrise-sim/src/mobs/spawn_rules.rs']
     tested = base.source_hashes(sources)
     inputs = build / 'inputs.txt'
     cases = corpus()
@@ -565,11 +574,11 @@ def main():
     def run(command, name):
         with (build / (name + '.log')).open('w', encoding='utf-8') as log:
             base.run(list(map(str, command)), stdout=log, stderr=subprocess.STDOUT)
-    run(['javac', '--release', lock['minecraft']['java_major'], '-proc:none', '-sourcepath', str(lab.ROOT / 'mods/horizon/src/test/java'),
+    run(['javac', '--release', lock['minecraft']['java_major'], '-proc:none', '-sourcepath', str(lab.ROOT / 'mods/sunrise/src/test/java'),
          '-cp', str(jars['server']) + os.pathsep + deps, '-d', classes, oracle], 'compile-java')
     run(['java', '-Xmx3G', '-cp', os.pathsep.join([str(classes), str(jars['server']), deps]),
-         'dev.horizonlab.parity.VanillaNaturalSpawnOracle', inputs, build / 'server.txt'], 'server')
-    run(['cargo', 'build', '--profile', 'fast', '-p', 'horizon-client', '--example', 'client_probe'], 'compile-rust')
+         'dev.sunriselab.parity.VanillaNaturalSpawnOracle', inputs, build / 'server.txt'], 'server')
+    run(['cargo', 'build', '--profile', 'fast', '-p', 'sunrise-client-lib', '--example', 'client_probe'], 'compile-rust')
     metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--no-deps', '--format-version', '1'], cwd=lab.ROOT, text=True))
     binary = Path(metadata['target_directory']) / 'fast/examples/client_probe'
     run([binary, 'natural_spawn_fixture', resources, inputs, build / 'rust.txt'], 'rust')

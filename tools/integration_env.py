@@ -5,16 +5,17 @@ import os
 import subprocess
 import tempfile
 
-try:
-    from . import lab
-except ImportError:
-    import lab
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab
 
 
 def game_environment(base, root):
     root = Path(root)
-    env = dict(base, HORIZON_TELEMETRY_URL='off')
-    for key, folder in [('HORIZON_HOME', 'home'), ('HORIZON_LAUNCHER_HOME', 'launcher'),
+    env = dict(base)
+    for key, folder in [('SUNRISE_HOME', 'home'), ('SUNRISE_LAUNCHER_HOME', 'launcher'),
                         ('XDG_DATA_HOME', 'data'), ('XDG_CONFIG_HOME', 'config')]:
         path = root / folder
         path.mkdir(parents=True, exist_ok=True)
@@ -26,19 +27,15 @@ def run_game(command, **kwargs):
     """Run a headless game fixture with the same isolation as real-client tests."""
     with tempfile.TemporaryDirectory(prefix='hz-fixture-') as root:
         kwargs['env'] = game_environment(kwargs.pop('env', os.environ), root)
-        if any(key in kwargs['env'] for key in
-               ('HORIZON_DISPENSE_FIXTURE', 'HORIZON_SCULK_FIXTURE')):
-            # These compare seeded rule/callback traces, not the client/server boundary.
-            command = [*command, '--in-frame']
         return subprocess.run(command, **kwargs)
 
 
 @contextmanager
 def suite_lock():
     """Real-client CI suites share a GPU, even when parity.py runs harnesses in parallel."""
-    import fcntl
-    with (Path(tempfile.gettempdir()) / 'horizon-integration-gpu.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    from tools import file_lock
+    with (Path(tempfile.gettempdir()) / 'sunrise-integration-gpu.lock').open('a') as handle:
+        file_lock.lock(handle)
         yield
 
 

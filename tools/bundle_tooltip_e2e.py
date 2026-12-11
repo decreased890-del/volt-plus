@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render regression: bundle component tooltips in anvil and brewing screens.
 
-Requires prepared 26.3 resources, a built horizon-client/horizon-ctl and Pillow.
+Requires prepared 26.3 resources, a built sunrise-client/sunrise-ctl and Pillow.
 Runs an isolated offscreen game; never opens existing player data. A name-only
 bundle tooltip is narrower than the component's 96 GUI-pixel minimum, so its
 purple frame cannot pass the image assertion. Screenshots are kept as evidence.
@@ -14,9 +14,12 @@ import tempfile
 import time
 
 from PIL import Image
-import lab
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab
+
 
 
 def longest_tooltip_border(image):
@@ -38,17 +41,16 @@ def longest_tooltip_border(image):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--game", type=Path, default=ROOT / "target/fast/horizon-client")
-    parser.add_argument("--ctl", type=Path, default=ROOT / "target/fast/horizon-ctl")
-    parser.add_argument("--resources", type=Path, default=ROOT / ".local/horizon-client/26.3")
+    parser.add_argument("--game", type=Path, default=ROOT / "target/fast/sunrise-client")
+    parser.add_argument("--ctl", type=Path, default=ROOT / "target/fast/sunrise-ctl")
+    parser.add_argument("--resources", type=Path, default=ROOT / ".local/sunrise-client/26.3")
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--in-frame", action="store_true", help="DEPRECATED, never use: unsupported, will be removed soon")
     args = parser.parse_args()
     output = args.output or Path(tempfile.mkdtemp(prefix="bundle-tooltip-"))
     output.mkdir(parents=True, exist_ok=True)
     output = output.resolve()
     homes = {}
-    for key in ("HORIZON_HOME", "HORIZON_LAUNCHER_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
+    for key in ("SUNRISE_HOME", "SUNRISE_LAUNCHER_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
         directory = output / key
         directory.mkdir(exist_ok=True)
         homes[key] = directory
@@ -68,8 +70,7 @@ def main():
     results = []
     try:
         ctl("launch", "--game", args.game.resolve(), "--world", output / "world",
-            "--creative", "--offscreen", "--wait", "--resources", args.resources.resolve(),
-            *(["--in-frame"] if args.in_frame else []), timeout=120)
+            "--creative", "--offscreen", "--wait", "--resources", args.resources.resolve(), timeout=120)
         state = ctl("state")
         px, _, pz = state["player"]["block_pos"]
         x, z = (px // 16) * 16 + 8, (pz // 16) * 16 + 8
@@ -105,7 +106,7 @@ def main():
             ctl("quit")
         except (RuntimeError, subprocess.TimeoutExpired, json.JSONDecodeError):
             pass
-    report = {"mode": "in-frame" if args.in_frame else "server-thread", "results": results}
+    report = {"results": results}
     (output / "results.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
     assert len(results) == 2 and all(r["pass"] for r in results), "Missing bundle component tooltip"
