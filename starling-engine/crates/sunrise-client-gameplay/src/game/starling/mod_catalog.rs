@@ -551,7 +551,7 @@ fn draw_head(ui: &mut Ui<'_>, card: &Catalog, edge: f32, drawn: &mut Vec<([f32; 
     ui.border(tabs_x, BAR_Y, tabs_total, BAR_H, 14.0, VOLT_CARD_BORDER);
 
     let mut tx = tabs_x + 6.0;
-    for (idx, (shelf, name)) in SHELVES.iter().enumerate() {
+    for (idx, &(shelf, name)) in SHELVES.iter().enumerate() {
         let w = tab_widths[idx];
         let rect = [tx, BAR_Y + 6.0, w, BAR_H - 12.0];
         if card.shelf == shelf {
