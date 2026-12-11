@@ -119,6 +119,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             .local/ci-target
+            .local/ci-target-starling
             .local/android/starling-cache
           key: android-debug-${{ runner.os }}-${{ matrix.abi }}-${{ inputs.profile || 'fast' }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-${{ github.sha }}
           restore-keys: |

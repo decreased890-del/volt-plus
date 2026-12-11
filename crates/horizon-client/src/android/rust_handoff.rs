@@ -127,14 +127,18 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
     let cape_choice = if hide_cape {
         serde_json::json!("hidden")
     } else if let Some(src) = cape_path {
-        // `rust` resolves `CapeChoice::Local(id)` from `<game_home>/game-wardrobe/images/<id>.png`
-        // where `id` is a 64-character lowercase hex SHA-256 digest.
+        // `rust` resolves `CapeChoice::Local(id)` from `<player_dir>/game-wardrobe/images/<id>.png`
+        // where `id` is a 64-character lowercase hex SHA-256 digest. Write to both `game_home` and
+        // `private_home` so Starling always resolves online and local capes regardless of player_dir.
         use sha2::{Digest, Sha256};
         if let Ok(cape_bytes) = std::fs::read(&src) {
             let id = format!("{:x}", Sha256::digest(&cape_bytes));
-            let images_dir = game_home.join("game-wardrobe").join("images");
-            if std::fs::create_dir_all(&images_dir).is_ok()
-                && std::fs::write(images_dir.join(format!("{id}.png")), &cape_bytes).is_ok()
+            let game_images = game_home.join("game-wardrobe").join("images");
+            let priv_images = private_home.join("game-wardrobe").join("images");
+            let _ = std::fs::create_dir_all(&priv_images);
+            let _ = std::fs::write(priv_images.join(format!("{id}.png")), &cape_bytes);
+            if std::fs::create_dir_all(&game_images).is_ok()
+                && std::fs::write(game_images.join(format!("{id}.png")), &cape_bytes).is_ok()
             {
                 serde_json::json!({ "local": id })
             } else {
@@ -188,6 +192,7 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
     all.insert(String::new(), entry_obj);
     if let Ok(text) = serde_json::to_string_pretty(&all) {
         let _ = std::fs::write(&profiles_path, format!("{text}\n"));
+        let _ = std::fs::write(private_home.join("sunrise-skins.json"), format!("{text}\n"));
     }
 }
 
