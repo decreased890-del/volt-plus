@@ -2907,7 +2907,7 @@ impl TouchUi {
                     color::with_alpha(accent, bubble_alpha),
                 );
                 ui.text_centered(
-                    Face::Bold,
+                    Face::SemiBold,
                     (bh * 0.56).clamp(11.0, 20.0),
                     bx + bw * 0.5,
                     by + bh * 0.20,
