@@ -136,6 +136,7 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
             let normalized_bytes = crate::skins::read_cape_sheet(&raw_bytes)
                 .ok()
                 .and_then(|(img, frames)| {
+                    let frames = frames as u32;
                     let frame = if frames > 1 && img.height() >= frames {
                         let frame_h = (img.height() / frames).max(1);
                         image::imageops::crop_imm(&img, 0, 0, img.width(), frame_h).to_image()
