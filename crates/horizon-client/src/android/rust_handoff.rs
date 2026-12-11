@@ -451,7 +451,7 @@ pub fn install_controlled(
         &minecraft_dir,
         starling_prepare::account_files::Wanted {
             server: true,
-            libraries: false,
+            libraries: true,
             assets: true,
         },
         &|p| {
