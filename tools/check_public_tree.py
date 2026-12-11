@@ -29,6 +29,22 @@ ANDROID_DISCORD_PRESENCE = "packaging/android/java/dev/horizon/android/DiscordPr
 ANDROID_WALLPAPER_BRIDGE = "packaging/android/java/dev/horizon/android/WallpaperPlayer.java"
 ANDROID_MUSIC_PLAYER = "packaging/android/java/dev/horizon/android/MusicPlayer.java"
 ANDROID_APK_UPDATE_PROVIDER = "packaging/android/java/dev/horizon/android/ApkUpdateProvider.java"
+# Bundled Starling Android runtime host classes (MIT, starling-client/starling v0.9.1).
+STARLING_ANDROID_JAVA = frozenset({
+    "packaging/android/java/io/github/juanluci/starling/DiagnosticsActivity.java",
+    "packaging/android/java/io/github/juanluci/starling/DisplayPreferences.java",
+    "packaging/android/java/io/github/juanluci/starling/GameActivity.java",
+    "packaging/android/java/io/github/juanluci/starling/GameFolder.java",
+    "packaging/android/java/io/github/juanluci/starling/GameFolderProvider.java",
+    "packaging/android/java/io/github/juanluci/starling/LauncherActivity.java",
+    "packaging/android/java/io/github/juanluci/starling/NativeMods.java",
+    "packaging/android/java/io/github/juanluci/starling/StarlingActivity.java",
+    "packaging/android/java/io/github/juanluci/starling/StartupRecovery.java",
+    "packaging/android/java/io/github/juanluci/starling/SunriseImport.java",
+    "packaging/android/java/io/github/juanluci/starling/TextMirror.java",
+    "packaging/android/java/io/github/juanluci/starling/UpdateProvider.java",
+    "packaging/android/java/io/github/juanluci/starling/WorkService.java",
+})
 # Exact pinned upstream files, not a blanket exception for arbitrary Java or game code.
 _UPSTREAM_MANIFEST = Path(__file__).with_name("upstream_control_sources.json")
 UPSTREAM_CONTROL_JAVA = frozenset(
@@ -51,7 +67,25 @@ def prohibited(path):
     if any(part in {".local", ".gradle", "node_modules", "__pycache__"} for part in parsed.parts):
         return True
     # Original JDK-only tools are an exact allowlist; recovered game Java stays private.
-    if path in ORIGINAL_JDK_TOOLS or path in UPSTREAM_CONTROL_JAVA or path in {ANDROID_RESULT_BRIDGE, ANDROID_DOCUMENTS_BRIDGE, ANDROID_NATIVE_MODS_BRIDGE, ANDROID_WALLPAPER_BRIDGE, ANDROID_MUSIC_PLAYER, ANDROID_APK_UPDATE_PROVIDER, ANDROID_INTRO_ACTIVITY, ANDROID_SCREEN_RECORDER, ANDROID_RECORDER_SERVICE, ANDROID_ENGINE_RECORDER, ANDROID_REPLAY_VIDEO_ENCODER, ANDROID_DISCORD_PRESENCE}:
+    if (
+        path in ORIGINAL_JDK_TOOLS
+        or path in UPSTREAM_CONTROL_JAVA
+        or path in STARLING_ANDROID_JAVA
+        or path in {
+            ANDROID_RESULT_BRIDGE,
+            ANDROID_DOCUMENTS_BRIDGE,
+            ANDROID_NATIVE_MODS_BRIDGE,
+            ANDROID_WALLPAPER_BRIDGE,
+            ANDROID_MUSIC_PLAYER,
+            ANDROID_APK_UPDATE_PROVIDER,
+            ANDROID_INTRO_ACTIVITY,
+            ANDROID_SCREEN_RECORDER,
+            ANDROID_RECORDER_SERVICE,
+            ANDROID_ENGINE_RECORDER,
+            ANDROID_REPLAY_VIDEO_ENCODER,
+            ANDROID_DISCORD_PRESENCE,
+        }
+    ):
         return False
     # Original Horizon mod sources may also be tracked.
     if parsed.suffix == ".java" and path.startswith(("mods/horizon/src/", "mods/horizon-lab/src/")):

@@ -44,6 +44,8 @@ class LauncherOverhaulTests(unittest.TestCase):
             "crates/horizon-client/src/android/chooser.rs",
             "crates/horizon-client/src/android/login.rs",
             "crates/horizon-client/src/android/native_ime.rs",
+            "crates/horizon-client/src/android/platform.rs",
+            "crates/horizon-client/src/android/rust_handoff.rs",
             "crates/horizon-client/src/android/display.rs",
             "crates/horizon-client-render/src/touch/editor.rs",
             "crates/horizon-client-render/src/gfx.rs",

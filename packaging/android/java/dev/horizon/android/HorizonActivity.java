@@ -768,4 +768,38 @@ public final class HorizonActivity extends android.app.NativeActivity {
         }
         return false;
     }
+
+    /**
+     * Launch the bundled `rust` game engine (`io.github.juanluci.starling.GameActivity` in
+     * process `:rust`), handing focus directly to the game.
+     */
+    public boolean launchRust(final String storageFolder) {
+        try {
+            final android.content.Intent intent =
+                    new android.content.Intent(
+                            this, io.github.juanluci.starling.GameActivity.class);
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        WallpaperPlayer.get().stop();
+                        MusicPlayer.get().onAppPause();
+                        startActivity(intent);
+                        overridePendingTransition(0, 0);
+                    } catch (Throwable error) {
+                        android.util.Log.e("HorizonActivity", "Could not start rust activity", error);
+                    }
+                }
+            });
+            return true;
+        } catch (Throwable error) {
+            android.util.Log.e("HorizonActivity", "Failed preparing rust intent", error);
+            return false;
+        }
+    }
+
+    public boolean syncRustAccountSecret(String key, String secretJson) {
+        return io.github.juanluci.starling.StarlingActivity.writeSealedAccountSecret(
+                this, key, secretJson);
+    }
 }

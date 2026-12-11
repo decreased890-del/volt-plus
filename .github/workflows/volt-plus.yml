@@ -12,6 +12,7 @@ on:
       - 'research-lock.json'
       - 'packaging/android/**'
       - 'tools/android*.py'
+      - 'tools/fetch_starling_apk.py'
       - 'tools/universal_apk.py'
       - 'mods/**'
       - 'third_party/**'
@@ -198,9 +199,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             .local/ci-target
-          key: android-dev-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle') }}-${{ github.sha }}
+            .local/android/starling-cache
+          key: android-dev-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-${{ github.sha }}
           restore-keys: |
-            android-dev-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle') }}-
+            android-dev-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-
       - name: Check public source and packaging boundaries
         run: |
           python3 tools/check_public_tree.py

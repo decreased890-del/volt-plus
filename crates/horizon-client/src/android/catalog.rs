@@ -61,6 +61,8 @@ impl RendererMode {
 #[serde(default)]
 pub struct Config {
     pub profile: u32,
+    pub open_directly: bool,
+    pub onboarding: String,
     pub proxy: Option<String>,
     pub name: String,
     pub server: String,
@@ -154,6 +156,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             profile: 0,
+            open_directly: true,
+            onboarding: "complete".into(),
             proxy: None,
             name: String::new(),
             server: String::new(),
@@ -306,6 +310,10 @@ impl Config {
             let _ = config.save(home);
         }
         config.name = truncate_player_name(&config.name);
+        config.open_directly = true;
+        if config.onboarding.is_empty() {
+            config.onboarding = "complete".into();
+        }
         config.mod_source = crate::shader_catalog::Origin::Horizon;
         config.theme.sanitize();
         if migrate_fullscreen { let _ = config.save(home); }
@@ -477,6 +485,10 @@ impl Config {
             }
         }
         settings.save(&options_path);
+        let _ = std::fs::copy(
+            game.join("horizon-graphics.txt"),
+            game.join("sunrise-graphics.txt"),
+        );
         let touch_path = game.join("horizon-touch.json");
         let mut touch_cfg = horizon_client::touch::Settings::load_from(&touch_path);
         touch_cfg.disable_game_animations = self.disable_game_animations;
@@ -484,6 +496,7 @@ impl Config {
         touch_cfg.resolution_scale_percent = self.render_scale.percent().clamp(25, 100);
         touch_cfg.zero_latency_touch = self.zero_latency_touch;
         let _ = touch_cfg.save_to(&touch_path);
+        let _ = std::fs::copy(&touch_path, game.join("sunrise-touch.json"));
     }
 }
 pub const CATALOG_PAGE_SIZE: usize = 10;

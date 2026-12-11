@@ -227,7 +227,8 @@ impl Launcher {
         {
             return ready;
         }
-        let ready = horizon_client::official_install::ready(&self.home);
+        let ready = crate::rust_handoff::resources_ready(&self.home)
+            || horizon_client::official_install::ready(&self.home);
         self.installed_cache = Some((Instant::now(), ready));
         ready
     }
@@ -1588,6 +1589,170 @@ impl Launcher {
         );
         crate::configure_input_mode(self.catalog.config.input_host);
         crate::device_runtime::configure(self.catalog.config.device);
+        let replay_for_volt = self.pending_replay.is_some();
+        if !replay_for_volt {
+            if !self.launching {
+                self.launching = true;
+                self.error = None;
+                self.catalog.status = "Starting rust...".into();
+                let game_home = self.catalog.config.game_home(&self.home);
+                if !self.session_ready && crate::account::Accounts::load().selected().is_some() {
+                    let id = self.catalog.config.microsoft_client_id.clone();
+                    let wardrobe_home = self.home.join("wardrobe");
+                    let (sender, receiver) = mpsc::channel();
+                    self.session_worker = Some(receiver);
+                    self.catalog.status = "Preparing account session and appearance...".into();
+                    std::thread::spawn(move || {
+                        let result = (|| {
+                            let (account, secrets) = login::Login::session(&id)?
+                                .ok_or("The selected account changed. Choose Play again.")?;
+                            let (appearance, appearance_error) =
+                                match crate::skins::cloud::fetch(&account, &secrets, &wardrobe_home) {
+                                    Ok(cache) => (cache, None),
+                                    Err(error) => (crate::skins::cloud::unavailable(), Some(error)),
+                                };
+                            let file = crate::account::write_session_file(
+                                &game_home.join("sessions"),
+                                &account,
+                                &secrets,
+                            )?;
+                            Ok(PreparedAccount {
+                                key: account.key(),
+                                file,
+                                appearance,
+                                appearance_error,
+                            })
+                        })();
+                        if let Err(unsent) = sender.send(result)
+                            && let Ok(prepared) = unsent.0
+                        {
+                            let _ = std::fs::remove_file(prepared.file);
+                        }
+                    });
+                    if let Some(window) = &self.window {
+                        window.request_redraw();
+                    }
+                    return Ok(());
+                }
+                self.launch_pending_tick = true;
+                if let Some(window) = &self.window {
+                    window.request_redraw();
+                }
+                return Ok(());
+            }
+
+            crate::platform::hide();
+            self.catalog.config.save(&self.home)?;
+            self.catalog.config.apply_experimental_to_game(&self.home);
+            let keypad_path = self
+                .catalog
+                .config
+                .game_home(&self.home)
+                .join("horizon-keypad.json");
+            if self.catalog.config.keypad_controls && !keypad_path.exists() {
+                if let Some(dir) = keypad_path.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                horizon_client::keypad::Settings {
+                    enabled: true,
+                    ..Default::default()
+                }
+                .save(&keypad_path)?;
+            }
+            self.catalog.config.keypad_controls = false;
+            let game_home = self.catalog.config.game_home(&self.home);
+            if !self.session_ready && crate::account::Accounts::load().selected().is_some() {
+                let id = self.catalog.config.microsoft_client_id.clone();
+                let wardrobe_home = self.home.join("wardrobe");
+                let (sender, receiver) = mpsc::channel();
+                self.session_worker = Some(receiver);
+                self.catalog.status = "Preparing account session and appearance...".into();
+                std::thread::spawn(move || {
+                    let result = (|| {
+                        let (account, secrets) = login::Login::session(&id)?
+                            .ok_or("The selected account changed. Choose Play again.")?;
+                        let (appearance, appearance_error) =
+                            match crate::skins::cloud::fetch(&account, &secrets, &wardrobe_home) {
+                                Ok(cache) => (cache, None),
+                                Err(error) => (crate::skins::cloud::unavailable(), Some(error)),
+                            };
+                        let file = crate::account::write_session_file(
+                            &game_home.join("sessions"),
+                            &account,
+                            &secrets,
+                        )?;
+                        Ok(PreparedAccount {
+                            key: account.key(),
+                            file,
+                            appearance,
+                            appearance_error,
+                        })
+                    })();
+                    if let Err(unsent) = sender.send(result)
+                        && let Ok(prepared) = unsent.0
+                    {
+                        let _ = std::fs::remove_file(prepared.file);
+                    }
+                });
+                return Ok(());
+            }
+            self.session_ready = false;
+            std::fs::create_dir_all(&game_home)?;
+            if self.wardrobe.is_busy() {
+                self.wardrobe
+                    .wait_pending_sync(std::time::Duration::from_secs(5));
+            }
+            self.wardrobe
+                .prepare_game(&self.catalog.config.name, &game_home)?;
+            let extra_arguments = if crate::PUBLIC_BUILD {
+                Vec::new()
+            } else {
+                match std::fs::read(self.home.join("android-launch.json")) {
+                    Ok(bytes) => serde_json::from_slice::<Vec<String>>(&bytes)?,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                    Err(e) => return Err(e.into()),
+                }
+            };
+            self.audio = None;
+            self.error = None;
+            let _ = std::fs::remove_file(self.home.join("android-error.txt"));
+            horizon_client::android_runtime::clear_gamepads();
+            self.controller_edges = Default::default();
+            self.controller_repeat = None;
+            let world = self.pending_world.take();
+            let explicit_server = if world.is_some() {
+                None
+            } else {
+                self.pending_server.take()
+            };
+            let handoff = crate::rust_handoff::RustHandoff {
+                private_home: self.home.clone(),
+                game_home,
+                profile: self.catalog.config.profile,
+                session_file: self.prepared_session.take(),
+                offline_name: crate::catalog::truncate_player_name(&self.catalog.config.name),
+                server: if world.is_some() {
+                    String::new()
+                } else {
+                    explicit_server
+                        .unwrap_or_else(|| self.catalog.config.server.clone())
+                        .trim()
+                        .to_owned()
+                },
+                world,
+                extra_arguments,
+                open_gl: self.catalog.config.renderer == crate::catalog::RendererMode::OpenGl,
+                gpu_batching: self.catalog.config.renderer == crate::catalog::RendererMode::Vulkan,
+            };
+            self.flush_pending_saves(true);
+            crate::native_ime::wallpaper_stop();
+            self.wallpaper_has_frame = false;
+            crate::rust_handoff::launch(&handoff)?;
+            self.launching = false;
+            self.installed_cache = None;
+            self.catalog.status = "rust is running.".into();
+            return Ok(());
+        }
         if horizon_client::official_install::ready(&self.home) {
             if !self.launching {
                 self.launching = true;

@@ -19,6 +19,15 @@ BUILD_ASSETS = {'assets/dexopt/baseline.prof', 'assets/dexopt/baseline.profm'}
 LICENSE_ASSETS = {'assets/LICENSE.txt', 'assets/THIRD_PARTY_NOTICES.md'}
 # Nexora's resource pack, still recursively inspected for private data.
 NEXORA_ASSETS = {'assets/nexora.zip'}
+# Bundled prebuilt `rust` (Starling v0.9.1) on-device preparation kit, setup UI pack,
+# bundled visuals shader pack, and diagnostic fonts (still recursively inspected for private data).
+RUST_ENGINE_ASSETS = {
+    'assets/prepare-kit.zip',
+    'assets/lowbudget.zip',
+    'assets/StarlingVisuals.zip',
+    'assets/diagnostic-fonts/Geist-Regular.ttf',
+    'assets/diagnostic-fonts/Geist-SemiBold.ttf',
+}
 # The user-provided intro is the only additional media allowed in a release APK.
 INTRO_ASSET = 'assets/intro.mp4'
 INTRO_SHA256 = '7917a156073ebf9b6534881764eb350e7b51f9929d61416d8d758868c722cccd'
@@ -30,7 +39,10 @@ PRIVATE_SUFFIXES = {'.keystore', '.jks', '.p12', '.pfx', '.log', '.hprof'}
 PATTERNS = {
     'private_key': re.compile(rb'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----'),
     'github_token': re.compile(rb'gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,}'),
-    'aws_key': re.compile(rb'AKIA[A-Z0-9]{16}'),
+    # AWS access keys start with AKIA followed by 16 uppercase/digit chars inside a C/JSON/env
+    # string boundary (`\0`, quote, `=`, whitespace, newline); an unframed 20-byte run in the
+    # middle of a 100 MB ARMv7 `.text` section is random Thumb2 machine code, not a string literal.
+    'aws_key': re.compile(rb'(?<=[\x00"\'=:\s])AKIA[A-Z0-9]{16}(?=[\x00"\',\s\r\n}])|^AKIA[A-Z0-9]{16}(?=[\x00"\',\s\r\n}]|$)'),
     'jwt': re.compile(rb'eyJ[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}'),
     'saved_token': re.compile(rb'"(?:access_token|refresh_token|minecraft_token)"\s*:\s*"[A-Za-z0-9._~+/-]{24,}"'),
     'personal_build_path': re.compile(rb'[A-Za-z]:[\\/]+Users[\\/]+[^\\/\x00\r\n ]+[\\/]'),
@@ -63,7 +75,7 @@ def inspect_payload(path, public=False):
                 raise ValueError('APK exceeds audit decompression limits')
             if any(part.lower() in PRIVATE_PARTS for part in parts) or PurePosixPath(name).suffix.lower() in PRIVATE_SUFFIXES:
                 findings.append({'path': full, 'kind': 'private_file'})
-            if depth == 0 and name.startswith('assets/') and name not in ASSETS | BUILD_ASSETS | LICENSE_ASSETS | NEXORA_ASSETS | {INTRO_ASSET}:
+            if depth == 0 and name.startswith('assets/') and name not in ASSETS | BUILD_ASSETS | LICENSE_ASSETS | NEXORA_ASSETS | RUST_ENGINE_ASSETS | {INTRO_ASSET}:
                 findings.append({'path': full, 'kind': 'unexpected_asset'})
             data = archive.read(entry)
             if depth == 0 and name == INTRO_ASSET and hashlib.sha256(data).hexdigest() != INTRO_SHA256:

@@ -6,4 +6,5 @@
         <item name="android:windowNoTitle">true</item>
         <item name="android:colorAccent">#9a86ff</item>
     </style>
+    <style name="Starling.Game" parent="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
 </resources>
