@@ -11,12 +11,10 @@ identical."""
 import json
 import struct
 
-import sys
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from tools import oracle_harness as oh
+try:
+    from . import oracle_harness as oh
+except ImportError:
+    import oracle_harness as oh
 
 NAME = 'mipmap-parity'
 
@@ -52,5 +50,5 @@ if __name__ == '__main__':
                     'MipmapGenerator.generateMipLevels (solidify, fillEmptyAreasWithDarkColor, meanLinear, '
                     'darkenedAlphaBlend, alphaTestCoverage, scaleAlphaToCoverage) on static 16x16 block and item sprites '
                     'with their .mcmeta texture settings',
-                    sources=[oh.lab.ROOT / 'crates/sunrise-client-render/src/mipmap.rs',
-                             oh.lab.ROOT / 'crates/sunrise-client-render/src/sprites.rs'])
+                    sources=[oh.lab.ROOT / 'crates/horizon-client-render/src/mipmap.rs',
+                             oh.lab.ROOT / 'crates/horizon-client-render/src/sprites.rs'])

@@ -6,28 +6,28 @@ Exercise both hosting paths and subsequent trail/fade frames through real client
 import json
 import subprocess
 
-import sys
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from tools import lab, lan_e2e as lan
+import lab
+import lan_e2e as lan
 
 
 def main():
-    subprocess.run(['cargo', 'build', '--locked', '--profile', 'fast', '-p', 'sunrise-game', '-p', 'sunrise-client-lib',
-                    '--bin', 'sunrise-client', '--bin', 'sunrise-ctl', *lab.VANILLA_GAME], cwd=lab.ROOT, check=True)
+    subprocess.run(['cargo', 'build', '--locked', '--profile', 'fast', '-p', 'horizon-client',
+                    '--bin', 'horizon-client', '--bin', 'horizon-ctl'], cwd=lab.ROOT, check=True)
     metadata = json.loads(subprocess.check_output(
         ['cargo', 'metadata', '--format-version', '1', '--no-deps'], cwd=lab.ROOT, text=True))
-    ctl = lab.ROOT / metadata['target_directory'] / 'fast' / 'sunrise-ctl'
+    ctl = lab.ROOT / metadata['target_directory'] / 'fast' / 'horizon-ctl'
     # CI supplies the display; each game still gets fresh scratch homes.
     lan.game_env = lambda _screen, home: lab.game_env(
-        SUNRISE_HOME=home)
-    out = lab.LOCAL / 'remote-fireworks-parity'
-    out.mkdir(parents=True, exist_ok=True)
-    report = lan.run(ctl, out, lab.RESOURCES.resolve(), ['fireworks'])
-    lab.write_json(out / 'report.json', report)
-    assert all(r['pass'] for r in report.values()), report
+        HORIZON_HOME=home, HORIZON_TELEMETRY_URL='off')
+    reports = {}
+    for threaded in (True, False):
+        lan.SERVER_THREAD = threaded
+        mode = 'server-thread' if threaded else 'in-frame'
+        out = lab.LOCAL / 'remote-fireworks-parity' / mode
+        out.mkdir(parents=True, exist_ok=True)
+        reports[mode] = lan.run(ctl, out, lab.RESOURCES.resolve(), ['fireworks'])
+    lab.write_json(lab.LOCAL / 'remote-fireworks-parity' / 'report.json', reports)
+    assert all(r['pass'] for mode in reports.values() for r in mode.values()), reports
 
 
 if __name__ == '__main__':

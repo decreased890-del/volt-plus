@@ -7,9 +7,8 @@ use super::{
     Frontend, Result, Span,
 };
 use crate::{
-    AddressSpace, Binding, BuiltIn, Constant, Expression, GlobalVariable, Handle, Interpolation,
-    LocalVariable, Override, ResourceBinding, Scalar, ScalarKind, ShaderStage, SwizzleComponent,
-    Type, TypeInner, VectorSize,
+    AddressSpace, Binding, BuiltIn, Constant, Expression, GlobalVariable, Handle, LocalVariable,
+    Override, ResourceBinding, Scalar, ShaderStage, SwizzleComponent, Type, TypeInner, VectorSize,
 };
 
 pub struct VarDeclaration<'a, 'key> {
@@ -105,29 +104,6 @@ impl Frontend {
         name: &str,
         meta: Span,
     ) -> Result<Option<VariableReference>> {
-        // A constant expression inside a function sees the names declared there first: a
-        // `const` local (made a module constant) names its constant, as a global one does.
-        let enclosing_constant = ctx
-            .enclosing
-            .and_then(|enclosing| enclosing.lookup(name))
-            .and_then(|var| var.constant);
-        if let Some((constant, ty)) = enclosing_constant {
-            let span = ctx.module.constants.get_span(constant);
-            // `expr` is in this context's own arena, as `Context::new` puts the globals'; a
-            // constant context reads the constant through `constant`, and `.length()`, which
-            // lowers the array outside the constant context, reads `expr`.
-            let is_const = core::mem::replace(&mut ctx.is_const, false);
-            let expr = ctx.add_expression(Expression::Constant(constant), span);
-            ctx.is_const = is_const;
-            let expr = expr?;
-            return Ok(Some(VariableReference {
-                expr,
-                load: false,
-                mutable: false,
-                constant: Some((constant, ty)),
-                entry_arg: None,
-            }));
-        }
         if let Some(var) = ctx.symbol_table.lookup(name).cloned() {
             return Ok(Some(var));
         }
@@ -499,27 +475,6 @@ impl Frontend {
                 };
 
                 binding.apply_default_interpolation(&ctx.module.types[ty].inner);
-                // An integer varying only travels flat. A fragment input must say so in GLSL,
-                // but a vertex output may leave it out (GLSL 4.30 on: only the fragment
-                // stage's qualifier counts), so it is flat by default where it is interpolated.
-                let interpolated = match self.meta.stage {
-                    ShaderStage::Vertex => !input,
-                    ShaderStage::Fragment => input,
-                    _ => false,
-                };
-                let integer = matches!(
-                    ctx.module.types[ty].inner.scalar_kind(),
-                    Some(ScalarKind::Sint | ScalarKind::Uint)
-                );
-                if let Binding::Location {
-                    interpolation: ref mut interpolation @ None,
-                    ..
-                } = binding
-                {
-                    if interpolated && integer {
-                        *interpolation = Some(Interpolation::Flat);
-                    }
-                }
 
                 let idx = self.entry_args.len();
                 self.entry_args.push(EntryArg {
@@ -735,52 +690,18 @@ impl Frontend {
             }
         };
 
-        // A `const` local initialized with a constant expression is a constant expression
-        // itself (GLSL 4.60, 4.3.3, as #8462 quotes it), so it may be a texel offset: it
-        // becomes a module constant, as a global `const` does.
-        let constant = match (storage.0, decl.init) {
-            (StorageQualifier::Const, Some(init)) => {
-                ctx.lift_up_const_value(init).ok().map(|init| {
-                    let constant = Constant {
-                        name: decl.name.clone(),
-                        ty: decl.ty,
-                        init,
-                    };
-                    ctx.module.constants.append(constant, decl.meta)
-                })
-            }
-            _ => None,
-        };
-
-        let expr = match constant {
-            Some(constant) => ctx.add_expression(Expression::Constant(constant), decl.meta)?,
-            None => {
-                let handle = ctx.locals.append(
-                    LocalVariable {
-                        name: decl.name.clone(),
-                        ty: decl.ty,
-                        init: decl.init,
-                    },
-                    decl.meta,
-                );
-                ctx.add_expression(Expression::LocalVariable(handle), decl.meta)?
-            }
-        };
+        let handle = ctx.locals.append(
+            LocalVariable {
+                name: decl.name.clone(),
+                ty: decl.ty,
+                init: decl.init,
+            },
+            decl.meta,
+        );
+        let expr = ctx.add_expression(Expression::LocalVariable(handle), decl.meta)?;
 
         if let Some(name) = decl.name {
-            let maybe_var = match constant {
-                Some(constant) => ctx.symbol_table.add(
-                    name.clone(),
-                    VariableReference {
-                        expr,
-                        load: false,
-                        mutable: false,
-                        constant: Some((constant, decl.ty)),
-                        entry_arg: None,
-                    },
-                ),
-                None => ctx.add_local_var(name.clone(), expr, mutable),
-            };
+            let maybe_var = ctx.add_local_var(name.clone(), expr, mutable);
 
             if maybe_var.is_some() {
                 self.errors.push(Error {

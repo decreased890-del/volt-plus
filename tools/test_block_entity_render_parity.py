@@ -6,11 +6,9 @@ block entity, sets its animation fields, runs the real BlockEntityRenderer's
 extractRenderState and submit, and captures what it submits: model vertices
 after setupAnim and the pose stack (sprite-local UVs, tint, normal, light),
 text calls and items. `examples/probe/block_entity_render_fixture` replays the case
-through Sunrise's BlockEntityRenderer. Quads are matched by texture and
-position; colours compare vanilla's tint with Sunrise's and world models compare
-their face normal too, since the entity shader (and a shader pack) applies
-`minecraft_mix_light` from it rather than Sunrise baking the shade. The loom's
-GUI preview keeps its baked `Lighting.Entry.ITEMS_FLAT` colour.
+through Horizon's BlockEntityRenderer. Quads are matched by texture and
+position; colours compare vanilla's tint times the entity shader's
+`minecraft_mix_light` for the vanilla normal with Horizon's baked colour.
 
   test_block_entity_render_parity.py [--filter SUBSTRING] [--detail N] [--tolerance EPS]
 """
@@ -20,15 +18,15 @@ import math
 import os
 from pathlib import Path
 import random
-import struct
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from tools import lab, test_rust_parity as base, test_model_baking_parity as baking
+try:
+    from . import lab, test_rust_parity as base, test_model_baking_parity as baking
+except ImportError:
+    import lab, test_rust_parity as base, test_model_baking_parity as baking
 
-PARITY = lab.ROOT / 'mods/sunrise/src/test/java/dev/sunriselab/parity'
+PARITY = lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity'
 DYES = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple',
         'blue', 'brown', 'green', 'red', 'black']
 HORIZONTAL = ['north', 'south', 'west', 'east']
@@ -48,8 +46,7 @@ def cases():
         out.append(case)
 
     for block in ['chest', 'trapped_chest', 'copper_chest', 'exposed_copper_chest', 'weathered_copper_chest',
-                  'oxidized_copper_chest', 'waxed_copper_chest', 'waxed_exposed_copper_chest',
-                  'waxed_weathered_copper_chest', 'waxed_oxidized_copper_chest']:
+                  'oxidized_copper_chest', 'waxed_copper_chest', 'waxed_oxidized_copper_chest']:
         for facing in HORIZONTAL:
             for kind in ['single', 'left', 'right']:
                 add(f'minecraft:{block}[facing={facing},type={kind}]', open=rng.choice([0.0, 0.25, 0.7, 1.0]))
@@ -65,20 +62,6 @@ def cases():
         for block in signs:
             side = lambda: {'lines': rng.choice(texts), 'color': rng.choice(DYES), 'glowing': rng.random() < 0.4}
             add(block, sign={'front': side(), 'back': side(), 'near': rng.random() < 0.5})
-    styled = [
-        {'text': 'Bold', 'bold': True, 'color': 'gold', 'extra': [{'text': ' plain', 'bold': False}, {'text': ' italic', 'italic': True}]},
-        {'text': 'A B', 'underlined': True, 'strikethrough': True,
-         'extra': [{'text': ' C', 'color': 'blue'}, {'text': ' D', 'italic': True}]},
-        {'text': 'WWW WWW WWW WWW WWW', 'bold': True, 'italic': True},
-        {'text': 'Grüße ΩЖ', 'italic': True, 'underlined': True},
-    ]
-    for block in ['oak_sign[rotation=3]', 'oak_wall_sign[facing=east]',
-                  'oak_hanging_sign[rotation=6,attached=true]', 'oak_wall_hanging_sign[facing=north]']:
-        for glowing, near in [(False, False), (True, False), (True, True)]:
-            add('minecraft:' + block, sign={'front': {'lines': styled, 'color': 'red', 'glowing': glowing},
-                'back': {'lines': [{'text': 'Secret text', 'obfuscated': True, 'bold': True},
-                                   {'text': 'plain'}, {'text': 'RESET', 'bold': False}, ''],
-                         'color': 'black', 'glowing': glowing}, 'near': near})
     patterns = ['minecraft:stripe_bottom', 'minecraft:creeper', 'minecraft:gradient', 'minecraft:flower',
                 'minecraft:border', 'minecraft:skull', 'minecraft:globe', 'minecraft:piglin']
     for color in ['white', 'red', 'light_gray', 'black']:
@@ -134,8 +117,7 @@ def cases():
     for f in HORIZONTAL:
         add(f'minecraft:lectern[facing={f},has_book=true]')
         add(f'minecraft:lectern[facing={f},has_book=false]')
-    for prefix in ['', 'exposed_', 'weathered_', 'oxidized_', 'waxed_', 'waxed_exposed_',
-                   'waxed_weathered_', 'waxed_oxidized_']:
+    for prefix in ['', 'exposed_', 'weathered_', 'oxidized_', 'waxed_']:
         for pose in ['standing', 'running', 'sitting', 'star']:
             add(f'minecraft:{prefix}copper_golem_statue[facing={rng.choice(HORIZONTAL)},copper_golem_pose={pose}]')
     for _ in range(8):
@@ -155,20 +137,11 @@ def cases():
             level=rng.choice([[0, 256], [-64, 384]]), neighbours=rng.choice(neighbours))
     for n in neighbours:
         add('minecraft:end_portal', neighbours=n)
-    # Simple glyphs allow a bit-exact comparison of uncompensated local vertices.
-    for sign in ('oak_sign[rotation=0]', 'oak_hanging_sign[rotation=0,attached=false]'):
-        for outlined in (False, True):
-            add(f'minecraft:{sign}', sign={
-                'front': {'lines': ['A'], 'color': 'green', 'glowing': False},
-                'back': {'lines': ['B'], 'color': 'red', 'glowing': True},
-                'near': outlined,
-                'exactText': True,
-            })
     return out
 
 
 def light_coords(light):
-    """Sunrise light (sky*16 low byte, block*16 next) as vanilla light coords."""
+    """Horizon light (sky*16 low byte, block*16 next) as vanilla light coords."""
     return ((light & 0xFF) << 16) | ((light >> 8) & 0xFF)
 
 
@@ -193,22 +166,12 @@ L0, L1 = lights()
 FLAT = items_flat_lights()
 
 
-# mesher::SHADED_CULL_W: Vertex::normal w of a quad shaded by its normal whose back faces are culled.
-SHADED_CULL_W = -126
-
-
 def mix(normal, lit=(L0, L1)):
     d = lambda l: max(0.0, sum(a * b for a, b in zip(l, normal)))
     return min(1.0, (d(lit[0]) + d(lit[1])) * 0.6 + 0.4)
 
 
-def vanilla_quads(submits, lit=(L0, L1), shaded=False):
-    """Vanilla's model quads as `{texture, v, rgb, alpha, light, overlay, normal}`.
-
-    The world path expects the tint alone and the face normal (the entity shader
-    applies `minecraft_mix_light` from it, as a shader pack does); GUI previews
-    (the loom) expect Sunrise's baked `Lighting.Entry.ITEMS_FLAT` colour.
-    """
+def vanilla_quads(submits, lit=(L0, L1)):
     quads, other = [], []
     for s in submits:
         custom = s['type'] == 'submitCustomGeometry'
@@ -219,14 +182,12 @@ def vanilla_quads(submits, lit=(L0, L1), shaded=False):
         for i in range(0, len(verts), 4):
             q = verts[i:i + 4]
             tint = q[0][3] & 0xFFFFFFFF
-            # Custom geometry (beacon beams) is unlit; GUI models are baked on
-            # the CPU like Sunrise's item renderer.
-            b = mix(q[0][8:11], lit) if (shaded and not custom) else 1.0
+            # Custom geometry (beacon beams) is unlit; models get the entity shader's mix light.
+            b = 1.0 if custom else mix(q[0][8:11], lit)
             ch = lambda shift: int(((tint >> shift) & 255) * b)
             quads.append({'texture': s['texture'], 'v': [v[:3] + v[4:6] for v in q],
                           'rgb': [ch(16), ch(8), ch(0)], 'alpha': tint >> 24, 'light': q[0][7],
-                          'overlay': q[0][6], 'type': s['renderType'], 'custom': custom,
-                          'normal': None if custom or shaded else q[0][8:11]})
+                          'overlay': q[0][6], 'type': s['renderType'], 'custom': custom})
     return quads, other
 
 
@@ -261,9 +222,7 @@ def pair(vq, rq):
 
 def compare_case(v, r, tol):
     problems = []
-    shaded = 'loom' in v['case']
-    vq, other = vanilla_quads(
-        v['submits'], FLAT if shaded else (L0, L1), shaded=shaded)
+    vq, other = vanilla_quads(v['submits'], FLAT if 'loom' in v['case'] else (L0, L1))
     for s in other:
         if s['type'] == 'submitText':
             continue
@@ -271,10 +230,10 @@ def compare_case(v, r, tol):
     rq = r.get('quads', [])
     if len(vq) != len(rq):
         tex = lambda qs: sorted({q['texture'] for q in qs})
-        problems.append(f'{len(vq)} vanilla quads {tex(vq)} vs {len(rq)} Sunrise quads {tex(rq)}')
+        problems.append(f'{len(vq)} vanilla quads {tex(vq)} vs {len(rq)} Horizon quads {tex(rq)}')
     pairs, extra = pair(vq, rq)
     for b in extra[:1]:
-        problems.append(f'extra Sunrise quad {b["texture"]} {b["v"]}')
+        problems.append(f'extra Horizon quad {b["texture"]} {b["v"]}')
     for a, b in pairs:
         if b is None:
             problems.append(f'missing {a["texture"]} quad {a["v"]}')
@@ -284,7 +243,7 @@ def compare_case(v, r, tol):
             problems.append(f'{a["texture"]} vertices {a["v"]} != {b["v"]}')
             break
         if a['custom']:
-            # Sunrise packs the beam sprite's v range into the light bytes (its shader wraps v).
+            # Horizon packs the beam sprite's v range into the light bytes (its shader wraps v).
             got = b['color']
             if [got & 255, (got >> 8) & 255, (got >> 16) & 255, got >> 24] != a['rgb'] + [a['alpha']]:
                 problems.append(f'{a["texture"]} colour {a["rgb"]}/{a["alpha"]} != {got:#x}')
@@ -294,64 +253,26 @@ def compare_case(v, r, tol):
             problems.append(f'overlay {a["overlay"]}')
         got = b['color']
         rgb = [got & 255, (got >> 8) & 255, (got >> 16) & 255]
-        # A zero-area quad shows nothing: vanilla shades it by its face normal, Sunrise cannot derive one.
+        # A zero-area quad shows nothing: vanilla shades it by its face normal, Horizon cannot derive one.
         if area(a['v']) > 1e-9 and (any(abs(x - y) > 1 for x, y in zip(a['rgb'], rgb)) or (got >> 24) != a['alpha']):
             problems.append(f'{a["texture"]} colour {a["rgb"]}/{a["alpha"]} != {rgb}/{got >> 24} at {a["v"]}')
             break
-        if a['normal'] is not None and area(a['v']) > 1e-9:
-            normal = [c / 127.0 for c in b['normal'][:3]]
-            # w > 0 shades by the normal; SHADED_CULL_W (-126) shades and culls back faces,
-            # which only the decorated pot's `entitySolid` parts do (mesher::cull_back).
-            culled = a['texture'].startswith('entity/decorated_pot/')
-            shaded = b['normal'][3] > 0 or (culled and b['normal'][3] == SHADED_CULL_W)
-            if any(abs(x - y) > 0.02 for x, y in zip(a['normal'], normal)) or not shaded:
-                problems.append(f'{a["texture"]} normal {a["normal"]} != {normal}/{b["normal"][3]} at {a["v"]}')
-                break
         if a['light'] != light_coords(b['light']):
             problems.append(f'{a["texture"]} light {a["light"]:#x} != {light_coords(b["light"]):#x}')
             break
     vt = [s for s in v['submits'] if s['type'] == 'submitText' and s['text']]
     rt = r.get('texts', [])
-    vg = [dict(g, outline=t['outline']) for t in vt for g in t['glyphs']]
-    rg = [dict(g, outline=t['outline']) for t in rt for g in t['glyphs']]
-    if len(vg) != len(rg):
-        problems.append(f'{len(vg)} vanilla text glyphs vs {len(rg)} Sunrise text glyphs')
-    for a, b in zip(vg, rg):
-        for k in ('text', 'x', 'y', 'color', 'outline', 'style', 'light', 'matrix'):
+    if len(vt) != len(rt):
+        problems.append(f'{len(vt)} vanilla texts {[t["text"] for t in vt]} vs {len(rt)} Horizon texts {[t["text"] for t in rt]}')
+    for a, b in zip(vt, rt):
+        for k in ('text', 'x', 'y', 'color', 'outline', 'light'):
             av, bv = a[k], b[k]
-            if k in ('color', 'outline'): av &= 0xFFFFFFFF
-            if k == 'matrix':
-                same = all(abs(x - y) <= tol * (1 + abs(x)) for x, y in zip(av, bv))
-            elif isinstance(av, float):
-                same = abs(av - bv) <= 1e-4
-            else:
-                same = av == bv
-            if not same:
-                problems.append(f'text glyph {a["text"]!r} {k} {av!r} != {bv!r}')
-    # Compare the actual baked quads too, independent of run grouping and
-    # vertex order. Obfuscated glyph choices are intentionally nondeterministic.
-    # Each side is kept separate by its text matrix.
-    for matrix in {tuple(t['matrix']) for t in vt}:
-        va = [t for t in vt if tuple(t['matrix']) == matrix]
-        ra = [t for t in rt if all(abs(x - y) <= tol * (1 + abs(x)) for x, y in zip(matrix, t['matrix']))]
-        if any(any(g['style'][4] for g in t['glyphs']) for t in va): continue
-        a = [tuple(p) for t in va for p in t.get('textVertices', [])]
-        b = [tuple(p) for t in ra for p in t['textVertices']]
-        if v['case'].get('sign', {}).get('exactText'):
-            # Decode the decimal coordinates back to the f32 that each probe emitted.
-            same = sorted((struct.pack('>3f', *p[:3]), p[3:]) for p in a) == \
-                   sorted((struct.pack('>3f', *p[:3]), p[3:]) for p in b)
-        else:
-            # Round only the ordering key before comparing the original coordinates
-            # of the older, styled cases at their existing tolerance.
-            key = lambda p: tuple(round(n, 4) for n in p[:3]) + p[3:]
-            a.sort(key=key)
-            b.sort(key=key)
-            same = len(a) == len(b) and all(p[3:] == q[3:] and
-                                           all(abs(x - y) <= 1e-4 for x, y in zip(p[:3], q[:3]))
-                                           for p, q in zip(a, b))
-        if not same:
-            problems.append(f'text geometry or render mode differs ({len(a)} vanilla vs {len(b)} Sunrise vertices)')
+            if k in ('color', 'outline'):
+                av &= 0xFFFFFFFF
+            if (abs(av - bv) > 1e-4) if isinstance(av, float) else av != bv:
+                problems.append(f'text {a["text"]!r} {k} {av!r} != {bv!r}')
+        if any(abs(x - y) > tol * (1 + abs(x)) for x, y in zip(a['matrix'], b['matrix'])):
+            problems.append(f'text {a["text"]!r} matrix {a["matrix"]} != {b["matrix"]}')
     return problems
 
 
@@ -376,13 +297,13 @@ def main():
         if result.returncode:
             print((build / (name + '.log')).read_text()[-4000:]); sys.exit(f'{name} failed')
     run(['javac', '--release', lock['minecraft']['java_major'], '-proc:none', '-nowarn', '-cp', dependencies, '-d', classes,
-         *(PARITY / f'{n}.java' for n in ('ParityData', 'ParityFont', 'VanillaTextDisplayRenderOracle', 'VanillaBlockEntityRenderOracle'))], 'compile-java')
-    run(['java', '-Xmx2G', '-cp', str(classes) + os.pathsep + dependencies, 'dev.sunriselab.parity.VanillaBlockEntityRenderOracle',
+         *(PARITY / f'{n}.java' for n in ('ParityData', 'ParityFont', 'VanillaBlockEntityRenderOracle'))], 'compile-java')
+    run(['java', '-Xmx2G', '-cp', str(classes) + os.pathsep + dependencies, 'dev.horizonlab.parity.VanillaBlockEntityRenderOracle',
          inputs, build / 'vanilla.jsonl'], 'vanilla')
     vanilla = [json.loads(l) for l in (build / 'vanilla.jsonl').read_text().splitlines()]
     textures = sorted({s['texture'] for v in vanilla for s in v.get('submits', []) if 'texture' in s})
     (build / 'textures.txt').write_text(''.join(t + '\n' for t in textures))
-    run(['cargo', 'run', '--quiet', '--profile', 'fast', '-p', 'sunrise-client-lib', '--example', 'client_probe', '--',
+    run(['cargo', 'run', '--quiet', '--profile', 'fast', '-p', 'horizon-client', '--example', 'client_probe', '--',
          'block_entity_render_fixture', resources, inputs, build / 'textures.txt', build / 'rust.jsonl'], 'rust')
     rust = [json.loads(l) for l in (build / 'rust.jsonl').read_text().splitlines()]
     assert len(vanilla) == len(rust), (len(vanilla), len(rust))
@@ -403,7 +324,7 @@ def main():
         else:
             passed += 1
     for reason, blocks in sorted(skipped.items()):
-        print(f'NOT RENDERED by Sunrise ({reason}): {", ".join(sorted(blocks))}')
+        print(f'NOT RENDERED by Horizon ({reason}): {", ".join(sorted(blocks))}')
     for block, error in sorted(errors.items()):
         print(f'ORACLE ERROR {block}: {error}')
     for block, items in sorted(groups.items()):

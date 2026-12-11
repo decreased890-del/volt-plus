@@ -1,96 +1,98 @@
-# Android diagnostics
+# Android crash diagnostics
 
-Open **Options → Diagnostics** in the title/setup menu or in a running game.
-Reports stay on the device; export and sharing are explicit actions.
+## Send a useful report without a PC
 
-- **Start / stop performance recording** records one-second summaries of frame,
-  CPU and GPU durations, frame phases, slow frames and named CPU/worker stages.
-  Samples include memory, thermal data when available, streaming queues, rendering
-  counters and the current graphics adapter. It is off by default.
-- **Toggle detailed GPU profiling** enables the existing renderer's pass timers.
-  The report includes p50/p95/p99/max and completed sample counts from their
-  rolling 15-sample window. It adds overhead and requires GPU timestamp support;
-  absent timings mean unavailable data, not zero cost. Readback is asynchronous.
-- **Export diagnostic ZIP** packages bounded tails of Starling's existing
-  `logs/latest.log`, `logs/previous.log` and crash reports, session checkpoints,
-  Android exit history and retained performance reports. It uses the same logger
-  and panic reporter as the game.
-- **Share latest diagnostic ZIP** opens Android's share chooser for that ZIP only.
-  It grants read access to that file, never to the app's data folder.
+On an APK containing the 0.7.6 diagnostic changes:
 
-The session checkpoint records startup/menu/world-loading/in-world phases and
-memory. A missing clean-exit marker indicates an interrupted process, which can
-also be an Android kill or a force stop. It does not by itself prove a crash.
-Fatal errors returned through the normal entry point keep that marker unset.
+1. Reproduce the problem. If Android closes the app, open Horizon again and wait
+   a few seconds so its background system-exit collector can finish.
+2. Open launcher Settings > **Diagnostic report** > **Export ZIP**.
+3. The system Files app opens **Horizon Android / Reports**. Copy/share the newest
+   `horizon-diagnostics-*.zip`. Review it before attaching it to an issue.
+4. Include the exact APK version/source commit, device, renderer, resolution,
+   and what you did immediately before the failure. State whether you returned
+   to the Horizon launcher or the Android home screen.
 
-Before resources are installed, the setup's **Diagnostics** button opens a
-separate Android window styled with the setup's shared dark palette and Geist
-fonts. Its labels are English, matching the setup. It can preview the latest log,
-export and share a ZIP, or retry starting the game without initializing the game
-renderer. Long-press the launcher icon and choose **Diagnostics** to open it
-directly. A failed early startup also routes the next normal launch there.
+Performance recording is not required. If it was enabled, its retained report
+can also contribute a bounded tail to the ZIP. Nothing is uploaded automatically.
 
-The startup marker is written before loading the game library and cleared after
-its first presented frame. The recovery process leaves the original session and
-logs in place; it does not rotate them or start the game to export them. The
-window itself does not load the native library; preview/export loads it lazily.
-If that library cannot load, the window still opens and displays the error, but
-native ZIP export is unavailable.
+The **Diagnostics** button shows the last handled error and whether the previous
+process lacked a clean finish marker. A process killed by Android or force-stopped
+by the user also lacks that marker; it is not automatically labelled a crash.
 
-On Android 11 and newer, `ApplicationExitInfo` can distinguish native/Java crashes,
-ANRs, low-memory and other exits. Availability depends on the OS. Up to eight
-system traces, at most 1 MiB each, stay in private app storage. Binary native
-traces contribute only a bounded crashed-thread summary to the ZIP; register and
-memory dumps remain private. No replacement signal handler is installed.
+## Contents and limits
 
-The game library carries a BuildId, and every CI build keeps the same library
-unstripped as the `starling-symbols-<abi>` artifact (90 days). To read the
-`libsunrise_android.so` frames of a tombstone summary, take the artifact of the
-build whose BuildId matches and run, with the NDK's tools:
+- `diagnostic.log`, rotated/previous logs: local Android/Rust log messages from
+  launch onward, up to 512 KiB per log. Redaction, process-memory reads and disk writes use a bounded worker queue;
+  overload drops messages rather than blocking rendering, with a dropped count
+  in the next session snapshot.
+- `current-session.json`, `previous-session.json`: build/ABI/PID, startup/game
+  phase, handled error and a five-second process-memory heartbeat. Context is
+  built only when a snapshot is due. These are last observations, not a profiler
+  and not a diagnosis of why a thread stopped.
+- `android-exits.json`: Android 11+ OS exit reasons, status, process importance,
+  PSS/RSS samples in KiB, device model/API and trace availability. Zero memory
+  values can mean no OS sample. Collection errors and unsupported Android
+  versions are explicit; one inaccessible trace does not discard other entries.
+- `last-rust-panic.txt` and available Horizon crash reports: bounded panic/error
+  details. These cannot intercept every signal or an Android low-memory kill.
+- `exit-*.trace-summary.txt`: selected fields from available native protobuf
+  tombstones: signal, crashed thread, up to 64 frames, relative PCs, module names
+  and Build IDs. Unknown/malformed/truncated traces may have no usable frames.
 
-```sh
-llvm-readelf -n libsunrise_android-symbols.so        # its Build ID, to match the summary's
-llvm-addr2line -f -C -e libsunrise_android-symbols.so 0x312e71c 0x30b30c4
+Raw system traces remain in private app storage, bounded to 1 MiB each / eight files.
+The Files provider exposes exported diagnostic ZIPs and standalone performance
+JSONL files only; session snapshots, raw logs and OS traces cannot be opened through it.
+They may contain private memory/path information. The ZIP excludes their raw
+memory/register dumps and instead includes a readable crashed-thread summary
+when decoding succeeds. ANR/plain-text traces get best-effort text redaction.
+Export **one ZIP** when reporting a problem; individual internal log files are not
+needed. JSONL files remain available for advanced performance analysis.
+Accounts, credentials, worlds, screenshots and launcher configuration are not
+exported. Redaction of arbitrary log text is **best effort**; inspect before
+sharing. ZIPs retain at most 4 MiB of text payload, 256 KiB per ordinary input,
+32 selected files and the three latest exported archives. The manifest records
+included/omitted files and source timestamps/truncation.
+
+## Native symbols for maintainers
+
+Release packaging preserves private `.debug` ELF files and matching metadata in
+`.local/android/native-symbols/<abi>/`, outside APKs and release attachments.
+Android libraries carry an ELF Build ID. Keep these symbols for published APKs;
+rebuilding a later revision does not recreate symbols for an earlier crash.
+
+Match the report's ABI and Build ID before passing its relative PCs to the NDK's
+`llvm-symbolizer --obj=<matching-file.debug> <relative-pc>`. Optimized release
+builds may have limited source-line information. Vendor GPU/Android libraries
+need their own symbols; our engine's symbols cannot resolve them.
+
+## If the launcher never opens
+
+Crashes before the native library/entry point loads cannot be logged by Rust.
+On Android 9/10 the OS exit-history API is unavailable. Some firmware also does
+not retain traces. In these cases collect an ADB log while reproducing, or ask
+for a device-specific test. With the correct device selected:
+
+```powershell
+adb -s SERIAL logcat -v threadtime > horizon-system-log.txt
+# Reproduce; stop collection with Ctrl+C.
+adb -s SERIAL shell dumpsys activity exit-info dev.horizon.android
 ```
 
-The addresses are the summary's `pc` values. Release libraries have no line
-tables, so this names functions, not lines.
+A full system log may include other apps' information. Review/redact it before
+sharing; do not post a full bugreport automatically. Avoid clearing the system
+log first, since it can erase the failure being investigated.
 
-Performance JSONL files in private `performance/` are capped at 8 MiB and 30
-minutes, with three retained reports and an eight-sample writer queue. Diagnostic
-ZIP payloads are capped at 4 MiB, 32 source files and 256 KiB per ordinary input;
-three ZIPs are retained. Long JSONL exports retain a complete header and trailing
-complete rows; the manifest identifies truncated or omitted inputs.
+## Verification
 
-The exporter excludes account files, worlds and configuration and redacts known
-credential/address patterns. Review the resulting archive before sharing because
-arbitrary third-party log text cannot be guaranteed free of private data. Nothing
-is uploaded automatically. CPU spans nest, worker totals overlap and GPU timings
-arrive late: these numbers identify correlations, not proof of lock contention.
+The standalone Rust probe in `tools/android_diagnostics_probe` was tested on
+Android API 36 / ARM64: a native abort without a panic hook was recovered as
+`native_crash`, status 6, with an OS tombstone; a separate Rust panic also saved
+its panic file. After relaunch, the real exporter produced a ZIP containing
+readable native frames/Build IDs and no binary memory dump. The probe was removed
+and the installed game/player data were not used. This verifies collection,
+not the causes of issues #22, #24, #33 or #34 and not every vendor's trace support.
 
-This port reuses Sunrise Android's existing diagnostics, exit-history, tombstone
-and performance recorder code. It adapts them to Starling's logging, streaming
-workers, GPU timers, translation keys and in-game settings. It does not add an
-automatic backend benchmark, change the selected graphics API or add a 32-bit APK.
-
-Run `python tools/test_android_diagnostics.py` to test the production writers,
-exporter, tombstone parser, frame summaries and span aggregation on the host.
-Build an ARM64 APK with `python packaging/android/build_apk.py` for device tests.
-
-## Resource installation
-
-Android uses an exclusive kernel file lock for preparation: the Rust standard
-library's file locking is unavailable on some Android toolchains. Concurrent
-preparation still waits for the same folder; the lock is not skipped.
-
-The installer checks the prepared schema, tables and auxiliary assets, including
-sounds, before activating resources. It keeps the previous resource folder until
-the new folder is published and restores it if publication fails. Retrying after
-a failed load resets the loader generation so the finished installation can reach
-the title screen instead of staying at **Starting Starling**.
-
-Starling generates its resource tables with Java exporters on the device. The
-older Android fork downloaded pre-generated engine tables instead, so their
-preparation times are not directly comparable. Download concurrency alone does
-not remove the exporter work. Public source trees and APKs do not contain
-Minecraft jars or prepared Minecraft resources.
+Host tests: `python tools/test_android_diagnostics.py`. Optional private fixture:
+set `HORIZON_NATIVE_TOMBSTONE_FIXTURE` to a saved Android protobuf trace to test
+its readable summary. Fixtures and device captures stay under ignored `.local/`.

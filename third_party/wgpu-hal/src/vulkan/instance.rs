@@ -1,6 +1,6 @@
 use alloc::{borrow::ToOwned as _, boxed::Box, ffi::CString, string::String, sync::Arc, vec::Vec};
 use core::{
-    ffi::{CStr, c_void},
+    ffi::{c_void, CStr},
     marker::PhantomData,
     slice,
     str::FromStr,
@@ -187,25 +187,6 @@ impl super::InstanceShared {
 
     pub fn extensions(&self) -> &[&'static CStr] {
         &self.extensions[..]
-    }
-}
-
-/// A custom libvulkan's `vkGetInstanceProcAddr` (Starling's custom GPU driver on Android),
-/// set before `init`: `init_with_callback` loads the entry points through it instead of the
-/// system's libvulkan. 0 (the default) loads the system driver.
-static CUSTOM_GET_INSTANCE_PROC_ADDR: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-
-/// Use `addr` (`vkGetInstanceProcAddr` resolved from an already loaded libvulkan) for the
-/// next Vulkan instances instead of the system's libvulkan. Starling's custom GPU driver.
-pub fn set_custom_get_instance_proc_addr(addr: usize) {
-    CUSTOM_GET_INSTANCE_PROC_ADDR.store(addr, std::sync::atomic::Ordering::SeqCst);
-}
-
-fn custom_get_instance_proc_addr() -> Option<usize> {
-    match CUSTOM_GET_INSTANCE_PROC_ADDR.load(std::sync::atomic::Ordering::SeqCst) {
-        0 => None,
-        addr => Some(addr),
     }
 }
 
@@ -496,7 +477,19 @@ impl super::Instance {
                 .flags(vk::AndroidSurfaceCreateFlagsKHR::empty())
                 .window(window);
 
-            unsafe { a_loader.create_android_surface(&info, None) }.expect("AndroidSurface failed")
+            // A window the driver refuses (`ERROR_NATIVE_WINDOW_IN_USE_KHR`: it is
+            // still connected to a surface that has not been destroyed, or to
+            // another graphics API) is a state the program can recover from by
+            // waiting and trying again. Panicking here took the whole process
+            // down, and nothing above could catch it.
+            match unsafe { a_loader.create_android_surface(&info, None) } {
+                Ok(surface) => surface,
+                Err(error) => {
+                    return Err(crate::InstanceError::new(format!(
+                        "AndroidSurface failed: {error:?}"
+                    )));
+                }
+            }
         };
 
         Ok(self.create_surface_from_vk_surface_khr(surface, None))
@@ -594,34 +587,17 @@ impl super::Instance {
 
         let entry = unsafe {
             profiling::scope!("Load vk library");
-            match custom_get_instance_proc_addr() {
-                // Starling's custom GPU driver (Android): its `vkGetInstanceProcAddr`, set
-                // before the instance is made, instead of the system's libvulkan.
-                Some(addr) => ash::Entry::from_static_fn(ash::StaticFn {
-                    // SAFETY: the address this setter took is `vkGetInstanceProcAddr`
-                    // resolved from a loaded libvulkan.
-                    get_instance_proc_addr: core::mem::transmute::<
-                        usize,
-                        vk::PFN_vkGetInstanceProcAddr,
-                    >(addr),
-                }),
-                None => {
-                    // ohos support is already fixed on ash main, but it's unclear when
-                    // a new release can happen.
-                    #[cfg(target_env = "ohos")]
-                    let loaded = ash::Entry::load_from("libvulkan.so");
-                    #[cfg(not(target_env = "ohos"))]
-                    let loaded = ash::Entry::load();
-                    loaded
-                }
-                .map_err(|err| {
-                    crate::InstanceError::with_source(
-                        String::from("missing Vulkan entry points"),
-                        err,
-                    )
-                })?,
-            }
-        };
+            // ohos support is already fixed on ash main, but it's unclear when
+            // a new release can happen.
+            #[cfg(target_env = "ohos")]
+            let loaded = ash::Entry::load_from("libvulkan.so");
+            #[cfg(not(target_env = "ohos"))]
+            let loaded = ash::Entry::load();
+            loaded
+        }
+        .map_err(|err| {
+            crate::InstanceError::with_source(String::from("missing Vulkan entry points"), err)
+        })?;
         let version = {
             profiling::scope!("vkEnumerateInstanceVersion");
             unsafe { entry.try_enumerate_instance_version() }

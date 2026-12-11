@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Check #1527: per-dimension /forceload add/remove across normal restarts.
 
-Build sunrise-client and sunrise-ctl with the fast profile first, then run:
+Build horizon-client and horizon-ctl with the fast profile first, then run:
   python3 tools/singleplayer_forced_chunks_audit.py --case force-save
-Runs singleplayer on its server thread, using scratch homes.
+Runs both default server-thread and in-frame singleplayer, using scratch homes.
 """
 import argparse
 import os
@@ -13,12 +13,8 @@ import subprocess
 import tempfile
 import time
 
-import sys
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from tools.agent_control_e2e import Cli
-from tools import lab
+from agent_control_e2e import Cli
+import lab
 
 
 DIMENSIONS = ('the_nether', 'the_end', 'overworld')
@@ -43,22 +39,24 @@ def query(cli, dimension, expected):
     raise AssertionError(f'{dimension}: expected {expected}, got {reply}')
 
 
-def run(bin_dir, resources):
+def run(bin_dir, resources, in_frame):
     with tempfile.TemporaryDirectory(prefix='hz-force-save-') as scratch:
         work = Path(scratch)
         previous = None
         for stage in range(3):
             # Every process gets fresh homes; copy only this fixture's saved world.
             env = lab.game_env({k: v for k, v in os.environ.items() if k not in (
-                'SUNRISE_HOME', 'SUNRISE_LAUNCHER_HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME')})
-            home = Path(env['SUNRISE_HOME'])
+                'HORIZON_HOME', 'HORIZON_LAUNCHER_HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME')})
+            home = Path(env['HORIZON_HOME'])
             if previous is not None:
                 shutil.copytree(previous, home / 'saves')
             socket = work / f'{stage}.sock'
-            cli = Cli(bin_dir / 'sunrise-ctl', socket, home, env)
-            args = [str(bin_dir / 'sunrise-client'), '--resources', str(resources),
+            cli = Cli(bin_dir / 'horizon-ctl', socket, home, env)
+            args = [str(bin_dir / 'horizon-client'), '--resources', str(resources),
                     '--world', 'forced', '--creative', '--seed', '4242', '--offscreen',
                     '--render-distance', '4', '--control', '--control-socket', str(socket)]
+            if in_frame:
+                args.append('--in-frame')
             with (work / f'{stage}.log').open('w') as log:
                 process = subprocess.Popen(args, cwd=home, env=env, stdout=log, stderr=log)
                 try:
@@ -96,7 +94,7 @@ def run(bin_dir, resources):
                         process.terminate()
                         process.wait(timeout=30)
             previous = home / 'saves'
-        print('PASS force-save: three dimensions, add/remove/restart')
+        print(f'PASS force-save: {"in-frame" if in_frame else "server-thread"}, three dimensions, add/remove/restart')
 
 
 def main():
@@ -104,7 +102,8 @@ def main():
     parser.add_argument('--case', choices=['force-save'], default='force-save')
     parser.add_argument('--bin-dir', type=Path, default=Path(__file__).resolve().parents[1] / 'target/fast')
     args = parser.parse_args()
-    run(args.bin_dir.resolve(), lab.RESOURCES.resolve())
+    for in_frame in (False, True):
+        run(args.bin_dir.resolve(), lab.RESOURCES.resolve(), in_frame)
 
 
 if __name__ == '__main__':

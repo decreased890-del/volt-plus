@@ -4194,8 +4194,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     None => "",
                 };
                 let level_str = match level {
-                    Sl::Zero if gather.is_none() && depth_ref.is_some() => "LevelZero",
-                    Sl::Zero if gather.is_none() => "Level",
+                    Sl::Zero if gather.is_none() => "LevelZero",
                     Sl::Auto | Sl::Zero => "",
                     Sl::Exact(_) => "Level",
                     Sl::Bias(_) => "Bias",
@@ -4221,9 +4220,6 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                 }
 
                 match level {
-                    Sl::Zero if gather.is_none() && depth_ref.is_none() => {
-                        write!(self.out, ", 0.0")?
-                    }
                     Sl::Auto | Sl::Zero => {}
                     Sl::Exact(expr) => {
                         write!(self.out, ", ")?;
@@ -4242,14 +4238,8 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                 }
 
                 if let Some(offset) = offset {
-                    let suffix = match *func_ctx.resolve_type(offset, &module.types) {
-                        TypeInner::Scalar(_) => "",
-                        TypeInner::Vector { size, .. } => common::vector_size_str(size),
-                        _ => unreachable!(), // validated offsets are signed scalars or vectors
-                    };
-                    // Work around https://github.com/microsoft/DirectXShaderCompiler/issues/5082#issuecomment-1540147807
-                    // without changing the validated offset's width.
-                    write!(self.out, ", int{suffix}(")?;
+                    write!(self.out, ", ")?;
+                    write!(self.out, "int2(")?; // work around https://github.com/microsoft/DirectXShaderCompiler/issues/5082#issuecomment-1540147807
                     self.write_const_expression(module, offset, func_ctx.expressions)?;
                     write!(self.out, ")")?;
                 }

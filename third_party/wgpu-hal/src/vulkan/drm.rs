@@ -8,7 +8,7 @@ use ash::{ext, khr, vk};
 
 use drm::{
     self,
-    control::{self, Device as _, connector},
+    control::{self, connector, Device as _},
 };
 
 struct Card(i32);

@@ -2,11 +2,13 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::hash::Hash;
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use android_activity::input::{InputEvent, KeyAction, Keycode, MotionAction};
+use android_activity::input::{
+    Axis, InputEvent, KeyAction, Keycode, MetaState, MotionAction, Source,
+};
 use android_activity::{
     AndroidApp, AndroidAppWaker, ConfigurationRef, InputStatus, MainEvent, Rect,
 };
@@ -26,6 +28,81 @@ use crate::window::{
 };
 
 mod keycodes;
+mod mouse_state;
+
+static POINTER_DEVICES: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+pub(crate) fn pointer_device(id: i32) -> bool {
+    POINTER_DEVICES.lock().unwrap().contains(&id)
+}
+static GAMEPAD_DEVICES: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+pub(crate) fn set_gamepad_devices(ids: &[i32]) {
+    *GAMEPAD_DEVICES.lock().unwrap() = ids.to_vec();
+}
+static NATIVE_TEXT_INPUT_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_native_text_input_active(active: bool) {
+    NATIVE_TEXT_INPUT_ACTIVE.store(active, Ordering::Release);
+}
+
+pub(crate) fn text_input_active() -> bool {
+    NATIVE_TEXT_INPUT_ACTIVE.load(Ordering::Acquire)
+}
+
+pub(crate) mod viewport;
+
+static NATIVE_INPUT_X: AtomicU64 = AtomicU64::new(1.0f64.to_bits());
+static NATIVE_INPUT_Y: AtomicU64 = AtomicU64::new(1.0f64.to_bits());
+
+pub(crate) fn set_native_input_scale(scale: [f64; 2]) {
+    let safe = |value: f64| {
+        if value.is_finite() && value > 0.0 {
+            value
+        } else {
+            1.0
+        }
+    };
+    NATIVE_INPUT_X.store(safe(scale[0]).to_bits(), Ordering::Relaxed);
+    NATIVE_INPUT_Y.store(safe(scale[1]).to_bits(), Ordering::Relaxed);
+}
+
+pub(crate) fn native_input_scale() -> [f64; 2] {
+    [
+        f64::from_bits(NATIVE_INPUT_X.load(Ordering::Relaxed)),
+        f64::from_bits(NATIVE_INPUT_Y.load(Ordering::Relaxed)),
+    ]
+}
+
+fn native_render_size(physical: PhysicalSize<u32>) -> PhysicalSize<u32> {
+    let [sx, sy] = native_input_scale();
+    let [_, _, width, height] = viewport::rect([physical.width, physical.height]);
+    PhysicalSize::new(
+        (width as f64 * sx).round().max(1.0) as u32,
+        (height as f64 * sy).round().max(1.0) as u32,
+    )
+}
+
+fn native_pointer_position(x: f64, y: f64) -> PhysicalPosition<f64> {
+    let [x, y] = viewport::position([x, y], native_input_scale());
+    PhysicalPosition::new(x, y)
+}
+
+fn modifiers(meta: MetaState) -> crate::keyboard::ModifiersState {
+    use crate::keyboard::ModifiersState as M;
+    let mut value = M::empty();
+    if meta.shift_on() {
+        value |= M::SHIFT;
+    }
+    if meta.ctrl_on() {
+        value |= M::CONTROL;
+    }
+    if meta.alt_on() {
+        value |= M::ALT;
+    }
+    if meta.meta_on() {
+        value |= M::SUPER;
+    }
+    value
+}
 
 pub(crate) use crate::cursor::{
     NoCustomCursor as PlatformCustomCursor, NoCustomCursor as PlatformCustomCursorSource,
@@ -33,21 +110,15 @@ pub(crate) use crate::cursor::{
 pub(crate) use crate::icon::NoIcon as PlatformIcon;
 
 static HAS_FOCUS: AtomicBool = AtomicBool::new(true);
-
-/// Sunrise's patch: the app's hook (`platform::android::set_input_hook`), which sees each input
-/// event before this backend turns it into window events.
-static INPUT_HOOK: std::sync::OnceLock<crate::platform::android::InputHook> =
-    std::sync::OnceLock::new();
-
-pub(crate) fn set_input_hook(hook: crate::platform::android::InputHook) {
-    let _ = INPUT_HOOK.set(hook);
-}
+static IN_SINGLE_ITERATION: AtomicBool = AtomicBool::new(false);
 
 /// Returns the minimum `Option<Duration>`, taking into account that `None`
 /// equates to an infinite timeout, not a zero timeout (so can't just use
 /// `Option::min`)
 fn min_timeout(a: Option<Duration>, b: Option<Duration>) -> Option<Duration> {
-    a.map_or(b, |a_timeout| b.map_or(Some(a_timeout), |b_timeout| Some(a_timeout.min(b_timeout))))
+    a.map_or(b, |a_timeout| {
+        b.map_or(Some(a_timeout), |b_timeout| Some(a_timeout.min(b_timeout)))
+    })
 }
 
 struct PeekableReceiver<T> {
@@ -68,12 +139,12 @@ impl<T> PeekableReceiver<T> {
             Ok(v) => {
                 self.first = Some(v);
                 true
-            },
+            }
             Err(mpsc::TryRecvError::Empty) => false,
             Err(mpsc::TryRecvError::Disconnected) => {
                 warn!("Channel was disconnected when checking incoming");
                 false
-            },
+            }
         }
     }
 
@@ -91,7 +162,9 @@ struct SharedFlagSetter {
 }
 impl SharedFlagSetter {
     pub fn set(&self) -> bool {
-        self.flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed).is_ok()
+        self.flag
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Relaxed)
+            .is_ok()
     }
 }
 
@@ -105,11 +178,15 @@ struct SharedFlag {
 // was queued and be able to read and clear the state atomically)
 impl SharedFlag {
     pub fn new() -> Self {
-        Self { flag: Arc::new(AtomicBool::new(false)) }
+        Self {
+            flag: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     pub fn setter(&self) -> SharedFlagSetter {
-        SharedFlagSetter { flag: self.flag.clone() }
+        SharedFlagSetter {
+            flag: self.flag.clone(),
+        }
     }
 
     pub fn get_and_reset(&self) -> bool {
@@ -125,13 +202,16 @@ pub struct RedrawRequester {
 
 impl RedrawRequester {
     fn new(flag: &SharedFlag, waker: AndroidAppWaker) -> Self {
-        RedrawRequester { flag: flag.setter(), waker }
+        RedrawRequester {
+            flag: flag.setter(),
+            waker,
+        }
     }
 
     pub fn request_redraw(&self) {
-        if self.flag.set() {
+        if self.flag.set() && !IN_SINGLE_ITERATION.load(Ordering::Relaxed) {
             // Only explicitly try to wake up the main loop when the flag
-            // value changes
+            // value changes outside single_iteration
             self.waker.wake();
         }
     }
@@ -152,6 +232,8 @@ pub struct EventLoop<T: 'static> {
     cause: StartCause,
     ignore_volume_keys: bool,
     combining_accent: Option<char>,
+    modifiers: crate::keyboard::ModifiersState,
+    mouse: mouse_state::MouseState,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -162,7 +244,10 @@ pub(crate) struct PlatformSpecificEventLoopAttributes {
 
 impl Default for PlatformSpecificEventLoopAttributes {
     fn default() -> Self {
-        Self { android_app: Default::default(), ignore_volume_keys: true }
+        Self {
+            android_app: Default::default(),
+            ignore_volume_keys: true,
+        }
     }
 }
 
@@ -201,6 +286,8 @@ impl<T: 'static> EventLoop<T> {
             cause: StartCause::Init,
             ignore_volume_keys: attributes.ignore_volume_keys,
             combining_accent: None,
+            modifiers: crate::keyboard::ModifiersState::empty(),
+            mouse: mouse_state::MouseState::default(),
         })
     }
 
@@ -222,15 +309,15 @@ impl<T: 'static> EventLoop<T> {
             match event {
                 MainEvent::InitWindow { .. } => {
                     callback(event::Event::Resumed, self.window_target());
-                },
+                }
                 MainEvent::TerminateWindow { .. } => {
                     callback(event::Event::Suspended, self.window_target());
-                },
+                }
                 MainEvent::WindowResized { .. } => resized = true,
                 MainEvent::RedrawNeeded { .. } => pending_redraw = true,
                 MainEvent::ContentRectChanged { .. } => {
                     warn!("TODO: find a way to notify application of content rect change");
-                },
+                }
                 MainEvent::GainedFocus => {
                     HAS_FOCUS.store(true, Ordering::Relaxed);
                     callback(
@@ -240,8 +327,10 @@ impl<T: 'static> EventLoop<T> {
                         },
                         self.window_target(),
                     );
-                },
+                }
                 MainEvent::LostFocus => {
+                    self.mouse = mouse_state::MouseState::default();
+                    self.modifiers = crate::keyboard::ModifiersState::empty();
                     HAS_FOCUS.store(false, Ordering::Relaxed);
                     callback(
                         event::Event::WindowEvent {
@@ -250,7 +339,7 @@ impl<T: 'static> EventLoop<T> {
                         },
                         self.window_target(),
                     );
-                },
+                }
                 MainEvent::ConfigChanged { .. } => {
                     let monitor = MonitorHandle::new(self.android_app.clone());
                     let old_scale_factor = monitor.scale_factor();
@@ -270,43 +359,43 @@ impl<T: 'static> EventLoop<T> {
                         };
                         callback(event, self.window_target());
                     }
-                },
+                }
                 MainEvent::LowMemory => {
                     callback(event::Event::MemoryWarning, self.window_target());
-                },
+                }
                 MainEvent::Start => {
                     // XXX: how to forward this state to applications?
                     warn!("TODO: forward onStart notification to application");
-                },
+                }
                 MainEvent::Resume { .. } => {
                     debug!("App Resumed - is running");
                     self.running = true;
-                },
+                }
                 MainEvent::SaveState { .. } => {
                     // XXX: how to forward this state to applications?
                     // XXX: also how do we expose state restoration to apps?
                     warn!("TODO: forward saveState notification to application");
-                },
+                }
                 MainEvent::Pause => {
                     debug!("App Paused - stopped running");
                     self.running = false;
-                },
+                }
                 MainEvent::Stop => {
                     // XXX: how to forward this state to applications?
                     warn!("TODO: forward onStop notification to application");
-                },
+                }
                 MainEvent::Destroy => {
                     // XXX: maybe exit mainloop to drop things before being
                     // killed by the OS?
                     warn!("TODO: forward onDestroy notification to application");
-                },
+                }
                 MainEvent::InsetsChanged { .. } => {
                     // XXX: how to forward this state to applications?
                     warn!("TODO: handle Android InsetsChanged notification");
-                },
+                }
                 unknown => {
                     trace!("Unknown MainEvent {unknown:?} (ignored)");
-                },
+                }
             }
         } else {
             trace!("No main event to handle");
@@ -328,7 +417,7 @@ impl<T: 'static> EventLoop<T> {
             },
             Err(err) => {
                 tracing::warn!("Failed to get input events iterator: {err:?}");
-            },
+            }
         }
 
         // Empty the user event buffer
@@ -349,7 +438,7 @@ impl<T: 'static> EventLoop<T> {
                 };
                 let event = event::Event::WindowEvent {
                     window_id: window::WindowId(WindowId),
-                    event: event::WindowEvent::Resized(size),
+                    event: event::WindowEvent::Resized(native_render_size(size)),
                 };
                 callback(event, self.window_target());
             }
@@ -366,9 +455,11 @@ impl<T: 'static> EventLoop<T> {
         }
 
         // This is always the last event we dispatch before poll again
+        IN_SINGLE_ITERATION.store(true, Ordering::Relaxed);
         callback(event::Event::AboutToWait, self.window_target());
+        IN_SINGLE_ITERATION.store(false, Ordering::Relaxed);
 
-        self.pending_redraw = pending_redraw;
+        self.pending_redraw = pending_redraw | self.redraw_flag.get_and_reset();
     }
 
     fn handle_input_event<F>(
@@ -380,26 +471,171 @@ impl<T: 'static> EventLoop<T> {
     where
         F: FnMut(event::Event<T>, &RootAEL),
     {
-        // Sunrise's patch: what the app's hook answers goes no further.
-        if let Some(status) = INPUT_HOOK.get().and_then(|hook| hook(event)) {
-            return status;
-        }
         let mut input_status = InputStatus::Handled;
         match event {
             InputEvent::MotionEvent(motion_event) => {
+                let source = motion_event.source();
+                let is_mouse_tool = motion_event
+                    .pointers()
+                    .next()
+                    .is_some_and(|p| p.tool_type() == android_activity::input::ToolType::Mouse);
+                if is_mouse_tool
+                    || matches!(
+                        source,
+                        Source::Mouse | Source::MouseRelative | Source::Touchpad
+                    )
+                {
+                    {
+                        let mut devices = POINTER_DEVICES.lock().unwrap();
+                        if !devices.contains(&motion_event.device_id()) {
+                            devices.push(motion_event.device_id());
+                        }
+                    }
+                    let device_id = event::DeviceId(DeviceId(motion_event.device_id()));
+                    let window_id = window::WindowId(WindowId);
+                    let mods = modifiers(motion_event.meta_state());
+                    if self.modifiers != mods {
+                        self.modifiers = mods;
+                        callback(
+                            event::Event::WindowEvent {
+                                window_id,
+                                event: event::WindowEvent::ModifiersChanged(mods.into()),
+                            },
+                            self.window_target(),
+                        );
+                    }
+                    let Some(pointer) = motion_event.pointers().next() else {
+                        self.mouse = mouse_state::MouseState::default();
+                        return InputStatus::Handled;
+                    };
+                    let raw_buttons = motion_event.button_state().0;
+                    let effective_buttons = if raw_buttons == 0
+                        && source != Source::Touchpad
+                        && matches!(
+                            motion_event.action(),
+                            MotionAction::Down
+                                | MotionAction::PointerDown
+                                | MotionAction::Move
+                                | MotionAction::ButtonPress
+                        )
+                        && (is_mouse_tool || matches!(source, Source::Mouse | Source::MouseRelative))
+                        && matches!(
+                            motion_event.action(),
+                            MotionAction::Down | MotionAction::PointerDown | MotionAction::ButtonPress
+                        )
+                    {
+                        1
+                    } else if raw_buttons == 0
+                        && self.mouse.buttons() == 1
+                        && matches!(motion_event.action(), MotionAction::Move)
+                    {
+                        1
+                    } else {
+                        raw_buttons
+                    };
+                    let sample = mouse_state::Sample {
+                        action: motion_event.action().into(),
+                        x: f64::from(pointer.x()),
+                        y: f64::from(pointer.y()),
+                        rel_x: f64::from(pointer.axis_value(Axis::RelativeX)),
+                        rel_y: f64::from(pointer.axis_value(Axis::RelativeY)),
+                        buttons: effective_buttons,
+                        wheel: (
+                            pointer.axis_value(Axis::Hscroll),
+                            pointer.axis_value(Axis::Vscroll),
+                        ),
+                        relative: source == Source::MouseRelative,
+                        touchpad: source == Source::Touchpad,
+                    };
+                    for mouse in self.mouse.update(sample) {
+                        use mouse_state::Event as M;
+                        let event = match mouse {
+                            M::Relative(x, y) => {
+                                callback(
+                                    event::Event::DeviceEvent {
+                                        device_id,
+                                        event: event::DeviceEvent::MouseMotion { delta: (x, y) },
+                                    },
+                                    self.window_target(),
+                                );
+                                continue;
+                            }
+                            M::Enter => event::WindowEvent::CursorEntered { device_id },
+                            M::Leave => event::WindowEvent::CursorLeft { device_id },
+                            M::Position(x, y) => event::WindowEvent::CursorMoved {
+                                device_id,
+                                position: native_pointer_position(x, y),
+                            },
+                            M::Wheel(x, y) => event::WindowEvent::MouseWheel {
+                                device_id,
+                                delta: event::MouseScrollDelta::LineDelta(x, y),
+                                phase: event::TouchPhase::Moved,
+                            },
+                            M::Button(bit, down) => event::WindowEvent::MouseInput {
+                                device_id,
+                                state: if down {
+                                    event::ElementState::Pressed
+                                } else {
+                                    event::ElementState::Released
+                                },
+                                button: match bit {
+                                    1 => event::MouseButton::Left,
+                                    2 => event::MouseButton::Right,
+                                    4 => event::MouseButton::Middle,
+                                    8 => event::MouseButton::Back,
+                                    _ => event::MouseButton::Forward,
+                                },
+                            },
+                        };
+                        callback(
+                            event::Event::WindowEvent { window_id, event },
+                            self.window_target(),
+                        );
+                    }
+                    return InputStatus::Handled;
+                }
+                if u32::from(source) & 0x01000010 == 0x01000010 {
+                    let device_id = event::DeviceId(DeviceId(motion_event.device_id()));
+                    if let Some(pointer) = motion_event.pointers().next() {
+                        for axis in [
+                            Axis::X,
+                            Axis::Y,
+                            Axis::Z,
+                            Axis::Rz,
+                            Axis::HatX,
+                            Axis::HatY,
+                            Axis::Ltrigger,
+                            Axis::Rtrigger,
+                            Axis::Gas,
+                            Axis::Brake,
+                        ] {
+                            callback(
+                                event::Event::DeviceEvent {
+                                    device_id,
+                                    event: event::DeviceEvent::Motion {
+                                        axis: axis.into(),
+                                        value: f64::from(pointer.axis_value(axis)),
+                                    },
+                                },
+                                self.window_target(),
+                            );
+                        }
+                    }
+                    return InputStatus::Handled;
+                }
                 let window_id = window::WindowId(WindowId);
                 let device_id = event::DeviceId(DeviceId(motion_event.device_id()));
 
                 let phase = match motion_event.action() {
                     MotionAction::Down | MotionAction::PointerDown => {
                         Some(event::TouchPhase::Started)
-                    },
+                    }
                     MotionAction::Up | MotionAction::PointerUp => Some(event::TouchPhase::Ended),
                     MotionAction::Move => Some(event::TouchPhase::Moved),
                     MotionAction::Cancel => Some(event::TouchPhase::Cancelled),
                     _ => {
                         None // TODO mouse events
-                    },
+                    }
                 };
                 if let Some(phase) = phase {
                     let pointers: Box<dyn Iterator<Item = android_activity::input::Pointer<'_>>> =
@@ -408,15 +644,44 @@ impl<T: 'static> EventLoop<T> {
                                 Box::new(std::iter::once(
                                     motion_event.pointer_at_index(motion_event.pointer_index()),
                                 ))
-                            },
+                            }
                             event::TouchPhase::Moved | event::TouchPhase::Cancelled => {
                                 Box::new(motion_event.pointers())
-                            },
+                            }
                         };
 
                     for pointer in pointers {
+                        // Bars/cutouts are not game targets. Do not clamp a new
+                        // touch onto an edge button; existing touches still get
+                        // move/end events so no held action becomes stuck.
+                        if phase == event::TouchPhase::Started
+                            && !viewport::contains(pointer.x() as f64, pointer.y() as f64)
+                        {
+                            continue;
+                        }
                         let location =
-                            PhysicalPosition { x: pointer.x() as _, y: pointer.y() as _ };
+                            native_pointer_position(pointer.x() as f64, pointer.y() as f64);
+                        static LAST_TOUCH: std::sync::Mutex<[(u64, f64, f64); 10]> =
+                            std::sync::Mutex::new([(u64::MAX, 0.0, 0.0); 10]);
+                        let pid = pointer.pointer_id() as u64;
+                        if let Ok(mut table) = LAST_TOUCH.lock() {
+                            let slot = (pid as usize) % table.len();
+                            if phase == event::TouchPhase::Moved
+                                && table[slot].0 == pid
+                                && (table[slot].1 - location.x).abs() < 0.05
+                                && (table[slot].2 - location.y).abs() < 0.05
+                            {
+                                continue;
+                            }
+                            if matches!(
+                                phase,
+                                event::TouchPhase::Ended | event::TouchPhase::Cancelled
+                            ) {
+                                table[slot] = (u64::MAX, 0.0, 0.0);
+                            } else {
+                                table[slot] = (pid, location.x, location.y);
+                            }
+                        }
                         trace!(
                             "Input event {device_id:?}, {phase:?}, loc={location:?}, \
                              pointer={pointer:?}"
@@ -434,8 +699,75 @@ impl<T: 'static> EventLoop<T> {
                         callback(event, self.window_target());
                     }
                 }
-            },
+            }
             InputEvent::KeyEvent(key) => {
+                // Keep controller buttons separate from keyboard bindings and IME.
+                // A hardware phone D-pad remains a keyboard, not a gamepad.
+                let source = u32::from(key.source());
+                let is_mouse_device = key.source() == Source::Mouse
+                    || key.source() == Source::MouseRelative
+                    || (source & 0x00002002 == 0x00002002)
+                    || POINTER_DEVICES.lock().unwrap().contains(&key.device_id());
+                if is_mouse_device && key.key_code() == Keycode::Back {
+                    if key.action() == KeyAction::Down && key.repeat_count() > 0 {
+                        return InputStatus::Handled;
+                    }
+                    let state = if key.action() == KeyAction::Down {
+                        event::ElementState::Pressed
+                    } else {
+                        event::ElementState::Released
+                    };
+                    callback(
+                        event::Event::WindowEvent {
+                            window_id: window::WindowId(WindowId),
+                            event: event::WindowEvent::MouseInput {
+                                device_id: event::DeviceId(DeviceId(key.device_id())),
+                                state,
+                                button: event::MouseButton::Right,
+                            },
+                        },
+                        self.window_target(),
+                    );
+                    return InputStatus::Handled;
+                }
+                if source & 0x401 == 0x401
+                    || source & 0x01000010 == 0x01000010
+                    || GAMEPAD_DEVICES.lock().unwrap().contains(&key.device_id())
+                {
+                    let code = u32::from(key.key_code());
+                    if matches!(code, 4 | 19..=22 | 96 | 97 | 99 | 100 | 102..=109) {
+                        if key.action() == KeyAction::Down && key.repeat_count() > 0 {
+                            return InputStatus::Handled;
+                        }
+                        callback(
+                            event::Event::DeviceEvent {
+                                device_id: event::DeviceId(DeviceId(key.device_id())),
+                                event: event::DeviceEvent::Button {
+                                    button: code,
+                                    state: if key.action() == KeyAction::Down {
+                                        event::ElementState::Pressed
+                                    } else {
+                                        event::ElementState::Released
+                                    },
+                                },
+                            },
+                            self.window_target(),
+                        );
+                        return InputStatus::Handled;
+                    }
+                }
+                if NATIVE_TEXT_INPUT_ACTIVE.load(Ordering::Acquire)
+                    && !matches!(
+                        key.key_code(),
+                        Keycode::Back
+                            | Keycode::Escape
+                            | Keycode::VolumeUp
+                            | Keycode::VolumeDown
+                            | Keycode::VolumeMute
+                    )
+                {
+                    return InputStatus::Unhandled;
+                }
                 match key.key_code() {
                     // Flag keys related to volume as unhandled. While winit does not have a way for
                     // applications to configure what keys to flag as handled,
@@ -445,7 +777,7 @@ impl<T: 'static> EventLoop<T> {
                         if self.ignore_volume_keys =>
                     {
                         input_status = InputStatus::Unhandled
-                    },
+                    }
                     keycode => {
                         let state = match key.action() {
                             KeyAction::Down => event::ElementState::Pressed,
@@ -466,6 +798,17 @@ impl<T: 'static> EventLoop<T> {
                             None
                         };
 
+                        let mods = modifiers(key.meta_state());
+                        if self.modifiers != mods {
+                            self.modifiers = mods;
+                            callback(
+                                event::Event::WindowEvent {
+                                    window_id: window::WindowId(WindowId),
+                                    event: event::WindowEvent::ModifiersChanged(mods.into()),
+                                },
+                                self.window_target(),
+                            );
+                        }
                         let event = event::Event::WindowEvent {
                             window_id: window::WindowId(WindowId),
                             event: event::WindowEvent::KeyboardInput {
@@ -483,12 +826,12 @@ impl<T: 'static> EventLoop<T> {
                             },
                         };
                         callback(event, self.window_target());
-                    },
+                    }
                 }
-            },
+            }
             _ => {
                 warn!("Unknown android_activity input event {event:?}")
-            },
+            }
         }
 
         input_status
@@ -509,13 +852,13 @@ impl<T: 'static> EventLoop<T> {
             match self.pump_events(None, &mut event_handler) {
                 PumpStatus::Exit(0) => {
                     break Ok(());
-                },
+                }
                 PumpStatus::Exit(code) => {
                     break Err(EventLoopError::ExitFailure(code));
-                },
+                }
                 _ => {
                     continue;
-                },
+                }
             }
         }
     }
@@ -571,7 +914,7 @@ impl<T: 'static> EventLoop<T> {
                     ControlFlow::Poll => Some(Duration::ZERO),
                     ControlFlow::WaitUntil(wait_deadline) => {
                         Some(wait_deadline.saturating_duration_since(start))
-                    },
+                    }
                 };
 
                 min_timeout(control_flow_timeout, timeout)
@@ -583,40 +926,39 @@ impl<T: 'static> EventLoop<T> {
 
             match poll_event {
                 android_activity::PollEvent::Wake => {
-                    // In the X11 backend it's noted that too many false-positive wake ups
-                    // would cause the event loop to run continuously. They handle this by
-                    // re-checking for pending events (assuming they cover all
-                    // valid reasons for a wake up).
-                    //
-                    // For now, user_events and redraw_requests are the only reasons to expect
-                    // a wake up here so we can ignore the wake up if there are no events/requests.
-                    // We also ignore wake ups while suspended.
                     self.pending_redraw |= self.redraw_flag.get_and_reset();
-                    if !self.running
-                        || (!self.pending_redraw && !self.user_events_receiver.has_incoming())
-                    {
+                    if !self.running {
                         return;
                     }
-                },
-                android_activity::PollEvent::Timeout => {},
+                }
+                android_activity::PollEvent::Timeout => {}
                 android_activity::PollEvent::Main(event) => {
                     main_event = Some(event);
-                },
+                }
                 unknown_event => {
                     warn!("Unknown poll event {unknown_event:?} (ignored)");
-                },
+                }
             }
 
             self.cause = match self.control_flow() {
                 ControlFlow::Poll => StartCause::Poll,
-                ControlFlow::Wait => StartCause::WaitCancelled { start, requested_resume: None },
+                ControlFlow::Wait => StartCause::WaitCancelled {
+                    start,
+                    requested_resume: None,
+                },
                 ControlFlow::WaitUntil(deadline) => {
                     if Instant::now() < deadline {
-                        StartCause::WaitCancelled { start, requested_resume: Some(deadline) }
+                        StartCause::WaitCancelled {
+                            start,
+                            requested_resume: Some(deadline),
+                        }
                     } else {
-                        StartCause::ResumeTimeReached { start, requested_resume: deadline }
+                        StartCause::ResumeTimeReached {
+                            start,
+                            requested_resume: deadline,
+                        }
                     }
-                },
+                }
             };
 
             self.single_iteration(main_event, &mut callback);
@@ -659,7 +1001,9 @@ impl<T: 'static> Clone for EventLoopProxy<T> {
 
 impl<T> EventLoopProxy<T> {
     pub fn send_event(&self, event: T) -> Result<(), event_loop::EventLoopClosed<T>> {
-        self.user_events_sender.send(event).map_err(|err| event_loop::EventLoopClosed(err.0))?;
+        self.user_events_sender
+            .send(event)
+            .map_err(|err| event_loop::EventLoopClosed(err.0))?;
         self.waker.wake();
         Ok(())
     }
@@ -679,7 +1023,9 @@ impl ActiveEventLoop {
 
     pub fn create_custom_cursor(&self, source: CustomCursorSource) -> CustomCursor {
         let _ = source.inner;
-        CustomCursor { inner: PlatformCustomCursor }
+        CustomCursor {
+            inner: PlatformCustomCursor,
+        }
     }
 
     pub fn available_monitors(&self) -> VecDeque<MonitorHandle> {
@@ -707,7 +1053,9 @@ impl ActiveEventLoop {
     pub fn raw_display_handle_rwh_06(
         &self,
     ) -> Result<rwh_06::RawDisplayHandle, rwh_06::HandleError> {
-        Ok(rwh_06::RawDisplayHandle::Android(rwh_06::AndroidDisplayHandle::new()))
+        Ok(rwh_06::RawDisplayHandle::Android(
+            rwh_06::AndroidDisplayHandle::new(),
+        ))
     }
 
     pub(crate) fn set_control_flow(&self, control_flow: ControlFlow) {
@@ -779,6 +1127,9 @@ impl From<u64> for WindowId {
 pub struct DeviceId(i32);
 
 impl DeviceId {
+    pub(crate) fn native_id(self) -> i32 {
+        self.0
+    }
     pub const fn dummy() -> Self {
         DeviceId(0)
     }
@@ -799,7 +1150,10 @@ impl Window {
     ) -> Result<Self, error::OsError> {
         // FIXME this ignores requested window attributes
 
-        Ok(Self { app: el.app.clone(), redraw_requester: el.redraw_requester.clone() })
+        Ok(Self {
+            app: el.app.clone(),
+            redraw_requester: el.redraw_requester.clone(),
+        })
     }
 
     pub(crate) fn maybe_queue_on_main(&self, f: impl FnOnce(&Self) + Send + 'static) {
@@ -851,7 +1205,27 @@ impl Window {
     }
 
     pub fn inner_size(&self) -> PhysicalSize<u32> {
-        self.outer_size()
+        native_render_size(self.outer_size())
+    }
+
+    pub fn set_render_size(&self, size: PhysicalSize<u32>) -> std::io::Result<PhysicalSize<u32>> {
+        let physical = self.outer_size();
+        if physical.width == 0 || physical.height == 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "Native window unavailable",
+            ));
+        }
+        if size.width == 0 || size.height == 0 {
+            set_native_input_scale([1.0, 1.0]);
+        } else {
+            let [_, _, width, height] = viewport::rect([physical.width, physical.height]);
+            set_native_input_scale([
+                size.width as f64 / width as f64,
+                size.height as f64 / height as f64,
+            ]);
+        }
+        Ok(self.inner_size())
     }
 
     pub fn request_inner_size(&self, _size: Size) -> Option<PhysicalSize<u32>> {
@@ -945,31 +1319,41 @@ impl Window {
     pub fn set_cursor(&self, _: Cursor) {}
 
     pub fn set_cursor_position(&self, _: Position) -> Result<(), error::ExternalError> {
-        Err(error::ExternalError::NotSupported(error::NotSupportedError::new()))
+        Err(error::ExternalError::NotSupported(
+            error::NotSupportedError::new(),
+        ))
     }
 
     pub fn set_cursor_grab(&self, _: CursorGrabMode) -> Result<(), error::ExternalError> {
-        Err(error::ExternalError::NotSupported(error::NotSupportedError::new()))
+        Err(error::ExternalError::NotSupported(
+            error::NotSupportedError::new(),
+        ))
     }
 
     pub fn set_cursor_visible(&self, _: bool) {}
 
     pub fn drag_window(&self) -> Result<(), error::ExternalError> {
-        Err(error::ExternalError::NotSupported(error::NotSupportedError::new()))
+        Err(error::ExternalError::NotSupported(
+            error::NotSupportedError::new(),
+        ))
     }
 
     pub fn drag_resize_window(
         &self,
         _direction: ResizeDirection,
     ) -> Result<(), error::ExternalError> {
-        Err(error::ExternalError::NotSupported(error::NotSupportedError::new()))
+        Err(error::ExternalError::NotSupported(
+            error::NotSupportedError::new(),
+        ))
     }
 
     #[inline]
     pub fn show_window_menu(&self, _position: Position) {}
 
     pub fn set_cursor_hittest(&self, _hittest: bool) -> Result<(), error::ExternalError> {
-        Err(error::ExternalError::NotSupported(error::NotSupportedError::new()))
+        Err(error::ExternalError::NotSupported(
+            error::NotSupportedError::new(),
+        ))
     }
 
     #[cfg(feature = "rwh_04")]
@@ -1029,7 +1413,9 @@ impl Window {
     pub fn raw_display_handle_rwh_06(
         &self,
     ) -> Result<rwh_06::RawDisplayHandle, rwh_06::HandleError> {
-        Ok(rwh_06::RawDisplayHandle::Android(rwh_06::AndroidDisplayHandle::new()))
+        Ok(rwh_06::RawDisplayHandle::Android(
+            rwh_06::AndroidDisplayHandle::new(),
+        ))
     }
 
     pub fn config(&self) -> ConfigurationRef {
@@ -1106,7 +1492,11 @@ impl MonitorHandle {
     }
 
     pub fn scale_factor(&self) -> f64 {
-        self.app.config().density().map(|dpi| dpi as f64 / 160.0).unwrap_or(1.0)
+        self.app
+            .config()
+            .density()
+            .map(|dpi| dpi as f64 / 160.0)
+            .unwrap_or(1.0)
     }
 
     pub fn refresh_rate_millihertz(&self) -> Option<u32> {

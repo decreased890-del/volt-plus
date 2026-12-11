@@ -125,7 +125,7 @@ def check(path, server=False):
         summary = ", ".join(sorted(set(n.lower() for n in names)))
     else:
         interpreter, needed, runpath = elf_needs(data)
-        if interpreter is not None and interpreter != LINUX_LOADER:
+        if interpreter not in (None, LINUX_LOADER):
             problems.append(f"loader is {interpreter}, not {LINUX_LOADER}")
         problems += [f"needs {n}, which not every distribution has" for n in needed if n not in LINUX_SYSTEM]
         if server:

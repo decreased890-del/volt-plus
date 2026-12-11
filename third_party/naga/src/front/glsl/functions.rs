@@ -352,40 +352,6 @@ impl Frontend {
                     }
                 }
             }
-            // A vector with a component for each of the matrix's (`mat2(vec4)`) fills it column
-            // by column, as several arguments do (GLSL 4.60, 5.4.2).
-            TypeInner::Vector { size, .. } if size as u32 >= columns as u32 * rows as u32 => {
-                let vector_ty = ctx.module.types.insert(
-                    Type {
-                        name: None,
-                        inner: TypeInner::Vector {
-                            size: rows,
-                            scalar: element_scalar,
-                        },
-                    },
-                    meta,
-                );
-                for c in 0..columns as u32 {
-                    let column = (0..rows as u32)
-                        .map(|r| {
-                            ctx.add_expression(
-                                Expression::AccessIndex {
-                                    base: value,
-                                    index: c * rows as u32 + r,
-                                },
-                                meta,
-                            )
-                        })
-                        .collect::<Result<_>>()?;
-                    components.push(ctx.add_expression(
-                        Expression::Compose {
-                            ty: vector_ty,
-                            components: column,
-                        },
-                        meta,
-                    )?);
-                }
-            }
             _ => {
                 components = iter::repeat_n(value, columns as usize).collect();
             }
@@ -635,7 +601,7 @@ impl Frontend {
                 // Storage images cannot be directly compared since while the access is part of the
                 // type in naga's IR, in glsl they are a qualifier and don't enter in the match as
                 // long as the access needed is satisfied.
-                let conversion = if let (
+                if let (
                     &TypeInner::Image {
                         class:
                             crate::ImageClass::Storage {
@@ -658,12 +624,9 @@ impl Frontend {
                 {
                     // Images size must match otherwise the overload isn't what we want
                     let good_size = call_dim == overload_dim && call_arrayed == overload_arrayed;
-                    // Glsl requires the formats to strictly match unless you are builtin
-                    // function overload and have not been replaced, in which case we only
-                    // check that the format scalar kind matches
+                    // Glsl requires the formats to match scalar kind when passed as an image parameter
                     let good_format = overload_format == call_format
-                        || (overload.internal
-                            && Scalar::from(overload_format) == Scalar::from(call_format));
+                        || Scalar::from(overload_format).kind == Scalar::from(call_format).kind;
                     if !(good_size && good_format) {
                         continue 'outer;
                     }
@@ -690,61 +653,58 @@ impl Frontend {
                     }
 
                     // The images satisfy the conditions to be considered as an exact match
-                    Conversion::Exact
-                } else if overload_param_ty == call_arg_ty {
-                    // If the types match there's no need to check for conversions
-                    Conversion::Exact
+                    new_conversions[i] = Conversion::Exact;
+                    continue;
+                } else if overload_param_ty == call_arg_ty
+                    || array_types_compatible(&ctx.module.types, overload_param_ty, call_arg_ty)
+                {
+                    // If the types match (or are arrays differing only in std140/std430 stride)
+                    // there's no need to check for conversions so continue
+                    new_conversions[i] = Conversion::Exact;
+                    continue;
+                }
+
+                // Glsl defines that inout follows both the conversions for input parameters and
+                // output parameters, this means that the type must have a conversion from both the
+                // call argument to the function parameter and the function parameter to the call
+                // argument, the only way this is possible is for the conversion to be an identity
+                // (i.e. call argument = function parameter)
+                if let ParameterQualifier::InOut = parameter_info.qualifier {
+                    continue 'outer;
+                }
+
+                // The function call argument and the function definition
+                // parameter are not equal at this point, so we need to try
+                // implicit conversions.
+                //
+                // Now there are two cases, the argument is defined as a normal
+                // parameter (`in` or `const`), in this case an implicit
+                // conversion is made from the calling argument to the
+                // definition argument. If the parameter is `out` the
+                // opposite needs to be done, so the implicit conversion is made
+                // from the definition argument to the calling argument.
+                let maybe_conversion = if parameter_info.qualifier.is_lhs() {
+                    conversion(call_arg_ty, overload_param_ty)
                 } else {
-                    // Glsl defines that inout follows both the conversions for input parameters and
-                    // output parameters, this means that the type must have a conversion from both the
-                    // call argument to the function parameter and the function parameter to the call
-                    // argument, the only way this is possible is for the conversion to be an identity
-                    // (i.e. call argument = function parameter)
-                    if let ParameterQualifier::InOut = parameter_info.qualifier {
-                        continue 'outer;
-                    }
-
-                    // The function call argument and the function definition
-                    // parameter are not equal at this point, so we need to try
-                    // implicit conversions.
-                    //
-                    // Now there are two cases, the argument is defined as a normal
-                    // parameter (`in` or `const`), in this case an implicit
-                    // conversion is made from the calling argument to the
-                    // definition argument. If the parameter is `out` the
-                    // opposite needs to be done, so the implicit conversion is made
-                    // from the definition argument to the calling argument.
-                    let maybe_conversion = if parameter_info.qualifier.is_lhs() {
-                        conversion(call_arg_ty, overload_param_ty)
-                    } else {
-                        conversion(overload_param_ty, call_arg_ty)
-                    };
-
-                    let conversion = match maybe_conversion {
-                        Some(info) => info,
-                        None => continue 'outer,
-                    };
-
-                    // At this point a conversion will be needed so the overload no longer
-                    // exactly matches the call arguments
-                    exact = false;
-                    conversion
+                    conversion(overload_param_ty, call_arg_ty)
                 };
+
+                let conversion = match maybe_conversion {
+                    Some(info) => info,
+                    None => continue 'outer,
+                };
+
+                // At this point a conversion will be needed so the overload no longer
+                // exactly matches the call arguments
+                exact = false;
 
                 // Compare the conversions needed for this overload parameter to that of the
                 // last overload analyzed respective parameter, the value is:
                 // - `true` when the new overload argument has a better conversion
                 // - `false` when the old overload argument has a better conversion
                 let best_arg = match (conversion, old_conversions[i]) {
-                    // Equally good: this argument decides nothing.
-                    (Conversion::Exact, Conversion::Exact) => {
-                        new_conversions[i] = Conversion::Exact;
-                        continue;
-                    }
-                    // An exact match is better than any conversion (GLSL 4.60 §6.1), so
-                    // `greaterThanEqual(ivec3, uvec3)` takes the uvec3 overload: exact on its
-                    // second argument where the vec3 one converts both.
-                    (Conversion::Exact, _) => true,
+                    // An exact match is always better, we don't need to check this for the
+                    // current overload since it was checked earlier
                     (_, Conversion::Exact) => false,
                     // No overload was yet analyzed so this one is the best yet
                     (_, Conversion::None) => true,
@@ -872,6 +832,38 @@ impl Frontend {
             // Apply implicit conversions as needed
             if let Some(scalar) = scalar_comps {
                 ctx.implicit_conversion(&mut handle, meta, scalar)?;
+            }
+
+            ctx.typifier_grow(handle, meta)?;
+            if ctx.get_type(handle) != &ctx.module.types[*parameter].inner {
+                if let (
+                    TypeInner::Array {
+                        size: crate::ArraySize::Constant(n),
+                        ..
+                    },
+                    TypeInner::Array { .. },
+                ) = (&ctx.module.types[*parameter].inner, ctx.get_type(handle))
+                {
+                    let count = n.get();
+                    let mut components = Vec::with_capacity(count as usize);
+                    for idx in 0..count {
+                        let elem = ctx.add_expression(
+                            Expression::AccessIndex {
+                                base: handle,
+                                index: idx,
+                            },
+                            meta,
+                        )?;
+                        components.push(elem);
+                    }
+                    handle = ctx.add_expression(
+                        Expression::Compose {
+                            ty: *parameter,
+                            components,
+                        },
+                        meta,
+                    )?;
+                }
             }
 
             arguments.push(handle)
@@ -1350,39 +1342,6 @@ impl Frontend {
         function: Handle<Function>,
         mut ctx: Context,
     ) -> Result<()> {
-        // Each location-bound element of each interface variable becomes an argument or a result
-        // member of its own: refuse a stage whose variables of one direction take more locations
-        // than the device gives that direction, before making any, at the variable that passes
-        // it. Built-ins take no location.
-        let limits = self.interface_limits;
-        let (input_limit, output_limit) = match self.meta.stage {
-            crate::ShaderStage::Vertex => (limits.vertex_attributes, limits.inter_stage_variables),
-            crate::ShaderStage::Fragment => {
-                (limits.inter_stage_variables, super::MAX_FRAGMENT_OUTPUTS)
-            }
-            _ => (limits.inter_stage_variables, limits.inter_stage_variables),
-        };
-        let (mut inputs, mut outputs) = (0u32, 0u32);
-        for arg in self.entry_args.iter() {
-            let (taken, limit) = match (&arg.binding, arg.storage) {
-                (crate::Binding::Location { .. }, StorageQualifier::Input) => {
-                    (&mut inputs, input_limit)
-                }
-                (crate::Binding::Location { .. }, StorageQualifier::Output) => {
-                    (&mut outputs, output_limit)
-                }
-                _ => continue,
-            };
-            let ty = ctx.module.global_variables[arg.handle].ty;
-            *taken = interface_elements(&ctx.module.types, ty)
-                .and_then(|n| taken.checked_add(n))
-                .filter(|&n| n <= limit)
-                .ok_or_else(|| Error {
-                    kind: ErrorKind::InterfaceTooLarge { limit },
-                    meta: ctx.module.global_variables.get_span(arg.handle),
-                })?;
-        }
-
         let mut arguments = Vec::new();
 
         let body = Block::with_capacity(
@@ -1409,13 +1368,11 @@ impl Frontend {
 
             let ty = ctx.module.global_variables[arg.handle].ty;
 
-            let meta = ctx.module.global_variables.get_span(arg.handle);
             ctx.arg_type_walker(
                 arg.name.clone(),
                 arg.binding.clone(),
                 pointer,
                 ty,
-                meta,
                 &mut |ctx, name, pointer, ty, binding| {
                     let idx = arguments.len() as u32;
 
@@ -1464,13 +1421,11 @@ impl Frontend {
 
             let ty = ctx.module.global_variables[arg.handle].ty;
 
-            let meta = ctx.module.global_variables.get_span(arg.handle);
             ctx.arg_type_walker(
                 arg.name.clone(),
                 arg.binding.clone(),
                 pointer,
                 ty,
-                meta,
                 &mut |ctx, name, pointer, ty, binding| {
                     members.push(StructMember {
                         name,
@@ -1563,17 +1518,12 @@ impl Context<'_> {
     /// - The pointer expression to the global storage
     /// - The handle to the type of the entry point argument
     /// - The binding of the entry point argument
-    ///
-    /// Each array element and each struct member without a binding of its own takes the next
-    /// location after the one before it; one past `u32::MAX` is an
-    /// [`ErrorKind::LocationTooLarge`] at `meta`, the variable's declaration.
     fn arg_type_walker(
         &mut self,
         name: Option<String>,
         binding: crate::Binding,
         pointer: Handle<Expression>,
         ty: Handle<Type>,
-        meta: Span,
         f: &mut impl FnMut(
             &mut Context,
             Option<String>,
@@ -1591,7 +1541,7 @@ impl Context<'_> {
                 size: crate::ArraySize::Constant(size),
                 ..
             } => {
-                let first = match binding {
+                let mut location = match binding {
                     crate::Binding::Location { location, .. } => location,
                     crate::Binding::BuiltIn(_) => return Ok(()),
                 };
@@ -1615,23 +1565,22 @@ impl Context<'_> {
                     )?;
 
                     let binding = crate::Binding::Location {
-                        location: next_location(first, index, meta)?,
+                        location,
                         interpolation,
                         sampling: None,
                         blend_src: None,
                         per_primitive: false,
                     };
+                    location += 1;
 
-                    self.arg_type_walker(name.clone(), binding, member_pointer, base, meta, f)?
+                    self.arg_type_walker(name.clone(), binding, member_pointer, base, f)?
                 }
             }
             TypeInner::Struct { ref members, .. } => {
-                let first = match binding {
+                let mut location = match binding {
                     crate::Binding::Location { location, .. } => location,
                     crate::Binding::BuiltIn(_) => return Ok(()),
                 };
-                // The members without a binding of their own so far.
-                let mut unbound = 0;
 
                 for (i, member) in members.clone().into_iter().enumerate() {
                     let member_pointer = self.add_expression(
@@ -1653,49 +1602,24 @@ impl Context<'_> {
                                     _ => crate::Interpolation::Flat,
                                 });
                             let binding = crate::Binding::Location {
-                                location: next_location(first, unbound, meta)?,
+                                location,
                                 interpolation,
                                 sampling: None,
                                 blend_src: None,
                                 per_primitive: false,
                             };
-                            unbound += 1;
+                            location += 1;
                             binding
                         }
                     };
 
-                    self.arg_type_walker(member.name, binding, member_pointer, member.ty, meta, f)?
+                    self.arg_type_walker(member.name, binding, member_pointer, member.ty, f)?
                 }
             }
             _ => f(self, name, pointer, ty, binding),
         }
 
         Ok(())
-    }
-}
-
-/// The location `offset` places after `first`, or [`ErrorKind::LocationTooLarge`] at `meta` past
-/// `u32::MAX`.
-fn next_location(first: u32, offset: u32, meta: Span) -> Result<u32> {
-    first.checked_add(offset).ok_or(Error {
-        kind: ErrorKind::LocationTooLarge,
-        meta,
-    })
-}
-
-/// How many locations a stage interface variable of type `ty` takes, one for each scalar, vector
-/// or matrix, each an entry-point argument of its own; `None` past `u32`.
-fn interface_elements(types: &crate::UniqueArena<Type>, ty: Handle<Type>) -> Option<u32> {
-    match types[ty].inner {
-        TypeInner::Array {
-            base,
-            size: crate::ArraySize::Constant(size),
-            ..
-        } => size.get().checked_mul(interface_elements(types, base)?),
-        TypeInner::Struct { ref members, .. } => members.iter().try_fold(0u32, |sum, m| {
-            sum.checked_add(interface_elements(types, m.ty)?)
-        }),
-        _ => Some(1),
     }
 }
 
@@ -1818,4 +1742,30 @@ fn builtin_required_variations<'a>(args: impl Iterator<Item = &'a TypeInner>) ->
     }
 
     variations
+}
+
+fn array_types_compatible(
+    types: &crate::UniqueArena<Type>,
+    a: &TypeInner,
+    b: &TypeInner,
+) -> bool {
+    match (a, b) {
+        (
+            &TypeInner::Array {
+                base: base_a,
+                size: size_a,
+                ..
+            },
+            &TypeInner::Array {
+                base: base_b,
+                size: size_b,
+                ..
+            },
+        ) => {
+            size_a == size_b
+                && (&types[base_a].inner == &types[base_b].inner
+                    || array_types_compatible(types, &types[base_a].inner, &types[base_b].inner))
+        }
+        _ => false,
+    }
 }

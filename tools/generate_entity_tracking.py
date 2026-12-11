@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate crates/sunrise-sim/src/lan/tracking.rs: every entity type's
+"""Generate crates/horizon-client/src/lan/tracking.rs: every entity type's
 tracking settings (EntityType.Builder clientTrackingRange, updateInterval and
 trackDeltas, which ChunkMap.TrackedEntity and ServerEntity use to decide who
 sees an entity and how often its movement is sent), read from the decompiled
@@ -11,12 +11,12 @@ import argparse
 import re
 from pathlib import Path
 
-import sys
+try:
+    from . import lab
+except ImportError:
+    import lab
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from tools import lab
-
 INT_MAX = 2147483647
 
 
@@ -37,75 +37,10 @@ def parse(sources):
     return sorted(out)
 
 
-TAIL = """
-/// the content mods' entity types and the vanilla types they copy
-/// (`template`), sorted by id: set once per process, from the startup root.
-static TEMPLATES: std::sync::OnceLock<Vec<(&'static str, &'static str)>> =
-    std::sync::OnceLock::new();
-
-/// registers the content mods' entity types, `(id, template)`, a list set
-/// once per process (false when it already was).
-pub fn register_templates(types: impl IntoIterator<Item = (String, String)>) -> bool {
-    if TEMPLATES.get().is_some() {
-        return false;
-    }
-    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-    let mut types: Vec<_> = types
-        .into_iter()
-        .map(|(id, t)| (leak(id), leak(t)))
-        .collect();
-    types.sort_unstable();
-    TEMPLATES.set(types).is_ok()
-}
-
-/// the content mods' types, by id, with the vanilla types they copy.
-pub fn templates() -> &'static [(&'static str, &'static str)] {
-    TEMPLATES.get().map_or(&[], Vec::as_slice)
-}
-
-/// the vanilla type a content mod's type copies; out of line, as vanilla's
-/// types never ask.
-#[cold]
-#[inline(never)]
-fn template(kind: &str) -> Option<&'static str> {
-    let types = templates();
-    let i = types.binary_search_by(|t| t.0.cmp(kind)).ok()?;
-    Some(types[i].1)
-}
-
-/// a native mod's general entity type (#792): its declared tracking range in
-/// chunks (kept wide: the broadcast percentage scales it before the view
-/// distance caps it) and update interval, deltas on. The declaration takes any
-/// `i32`, as vanilla's builder does: a range below 0 tracks from nowhere, and an
-/// interval of `i32::MAX` (vanilla's "never"), or one below 1, never updates.
-/// Asked for a live general row only (`EntityState::general`), never for a key:
-/// a quarantined record keeps its type's key.
-pub fn general(kind: &str) -> Option<(i32, u32, bool)> {
-    let declarations = mod_api::__private::general_entity_type_declarations();
-    let declared = declarations.iter().find(|d| d.id == kind)?;
-    let interval = match declared.update_interval {
-        i32::MAX => 0,
-        n => u32::try_from(n).unwrap_or(0),
-    };
-    Some((declared.tracking_chunks.max(0), interval, true))
-}
-
-/// the settings of one entity type: a content mod's type takes its
-/// template's, other unknown types the builder defaults.
-pub fn settings(kind: &str) -> (u8, u32, bool) {
-    let row = |kind: &str| TRACKING.binary_search_by(|row| row.0.cmp(kind)).ok();
-    let row = row(kind).or_else(|| template(kind).and_then(row));
-    row.map_or((5, 3, true), |i| {
-        (TRACKING[i].1, TRACKING[i].2, TRACKING[i].3)
-    })
-}
-"""
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sources", type=Path, default=lab.GAME / "sources/client")
-    parser.add_argument("--out", type=Path, default=ROOT / "crates/sunrise-sim/src/lan/tracking.rs")
+    parser.add_argument("--out", type=Path, default=ROOT / "crates/horizon-client/src/lan/tracking.rs")
     args = parser.parse_args()
     rows = parse(args.sources)
     if len(rows) < 100:
@@ -120,9 +55,17 @@ def main():
         "pub const TRACKING: &[(&str, u8, u32, bool)] = &[",
     ]
     lines += [f'    ("{n}", {r}, {i}, {str(t).lower()}),' for n, r, i, t in rows]
-    lines += ["];"]
-    # The lookup, hand-written: a content mod's type takes its template's settings; a live general row its declaration's.
-    lines += TAIL.split("\n")
+    lines += [
+        "];",
+        "",
+        "/// The settings of one entity type; unknown types get the builder defaults.",
+        "pub fn settings(kind: &str) -> (u8, u32, bool) {",
+        "    TRACKING",
+        "        .binary_search_by(|row| row.0.cmp(kind))",
+        "        .map_or((5, 3, true), |i| (TRACKING[i].1, TRACKING[i].2, TRACKING[i].3))",
+        "}",
+        "",
+    ]
     args.out.write_text("\n".join(lines))
     print(f"wrote {len(rows)} entity types to {args.out}")
 

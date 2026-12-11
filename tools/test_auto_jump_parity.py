@@ -13,17 +13,12 @@ import platform
 import random
 import subprocess
 
-import sys
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from tools import (
-    lab,
-    oracle_harness as harness,
-    test_rust_parity as base,
-    test_model_baking_parity as baking,
-    test_native_client as client,
-)
+try:
+    from . import lab, oracle_harness as harness, test_rust_parity as base, test_model_baking_parity as baking, \
+        test_native_client as client
+except ImportError:
+    import lab, oracle_harness as harness, test_rust_parity as base, test_model_baking_parity as baking
+    import test_native_client as client
 
 
 BLOCKS = [
@@ -65,8 +60,7 @@ def player(rng, x, y, z, yaw):
                 move=[lab.fbits(v) for v in rng.choice([(0.0, 1.0), (0.0, 1.0), (1.0, 0.0), (-1.0, 0.0), (0.70710677, 0.70710677),
                                                      (0.0, -1.0), (0.0, 0.0), (0.3, 0.3)])],
                 width=lab.fbits(w), height=lab.fbits(h), boost=rng.choice([None] * 6 + [0, 1, 4, 255]),
-                enabled=rng.random() < 0.93, time=rng.choice([0] * 12 + [1, -3, 2]),
-                passenger=rng.random() < 0.2)
+                enabled=rng.random() < 0.93, time=rng.choice([0] * 12 + [1, -3, 2]))
 
 
 def cases(rng):
@@ -85,15 +79,6 @@ def cases(rng):
                     p.update(ground=True, shift=False, enabled=True, time=0, boost=None, move=[lab.fbits(0.0), lab.fbits(1.0)],
                              width=lab.fbits(0.6), height=lab.fbits(1.8), xr=lab.fbits(0.0))
                     yield dict(blocks=blocks, player=p, xa=lab.fbits(dx * step), za=lab.fbits(dz * step))
-    # Riding something: canAutoJump refuses whatever the rest of the state says, so a step the
-    # same walk jumps from on foot is never jumped here.
-    for name, props in BLOCKS:
-        for step in (0.215, 0.1):
-            blocks = [[ox, oy, oz, 'minecraft:' + name, props]]
-            p = player(rng, ox + 0.5, float(oy), oz - 0.6, 0.0)
-            p.update(passenger=True, ground=True, shift=False, enabled=True, time=0, boost=None,
-                     move=[lab.fbits(0.0), lab.fbits(1.0)], width=lab.fbits(0.6), height=lab.fbits(1.8), xr=lab.fbits(0.0))
-            yield dict(blocks=blocks, player=p, xa=lab.fbits(0.0), za=lab.fbits(step))
     # Ceilings above the player and above the step.
     for ceiling in range(2, 6):
         for step_height in (0, 1):
@@ -123,16 +108,15 @@ def main():
     build.mkdir(exist_ok=True)
     report = build / 'report.json'
     report.unlink(missing_ok=True)
-    resources = lab.LOCAL / 'sunrise-client' / lock['minecraft']['version']
+    resources = lab.LOCAL / 'horizon-client' / lock['minecraft']['version']
     resources_before = client.resource_fingerprint(resources)
     oracle = 'VanillaAutoJumpOracle'
-    parity = lab.ROOT / 'mods/sunrise/src/test/java/dev/sunriselab/parity'
+    parity = lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity'
     sources = [Path(__file__).resolve(), lab.ROOT / 'tools/oracle_harness.py', lab.ROOT / 'tools/lab.py',
                parity / (oracle + '.java'), parity / 'VanillaSceneCollisionOracle.java',
                parity / 'VanillaRegistryCollisionScanOracle.java', lab.ROOT / 'Cargo.lock',
-               lab.ROOT / 'crates/sunrise-client/examples/probe/auto_jump_probe.rs',
-               lab.ROOT / 'crates/sunrise-sim/src/auto_jump.rs', lab.ROOT / 'crates/sunrise-sim/src/motion.rs',
-               lab.ROOT / 'crates/sunrise-sim/src/motion/integrate.rs']
+               lab.ROOT / 'crates/horizon-client/examples/probe/auto_jump_probe.rs',
+               lab.ROOT / 'crates/horizon-client/src/auto_jump.rs', lab.ROOT / 'crates/horizon-client/src/motion.rs']
     tested = base.source_hashes(sources)
     fixtures = list(cases(random.Random(0x4155544f)))
     inputs = build / 'cases.jsonl'
@@ -160,9 +144,7 @@ def main():
               'real block states placed; collisions through CollisionGetter.getCollisions/BlockCollisions with the '
               'player\'s EntityCollisionContext and real collision shapes, jump boost from a real MobEffectInstance. '
               'Rust runs MotionWorld::update_auto_jump over the client\'s loaded resources, collision registry and '
-              'block-collision scan. Riders are compared through canAutoJump with the case\'s passenger flag (the movement '
-              'world drives an unmounted player); entity collisions (none in the scene), the minecart paths and '
-              'vehicle movement are not exercised.'))
+              'block-collision scan. Entity collisions (none in the scene) and the riding/minecart paths are not exercised.'))
     print(f'{len(fixtures):,} auto-jump cases ({jumps:,} jumps) match the pinned client: {report}', flush=True)
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The port ledger: every vanilla method next to the Sunrise functions that port it, both ways, and the gaps.
+"""The port ledger: every vanilla method next to the Horizon functions that port it, both ways, and the gaps.
 
 vanilla_map.py maps vanilla classes to the files that name them. The ledger goes one level down and both
 ways: each vanilla method (from the game jar's bytecode and the decompiled sources) to the Rust functions,
@@ -15,17 +15,15 @@ no port.
 Both sides' call graphs then show where a port exists but is not wired like vanilla, the kind of bug a
 method-by-method reading misses:
 
-- seam: a vanilla method ported on more than one path (the shared game code, the server-client side,
-  game/remote*.rs, or the server's network side, game/lan*.rs), one of which reaches the port of a callee
-  and another doesn't;
+- seam: a vanilla method ported on both paths (the in-frame game and the server-client side,
+  game/remote*.rs, or the server, game/lan*.rs), one of which reaches the port of a callee and the other
+  doesn't;
 - callee: a ported vanilla method whose ported callee no Rust counterpart reaches;
 - client: a vanilla effect only the client's copy draws (`addParticle`, `playLocalSound`,
   `itemUsed`, a `isClientSide()` branch) whose port nothing on the server-client side (game/remote*.rs)
   reaches;
 - class: a whole vanilla class nothing ports while most of its package is ported (a renderer, a sound
   instance, a goal: the game reaches those by registration, so no call graph shows them);
-- float: a port that spells a float literal its vanilla method widens to double (`0.3F` in a double sum is
-  0.30000001192092896) as the double 0.3;
 - drift: a port that never names what its vanilla method uses: a sound, particle, item, block, effect or
   game event, or a rare number (a missing sound or a changed constant);
 - stale: a citation whose class or method doesn't exist in the pinned version;
@@ -34,10 +32,9 @@ method-by-method reading misses:
     python3 tools/port_ledger.py build                         # index into .local/port-ledger/ledger.json
     python3 tools/port_ledger.py where KineticWeapon.damageEntities
     python3 tools/port_ledger.py where ShulkerBulletRenderer   # a whole class
-    python3 tools/port_ledger.py what crates/sunrise-gameplay-common/src/game/items/spear.rs:150
+    python3 tools/port_ledger.py what crates/horizon-client/src/game/spear.rs:150
     python3 tools/port_ledger.py class Shulker                 # every method: ported where, or not
     python3 tools/port_ledger.py issue 3123                    # the classes, code and gaps a report points at
-    python3 tools/port_ledger.py blame blaze v                 # what computes a field a parity trace shows differ
     python3 tools/port_ledger.py check [--base origin/main]    # what a branch touches, gaps it opens and closes
     python3 tools/port_ledger.py coverage [--package world/entity] [--depth 3]
     python3 tools/port_ledger.py gaps [--kind seam] [--package world/entity] [--limit 50]
@@ -45,11 +42,10 @@ method-by-method reading misses:
     python3 tools/port_ledger.py diff OTHER/ledger.json        # against another build
     python3 tools/port_ledger.py todo [--package world/entity] # the next methods with no answer
 
-Add --json to any query for machine output, before or after the query's name. `build` reads the game jar
-(the lab's or the launcher's; --jar, --no-jar) and the lab's decompiled sources
-(.local/minecraft/<version>/sources/{client,server}, tools/lab.py decompile; --sources takes any directory
-of decompiled Java). Queries read the last build; `build` again after pulling. docs/port-ledger.md has the
-details.
+Add --json to any query for machine output. `build` reads the game jar (the lab's or the launcher's; --jar,
+--no-jar) and the lab's decompiled sources (.local/minecraft/<version>/sources/{client,server},
+tools/lab.py decompile; --sources takes any directory of decompiled Java). Queries read the last build;
+`build` again after pulling. docs/port-ledger.md has the details.
 """
 
 import argparse
@@ -65,9 +61,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import lab
 
 ROOT = Path(os.environ.get("PORT_LEDGER_ROOT") or Path(__file__).resolve().parents[1])
 OUT = Path(os.environ.get("PORT_LEDGER_OUT") or ROOT / ".local" / "port-ledger")
@@ -341,10 +334,10 @@ MAP_DIR = ROOT / "tools" / "port_map"
 # Why a vanilla method or class needs no port of its own (`skip:<reason>` in the verdict map).
 SKIP_REASONS = {
     "java": "Java plumbing Rust doesn't need: codecs, builders, collections, caches, JIT-minded optimisations",
-    "data": "data Sunrise reads from tables or files instead of code: registries, bootstraps, datagen",
-    "ui": "layout or drawing Sunrise's own UI and renderer do differently, with no behaviour of its own",
+    "data": "data Horizon reads from tables or files instead of code: registries, bootstraps, datagen",
+    "ui": "layout or drawing Horizon's own UI and renderer do differently, with no behaviour of its own",
     "debug": "debug and developer tooling",
-    "service": "an online service Sunrise doesn't offer: Realms, telemetry, chat reporting, social",
+    "service": "an online service Horizon doesn't offer: Realms, telemetry, chat reporting, social",
     "server": "dedicated-server and JVM tooling: RCON, JMX, the server GUI, profilers",
     "other": "see the note",
 }
@@ -588,7 +581,10 @@ def jar_entries(jar):
 
 def parse_class_bytes(item):
     name, data = item
-    from tools import class_index
+    try:
+        import class_index
+    except ImportError:
+        from . import class_index
     try:
         cf = class_index.ClassFile(data)
     except Exception:
@@ -616,8 +612,7 @@ def parse_class_bytes(item):
         if access & 0x1000 and not owner.startswith("lambda$") or mname in ("$values", "values", "valueOf"):
             continue  # synthetic, and an enum's generated members
         m = cls["methods"].setdefault(target, {"name": target, "lines": [], "calls": set(), "tokens": set(),
-                                               "client": False, "size": 0, "touches": set(), "promoted": set(),
-                                               "sets": set()})
+                                               "client": False, "size": 0, "touches": set()})
         if code is None:
             m["abstract"] = not m["size"]
             continue
@@ -635,11 +630,6 @@ def parse_class_bytes(item):
             m["accessor"] = False
         for t in toks:
             op, _, rest = t.partition(" ")
-            if op in ("179", "181"):
-                # putstatic, putfield: the state it writes (`blame`).
-                fm = re.match(r"m:([\w/$]+)\.([\w$]+?)(?:L[\w/$]+;|\[.*|[BCDFIJSZ])$", rest)
-                if fm:
-                    m["sets"].add(fm.group(1).rsplit("/", 1)[-1] + "." + fm.group(2))
             if op in INVOKES and rest.startswith("m:"):
                 ref = rest[2:]
                 owner_cls, _, member = ref.partition(".")
@@ -684,15 +674,6 @@ def parse_class_bytes(item):
                 elif rest.startswith("d:"):
                     import struct as _s
                     v = _s.unpack(">d", bytes.fromhex(rest[2:]))[0]
-                    # A float literal widened to double (`vec.add(0.0, -0.04F, 0.0)`): javac folds it to the
-                    # float's value as a double, -0.03999999910593033, not -0.04. A double literal (0.04D)
-                    # is no float, and one a float holds exactly (0.5) is the same either way.
-                    if math.isfinite(v) and 1e-30 < abs(v) < 1e30 and _s.unpack(">f", _s.pack(">f", v))[0] == v:
-                        # The float's shortest spelling (0.04F): a double literal of it is another number.
-                        spelled = next(t for t in (f"{v:.{p}g}" for p in range(1, 10))
-                                       if _s.unpack(">f", _s.pack(">f", float(t)))[0] == v)
-                        if float(spelled) != v:
-                            m["promoted"].add(canonical_float(float(spelled)).lstrip("-"))  # `y - 0.04`: no sign
                     t2 = number_token(canonical_float(v))
                     if t2:
                         m["tokens"].add(t2)
@@ -708,14 +689,12 @@ def parse_class_bytes(item):
         m["calls"] = sorted(m["calls"])
         m["tokens"] = sorted(m["tokens"])
         m["touches"] = sorted(m["touches"])
-        m["promoted"] = sorted(m["promoted"])
-        m["sets"] = sorted(m["sets"])
     return cls
 
 
 def default_jars():
     lock = json.loads((ROOT / "research-lock.json").read_text()) if (ROOT / "research-lock.json").exists() else {}
-    version = str((lock.get("minecraft") or {}).get("version") or lock.get("version") or lab.VERSION)
+    version = str((lock.get("minecraft") or {}).get("version") or lock.get("version") or "26.3")
     home = Path.home()
     candidates = sorted((ROOT / ".local" / "minecraft" / version).glob("*.jar")) + [
         home / "Library/Application Support/minecraft/versions" / version / f"{version}.jar",
@@ -752,9 +731,7 @@ def parse_rust(path):
             header = " ".join(code[seg_start:i].split())
             m = RUST_FN.search(header)
             impl_type = next((s[1] for s in reversed(scopes) if s[0] in ("impl", "trait")), None)
-            # An attribute's `=` (`#[sunrise_loop(name = "x")]`) says nothing about what follows it.
-            before = re.sub(r"#!?\[[^\]]*\]", "", header[:m.start()]) if m else ""
-            if m and "=" not in before:
+            if m and "=" not in header[:m.start()]:
                 line = line_of(starts, seg_start + (code[seg_start:i].find("fn") if "fn" in code[seg_start:i] else 0))
                 owner = next((s[1] for s in reversed(scopes) if s[0] == "fn"), None)
                 in_tests = any(s[0] == "mod" and s[1] in ("tests", "test") for s in scopes) or "#[test]" in header
@@ -842,28 +819,6 @@ def parse_rust(path):
             if body[m.start(1) + len(name):m.start(1) + len(name) + 1] == "!":
                 continue
             calls.add(name)
-        # Float literals by the type their line gives them: `0.2_f32` and `f64::from(0.2_f32)` are a float's
-        # value, a bare `0.2` on a line that names f64 (or none) a double's.
-        f32s, f64s = set(), set()
-        for m in NUMBER.finditer(body):
-            lit = m.group(0)
-            if "." not in lit or lit.lower().startswith(("0x", "-0x")):
-                continue
-            try:
-                spelled = canonical_float(float(re.sub(r"_?(f32|f64|[fFdD])$", "", lit).replace("_", ""))).lstrip("-")
-            except ValueError:
-                continue
-            digits = len(re.sub(r"[^0-9]", "", re.split(r"[eE]", lit)[0]).strip("0"))
-            if lit.endswith("f32") or digits > 7:
-                # 0.2_f32, or the widened value written out (0.800000011920929, 9.9999997e-6).
-                f32s.add(spelled)
-                continue
-            line_text = body[body.rfind("\n", 0, m.start()) + 1:body.find("\n", m.end()) % (len(body) + 1)]
-            if lit.endswith("f64") or "f32" not in line_text and "next_float(" not in line_text:
-                f64s.add(spelled)
-            else:
-                f32s.add(spelled)
-        fn["f32"], fn["f64"] = sorted(f32s), sorted(f64s)
         # Typed calls: the receiver's type through self, params, lets and struct fields (resolved in build,
         # once every file's structs are known): [receiver path, method] with the path's root and fields.
         lets = {v: (core_type(t) if t else ty) for v, t, ty in RUST_LET.findall(body)}
@@ -939,21 +894,6 @@ def parse_rust(path):
         fn.pop("body", None)
         fn.pop("body_end", None)
     consts = {}
-    float_consts = {}  # NAME -> {"f32": [...], "f64": [...]}: what a fn naming it holds, for `float` gaps
-    for m in re.finditer(r"\b(?:const|static)\s+([A-Z][A-Z0-9_]*)\s*:\s*([^=;]+)=\s*([^;]+);", code):
-        floats = {"f32": [], "f64": []}
-        for n in NUMBER.finditer(m.group(3)):
-            lit = n.group(0)
-            if "." in lit and not lit.lower().startswith(("0x", "-0x")):
-                try:
-                    v = canonical_float(float(re.sub(r"_?(f32|f64|[fFdD])$", "", lit).replace("_", ""))).lstrip("-")
-                except ValueError:
-                    continue
-                digits = len(re.sub(r"[^0-9]", "", re.split(r"[eE]", lit)[0]).strip("0"))
-                is32 = lit.endswith("f32") or digits > 7 or "f32" in m.group(2) and not lit.endswith("f64")
-                floats["f32" if is32 else "f64"].append(v)
-        if floats["f32"] or floats["f64"]:
-            float_consts[m.group(1)] = floats
     for m in re.finditer(r"\b(?:const|static)\s+([A-Z][A-Z0-9_]*)\s*:\s*[^=;]+=\s*([^;]+);", code):
         toks = set()
         for n in NUMBER.finditer(m.group(2)):
@@ -966,11 +906,11 @@ def parse_rust(path):
         if toks:
             consts[m.group(1)] = sorted(toks)
     return {"file": path, "fns": fns, "file_comments": file_comments, "structs": structs, "trait_impls": trait_impls,
-            "consts": consts, "float_consts": float_consts, "struct_lines": struct_lines}
+            "consts": consts, "struct_lines": struct_lines}
 
 
 def rust_files():
-    out = subprocess.run(["git", "ls-files", "crates/*.rs"], cwd=ROOT, capture_output=True, text=True).stdout
+    out = subprocess.run(["git", "ls-files", "crates/*.rs", "launcher/*.rs"], cwd=ROOT, capture_output=True, text=True).stdout
     return [f for f in out.split() if f.endswith(".rs")]
 
 
@@ -979,7 +919,7 @@ def rust_files():
 
 def default_sources():
     lock = json.loads((ROOT / "research-lock.json").read_text()) if (ROOT / "research-lock.json").exists() else {}
-    version = (lock.get("minecraft") or {}).get("version") or lock.get("version") or lab.VERSION
+    version = (lock.get("minecraft") or {}).get("version") or lock.get("version") or "26.3"
     base = ROOT / ".local" / "minecraft" / str(version) / "sources"
     return [str(base / side) for side in ("client", "server") if (base / side).is_dir()]
 
@@ -1092,12 +1032,12 @@ def registry_aliases(sources, van):
     return out
 
 
-ORACLE_DIR = ROOT / "mods" / "sunrise" / "src" / "test" / "java" / "dev" / "sunriselab" / "parity"
+ORACLE_DIR = ROOT / "mods" / "horizon" / "src" / "test" / "java" / "dev" / "horizonlab" / "parity"
 
 
 def harness_coverage(van, methods, fns, edges, known):
     """The parity harnesses that cover each ported method. A harness (tools/test_*_parity.py) runs a vanilla oracle
-    (mods/sunrise/src/test/java/.../parity/*.java) and a Rust fixture (crates/*/examples/**/*_fixture.rs) on the same
+    (mods/horizon/src/test/java/.../parity/*.java) and a Rust fixture (crates/*/examples/**/*_fixture.rs) on the same
     inputs. It covers a method when its fixture reaches the method's port and the vanilla side is in reach too: the
     oracle calls into the method, or the harness or oracle names the method's class (oracles often reach vanilla
     through an interface, a block state for the block, which a call graph can't follow)."""
@@ -1202,7 +1142,6 @@ def build(sources, jars, jobs):
                 "size": m.get("size") or sum((b or a) - a + 1 for a, b in m["lines"]),
                 "bytecode": bool(c.get("bytecode")), "anonymous": bool(c.get("anonymous")),
                 "touches": [snake_case(f) for f in m.get("touches", ())],
-                "promoted": m.get("promoted", []), "sets": m.get("sets", []),
             }
     defined = defaultdict(set)
     for k, m in methods.items():
@@ -1344,11 +1283,6 @@ def build(sources, jars, jobs):
     for f in rust:
         for cname, toks in f["consts"].items():
             global_consts[cname].append(toks)
-    file_float_consts = {f["file"]: f["float_consts"] for f in rust}
-    global_float_consts = defaultdict(list)
-    for f in rust:
-        for cname, v in f["float_consts"].items():
-            global_float_consts[cname].append(v)
     for fn in fns:
         extra = set()
         for cname in fn.get("const_refs", ()):
@@ -1357,11 +1291,6 @@ def build(sources, jars, jobs):
                 toks = global_consts[cname][0]
             if toks:
                 extra.update(toks)
-            fc = file_float_consts.get(fn["file"], {}).get(cname)
-            if fc is None and len(global_float_consts.get(cname, ())) == 1:
-                fc = global_float_consts[cname][0]
-            for typ, vals in (fc or {}).items():
-                fn[typ] = sorted(set(fn.get(typ, ())) | set(vals))
         if extra:
             fn["tokens"] = sorted(set(fn["tokens"]) | extra)
         fn.pop("const_refs", None)
@@ -1392,7 +1321,7 @@ def build(sources, jars, jobs):
         return lineage_cache[cp]
 
     def resembles_a_class(name):
-        """HurtByTarget is HurtByTargetGoal's port; Game and MotionWorld are Sunrise's own containers."""
+        """HurtByTarget is HurtByTargetGoal's port; Game and MotionWorld are Horizon's own containers."""
         n = name.lower()
         i = bisect.bisect_left(simple_names, n)
         return i < len(simple_names) and simple_names[i].startswith(n)
@@ -1400,7 +1329,7 @@ def build(sources, jars, jobs):
     def owner_fits(fid, class_path):
         """Whether a fn's impl type lets it port a method of `class_path`: `impl HurtByTarget` doesn't port
         AvoidEntityGoal.canUse however alike the names; `impl Mob` may port LivingEntity's or Zombie's; a fn
-        on one of Sunrise's own containers (Game, Sim, MotionWorld) may port anything."""
+        on one of Horizon's own containers (Game, Sim, MotionWorld) may port anything."""
         owner = fns[fid].get("owner")
         if not owner:
             return True
@@ -1787,14 +1716,14 @@ def build(sources, jars, jobs):
         return seen
 
     def side(fid):
-        """Which path a port runs on: the server-client side (game/remote*.rs), the server's network
-        side (game/lan*.rs, src/lan/), or the shared game code the server runs for its players."""
+        """Which path a port runs on: the server-client side (game/remote*.rs), the server
+        (game/lan*.rs, src/lan/), or the in-frame game."""
         f = fns[fid]["file"]
         if re.search(r"/game/remote[^/]*\.rs$", f):
             return "client"
         if re.search(r"/game/lan[^/]*\.rs$|/src/lan/", f):
             return "server"
-        return "game"
+        return "frame"
 
     def callee_port_names(c):
         """Names of the fns that port vanilla method c: those whose doc opens with it, else a fn with the
@@ -1808,7 +1737,7 @@ def build(sources, jars, jobs):
         return set()
 
     def substantial(c):
-        """Worth reporting as a missing call: Sunrise ports it as a function of its own (or an override
+        """Worth reporting as a missing call: Horizon ports it as a function of its own (or an override
         of it), or it is more than a getter."""
         if any(ported.get(o) for o in [c] + overrides(c)):
             return True
@@ -1856,8 +1785,11 @@ def build(sources, jars, jobs):
                 for i in miss:
                     peers = [h for h in hit if side(clusters[h][0]) != side(clusters[i][0]) and ccover[h] & ccover[i]]
                     if peers:
+                        # Singleplayer runs as a client of the integrated server, so a gap on the
+                        # in-frame path rarely shows; it sorts after the others.
                         gaps.append({"kind": "seam", "vanilla": k, "callee": callee, "fn": clusters[i][0],
-                                     "cluster": clusters[i], "sibling": clusters[peers[0]][0]})
+                                     "cluster": clusters[i], "sibling": clusters[peers[0]][0],
+                                     "old_path": side(clusters[i][0]) == "frame"})
             elif not hit and len(targets) <= 3 and substantial(callee):
                 gaps.append({"kind": "callee", "vanilla": k, "callee": callee, "fn": fids[0]})
         if m["client"] and not any(reached_from_remote(fid) for fid in fids):
@@ -1899,34 +1831,11 @@ def build(sources, jars, jobs):
             main = max(fids, key=lambda f: fns[f]["end"] - fns[f]["line"])
             gaps.append({"kind": "drift", "vanilla": k, "fn": main, "ids": missing_ids, "numbers": missing_nums})
 
-    # Float: a port that spells a float literal vanilla widens to double as the double (0.3 for 0.3F).
-    ports = defaultdict(list)
-    for k, fids in ported.items():
-        ports[k] += [f for f in fids if not fns[f].get("test")]
-    for k, v in mapped.items():
-        if v["verdict"] in ("port", "inline") and v["fn"] not in ports[k]:
-            ports[k].append(v["fn"])
-    for k in set(ports) | set(mentioned):
-        m = methods.get(k)
-        if not m or not m["promoted"]:
-            continue
-        # A fn that names the method in a comment inside it (`// ItemEntity.setUnderwaterMovement`) often holds
-        # that part inline; its literals are the method's too.
-        fids = ports.get(k) or [f for f in mentioned.get(k, ()) if not fns[f].get("test")]
-        if fids:
-            # Look one call deep: the port often hands the motion to a helper.
-            near = set(fids) | {c for f in fids for c in edges.get(f, ()) if not fns[c].get("test")}
-            as32 = {v for f in near for v in fns[f].get("f32", ())}
-            wrong = [v for v in m["promoted"] if v not in as32 and any(v in fns[f].get("f64", ()) for f in near)]
-            if wrong:
-                where = next(f for f in sorted(near, key=lambda f: f not in fids) if set(wrong) & set(fns[f].get("f64", ())))
-                gaps.append({"kind": "float", "vanilla": k, "fn": where, "values": wrong})
-
     for s in stale:
         gaps.append({"kind": "stale", **s})
     for row in map_problems:
         gaps.append({"kind": "map", "src": row["src"], "row": row["vanilla"], "problem": row["problem"]})
-    # Whole classes nothing ports, in packages where Sunrise ports the neighbours (a renderer, a sound
+    # Whole classes nothing ports, in packages where Horizon ports the neighbours (a renderer, a sound
     # instance, a goal): the kind of gap no call graph shows, since the game reaches them by registration.
     by_class = defaultdict(list)
     for k, m in methods.items():
@@ -1981,8 +1890,6 @@ def build(sources, jars, jobs):
         fn.pop("locals", None)
         fn.pop("params", None)
         fn.pop("words", None)
-        fn.pop("f32", None)
-        fn.pop("f64", None)
         fn["callees"] = sorted(edges.get(fn["id"], ()))
     OUT.mkdir(parents=True, exist_ok=True)
     LEDGER.write_text(json.dumps(ledger))
@@ -2195,7 +2102,7 @@ def gap_text(led, g):
         rest = [led["fns"][f]["name"] for f in g.get("cluster", [])[1:]]
         with_rest = f" (with {', '.join(rest)})" if rest else ""
         return (f"seam: {fn_ref(led, g['fn'])}{with_rest} ports {name(g['vanilla'])} but never reaches the port of "
-                f"{name(g['callee'])}; {fn_ref(led, g['sibling'])} does")
+                f"{name(g['callee'])}; {fn_ref(led, g['sibling'])} does" + (" (old in-frame path)" if g.get("old_path") else ""))
     if g["kind"] == "callee":
         return f"callee: {name(g['vanilla'])} calls {name(g['callee'])}; {fn_ref(led, g['fn'])} doesn't reach its port"
     if g["kind"] == "client":
@@ -2208,10 +2115,6 @@ def gap_text(led, g):
         if g["numbers"]:
             parts.append("lacks the constants " + ", ".join(t[2:] for t in g["numbers"][:8]))
         return f"drift: the port of {name(g['vanilla'])} ({fn_ref(led, g['fn'])}) " + " and ".join(parts)
-    if g["kind"] == "float":
-        vals = ", ".join(g["values"][:6])
-        return (f"float: {name(g['vanilla'])} widens the float literals {vals} to double; {fn_ref(led, g['fn'])} "
-                f"spells them as doubles (f64::from({g['values'][0]}_f32) is vanilla's value)")
     if g["kind"] == "class":
         return (f"class: nothing ports {short(g['vanilla_class'])} ({g['methods']} methods), though "
                 f"{round(100 * g['package_ported'])}% of {g['vanilla_class'].rsplit('/', 1)[0]} is ported")
@@ -2222,12 +2125,12 @@ def gap_text(led, g):
     return json.dumps(g)
 
 
-GAP_ORDER = {"map": -1, "seam": 0, "client": 1, "float": 2, "drift": 3, "class": 4, "callee": 5, "stale": 6}
+GAP_ORDER = {"map": -1, "seam": 0, "client": 1, "drift": 2, "class": 3, "callee": 4, "stale": 5}
 
 
 def gap_rank(g):
     """Best leads first: by kind, the live path before the old one, then the classes with the most ported neighbours."""
-    return (GAP_ORDER.get(g["kind"], 9), -g.get("package_ported", 0), -len(g.get("ids", ())),
+    return (GAP_ORDER.get(g["kind"], 9), g.get("old_path", False), -g.get("package_ported", 0), -len(g.get("ids", ())),
             g.get("vanilla") or g.get("vanilla_class") or g.get("file", ""))
 
 
@@ -2336,7 +2239,7 @@ def issue_text(ref):
 
 
 REPORT_BOILERPLATE = re.compile(
-    r"^\W*(\*\*)?(version|os|sunrise version|os, cpu, gpu|reported on discord|attachments|opened by|tags)\b.*$"
+    r"^\W*(\*\*)?(version|os|horizon version|os, cpu, gpu|reported on discord|attachments|opened by|tags)\b.*$"
     r"|^\W*(what i did|what happened|what i expected)\s*:", re.I | re.M)
 
 
@@ -2447,157 +2350,6 @@ def cmd_issue(led, ref, as_json):
     emit(out, as_json, "The report names no vanilla class the ledger knows; try the class or item name.")
 
 
-# What a parity trace's fields are in vanilla: the fields that hold them and the setters that write them
-# (tools/test_mob_ai_parity.py prints p, v, r, ...). `blame` takes these or any field or setter name.
-TRACE_FIELDS = {
-    "p": (["position"], ["Entity.setPosRaw"]),
-    "v": (["deltaMovement"], ["Entity.setDeltaMovement", "Entity.addDeltaMovement"]),
-    "r": (["yRot", "xRot", "yHeadRot", "yBodyRot"], ["Entity.setYRot", "Entity.setXRot", "LivingEntity.setYHeadRot",
-                                                     "LivingEntity.setYBodyRot"]),
-    "g": (["onGround", "horizontalCollision"], ["Entity.setOnGround", "Entity.setOnGroundWithMovement"]),
-    "hp": ([], ["LivingEntity.setHealth"]),
-    "target": (["target"], ["Mob.setTarget"]),
-    "in": (["xxa", "yya", "zza", "speed", "jumping"], ["LivingEntity.setSpeed", "LivingEntity.setJumping",
-                                                      "Mob.setXxa", "Mob.setYya", "Mob.setZza"]),
-    "move": (["MoveControl.operation", "MoveControl.wantedX", "MoveControl.wantedY", "MoveControl.wantedZ",
-              "MoveControl.speedModifier", "MoveControl.strafeForwards", "MoveControl.strafeRight"],
-             ["MoveControl.setWantedPosition", "MoveControl.strafe"]),
-    "look": (["LookControl.lookAtCooldown", "LookControl.wantedX", "LookControl.wantedY", "LookControl.wantedZ"],
-             ["LookControl.setLookAt"]),
-}
-
-
-def blame(led, entity, keys, limit=8, ran=None, before=None):
-    """The vanilla methods a tick of `entity` runs that write the trace fields `keys` (directly or through their
-    setters), the entity's own class first, each with its Rust port and the ledger's gaps on it: where a value
-    that differs from vanilla's at some tick is computed. `ran` ({"Class.method": frames from the setter}, from a
-    recording of the vanilla run's setter calls that tick) puts what vanilla actually ran first, and of that what
-    it didn't run the tick before (`before`, the same for the last tick that matched) first of all: a value that
-    starts to differ at a tick most often comes from a step that tick added."""
-    methods, classes = led["methods"], led["classes"]
-    cps = [led.get("aliases", {}).get(entity.removeprefix("minecraft:"))] + match_classes(led, entity)
-    cp = next((c for c in cps if c), None)
-    if not cp:
-        return None
-    lineage, c = [], cp
-    while c in classes and c not in lineage:
-        lineage.append(c)
-        c = next((x for x in classes[c]["extends"] if x in classes and classes[x]["kind"] == "class"), None)
-    declared = defaultdict(set)
-    for k, m in methods.items():
-        declared[m["class"]].add(m["name"])
-
-    def dispatch(k, caller=None):
-        """A call of X.n on this entity runs the override nearest to its class (but `super.n()` from n runs X.n)."""
-        m = methods[k]
-        up = methods[caller]["class"] if caller else None
-        if up in lineage and methods[caller]["name"] == m["name"] and m["class"] in lineage[lineage.index(up) + 1:]:
-            return k
-        if m["class"] in lineage:
-            for c in lineage[:lineage.index(m["class"])]:
-                if m["name"] in declared[c]:
-                    return key(c, m["name"])
-        return k
-
-    roots = [dispatch(key(lineage[-1], "tick"))] if key(lineage[-1], "tick") in methods else []
-    # The entity's own code (below Mob and LivingEntity) and the goals it registers come first.
-    shared = next((i for i, c in enumerate(lineage) if c.rsplit("/", 1)[-1] in ("Mob", "LivingEntity", "Entity")),
-                  len(lineage))
-    own = set(lineage[:shared])
-    # Goals run by registration, which no call graph shows: the goals the entity's registerGoals builds.
-    for c in lineage:
-        for callee in methods.get(key(c, "registerGoals"), {}).get("callees", ()):
-            if callee.endswith("#<init>"):
-                gc = methods[callee]["class"]
-                own.add(gc)
-                roots += [k for k in (key(gc, n) for n in ("canUse", "canContinueToUse", "start", "stop", "tick"))
-                          if k in methods]
-    depth = {}
-    frontier = [dispatch(r) for r in roots if r in methods]
-    for d in range(12):
-        nxt = []
-        for k in frontier:
-            if k in depth:
-                continue
-            depth[k] = d
-            nxt += [dispatch(c, k) for c in methods[k]["callees"] if c in methods]
-        frontier = nxt
-    fields, setters = set(), set()
-    for k in keys:
-        f, st = TRACE_FIELDS.get(k, ([k], []))
-        fields |= set(f)
-        for name in st or ([k] if k[:1].islower() else []):
-            cls, _, meth = name.rpartition(".")
-            setters |= {key(c, meth) for c in (match_classes(led, cls) if cls else []) if key(c, meth) in methods}
-    gaps = defaultdict(list)
-    for g in led["gaps"]:
-        if g.get("vanilla"):
-            gaps[g["vanilla"]].append(g)
-
-    def writes(k):
-        for owner_field in methods[k].get("sets", ()):
-            owner, _, field = owner_field.partition(".")
-            if field in fields or owner.split("$")[-1] + "." + field in fields:
-                return True
-        return any(c in setters for c in methods[k]["callees"])
-
-    def entity_class(c):
-        seen = set()
-        while c in classes and c not in seen:
-            seen.add(c)
-            if c.endswith("/Entity"):
-                return True
-            c = next((x for x in classes[c]["extends"] if x in classes and classes[x]["kind"] == "class"), None)
-        return False
-
-    # A method of another entity class writes that entity's fields, not this one's; a constructor, the setter
-    # itself and loading saved data (a conversion copies it) aren't what a tick computes.
-    found = [k for k in depth if k not in setters and methods[k]["name"] not in
-             ("<init>", "<clinit>", "load", "readAdditionalSaveData", "restoreFrom", "snapTo", "copyPosition")
-             and (methods[k]["class"] in lineage or not entity_class(methods[k]["class"])) and writes(k)]
-    ran = ran or {}
-
-    def ran_at(k):
-        return ran.get(short(methods[k]["class"], methods[k]["name"]))
-
-    # What vanilla ran that wrote the field counts even where the call graph doesn't reach it (a goal another
-    # goal starts, a lambda).
-    found += [k for k, m in methods.items() if k not in depth and ran_at(k) is not None and k not in setters
-              and m["name"] not in ("<init>", "<clinit>") and writes(k)]
-    before = before or {}
-
-    def new_now(k):
-        return ran_at(k) is not None and short(methods[k]["class"], methods[k]["name"]) not in before
-
-    # What ran this tick and not the tick before, then what ran, nearest the setter first; then the entity's
-    # own code, by call depth.
-    found.sort(key=lambda k: (not new_now(k), ran_at(k) is None, ran_at(k) or 0, methods[k]["class"] not in own,
-                              depth.get(k, 99), k))
-    out = []
-    for k in found[:limit]:
-        out.append({"vanilla": short(methods[k]["class"], methods[k]["name"]), "depth": depth.get(k),
-                    "ran": ran_at(k) is not None, "new": new_now(k),
-                    "status": status_of(led, k), "rust": [fn_ref(led, f) for f in port_of(led, k)[:2]],
-                    "gaps": [gap_text(led, g) for g in sorted(gaps.get(k, ()), key=gap_rank)[:2]]})
-    return {"entity": short(cp), "fields": sorted(keys), "candidates": len(found), "computed_by": out}
-
-
-def cmd_blame(led, entity, keys, limit, as_json):
-    r = blame(led, entity, keys, limit)
-    if r is None:
-        sys.exit(f"No vanilla class or registry name {entity}.")
-    if as_json:
-        print(json.dumps(r, indent=1))
-        return
-    print(f"{r['entity']} {','.join(r['fields'])}: {r['candidates']} vanilla methods of its tick write it; "
-          "its own class first, then by call depth")
-    for c in r["computed_by"]:
-        where = f"depth {c['depth']}" if c["depth"] is not None else "outside the call graph"
-        print(f"- {c['vanilla']} ({where}, {c['status']}): {'; '.join(c['rust']) or 'no Rust port found'}")
-        for g in c["gaps"]:
-            print(f"    gap: {g}")
-
-
 def gap_identity(led, g):
     """A gap as the same gap in another build of the ledger: by what it is about, not by line numbers."""
     f = led["fns"][g["fn"]] if "fn" in g else {}
@@ -2637,7 +2389,7 @@ def changed_ranges(base):
     mb = subprocess.run(["git", "merge-base", base, "HEAD"], cwd=ROOT, capture_output=True, text=True)
     if mb.returncode:
         sys.exit(f"No merge base with {base}: {mb.stderr.strip()}")
-    diff = subprocess.run(["git", "diff", "-U0", mb.stdout.strip(), "--", "crates"],
+    diff = subprocess.run(["git", "diff", "-U0", mb.stdout.strip(), "--", "crates", "launcher"],
                           cwd=ROOT, capture_output=True, text=True).stdout
     ranges, path = defaultdict(list), None
     for line in diff.splitlines():
@@ -2953,7 +2705,7 @@ def cmd_report(led):
         lines.append(f"| {p} | {c['total']} | " + " | ".join(str(c[k]) for k in COVERAGE_COLS) + f" | {found_pct(c):.0f} |")
     counts = Counter(g["kind"] for g in led["gaps"])
     lines += ["", "## Gaps", "", ", ".join(f"{k}: {v}" for k, v in counts.most_common()), ""]
-    for kind, title in (("seam", "Ported on more than one path, wired on only one"),
+    for kind, title in (("seam", "Ported on both paths (in-frame and server-client), wired on only one"),
                         ("client", "Client-only effects the server-client path never reaches"),
                         ("drift", "Ports that never name a sound, particle, item or constant vanilla uses"),
                         ("class", "Whole classes nothing ports, next to ported neighbours"),
@@ -2999,48 +2751,35 @@ def write_html(led, rows, tot):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--json", action="store_true", help="machine-readable output")
-    # The same flag on every query, so `--json` reads the same before or after the query's name. A query
-    # parses into its own namespace that argparse then copies over the top-level one, so its default would
-    # wipe a --json given before the query; SUPPRESS keeps it out of the namespace unless it is passed.
-    query_flags = argparse.ArgumentParser(add_help=False)
-    query_flags.add_argument("--json", action="store_true", default=argparse.SUPPRESS,
-                             help="machine-readable output")
     sub = parser.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build")
     b.add_argument("--sources", action="append", help="a directory of decompiled vanilla Java (repeatable)")
     b.add_argument("--jar", action="append", help="a vanilla game jar (repeatable; default: the lab's or the launcher's)")
     b.add_argument("--no-jar", action="store_true", help="read the sources only")
     b.add_argument("--jobs", type=int, default=os.cpu_count())
-    sub.add_parser("where", parents=[query_flags]).add_argument("query")
-    sub.add_parser("what", parents=[query_flags]).add_argument("location")
-    sub.add_parser("class", parents=[query_flags]).add_argument("query")
-    c = sub.add_parser("coverage", parents=[query_flags])
+    sub.add_parser("where").add_argument("query")
+    sub.add_parser("what").add_argument("location")
+    sub.add_parser("class").add_argument("query")
+    c = sub.add_parser("coverage")
     c.add_argument("--package")
     c.add_argument("--depth", type=int, default=2)
-    g = sub.add_parser("gaps", parents=[query_flags])
-    g.add_argument("--kind", choices=["seam", "client", "float", "drift", "class", "callee", "stale", "map", "unported", "untested"])
+    g = sub.add_parser("gaps")
+    g.add_argument("--kind", choices=["seam", "client", "drift", "class", "callee", "stale", "map", "unported", "untested"])
     g.add_argument("--package")
     g.add_argument("--limit", type=int, default=50)
     sub.add_parser("report")
     mc = sub.add_parser("map-check", help="check verdict-map files against the last build, without rebuilding")
     mc.add_argument("paths", nargs="+")
-    t = sub.add_parser("todo", parents=[query_flags], help="the next methods with no answer, for the verdict map (tools/port_map)")
+    t = sub.add_parser("todo", help="the next methods with no answer, for the verdict map (tools/port_map)")
     t.add_argument("--package", help="e.g. world/entity/animal")
     t.add_argument("--limit", type=int, default=150, help="about this many methods, whole classes at a time")
     t.add_argument("--after", help="start after this class path (the last batch's last class)")
-    d = sub.add_parser("diff", parents=[query_flags], help="what changed against another ledger.json")
+    d = sub.add_parser("diff", help="what changed against another ledger.json")
     d.add_argument("other")
-    ck = sub.add_parser("check", parents=[query_flags],
-                        help="what a branch's changes touch: ports, their open gaps, citations to add")
+    ck = sub.add_parser("check", help="what a branch's changes touch: ports, their open gaps, citations to add")
     ck.add_argument("--base", default="origin/main")
     ck.add_argument("--no-compare", action="store_true", help="skip building the base to list gaps opened and closed")
-    bl = sub.add_parser("blame", parents=[query_flags],
-                        help="which vanilla methods compute a traced field of an entity, and their ports")
-    bl.add_argument("entity", help="a class (Blaze) or registry name (blaze)")
-    bl.add_argument("fields", nargs="+", help="trace keys (p v r g hp target in move look) or field/setter names")
-    bl.add_argument("--limit", type=int, default=8)
-    sub.add_parser("issue", parents=[query_flags],
-                   help="the vanilla classes, Rust code and gaps a bug report points at").add_argument(
+    sub.add_parser("issue", help="the vanilla classes, Rust code and gaps a bug report points at").add_argument(
         "ref", help=f"an issue number on {ISSUE_REPO}, the report's text, or - to read it from stdin")
     args = parser.parse_args()
     if args.cmd == "build":
@@ -3070,8 +2809,6 @@ def main():
         cmd_gaps(led, args.kind, args.package, args.limit, args.json)
     elif args.cmd == "report":
         cmd_report(led)
-    elif args.cmd == "blame":
-        cmd_blame(led, args.entity, args.fields, args.limit, args.json)
     elif args.cmd == "issue":
         cmd_issue(led, args.ref, args.json)
     elif args.cmd == "diff":

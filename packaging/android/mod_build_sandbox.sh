@@ -14,10 +14,10 @@ set -uo pipefail
 root=$1
 commit=$2
 job=$3
-# GitHub's runners have fewer cores (mod_build_once.py).
-seconds=${MOD_BUILD_SECONDS:-870}
+seconds=870
 base_build=${MOD_BUILD_BASE:-0}
 
+[[ "$commit" =~ ^[0-9a-f]{40}$ ]] || exit 1
 git -C "$root/source" checkout -q --detach "$commit" || exit 1
 
 mods=()
@@ -60,8 +60,8 @@ back() {
 }
 back rustup .rustup ro
 back android android ro
-back cargo .cargo rw
-back cache .cache/starling-native rw
+back cargo .cargo ro
+back cache .cache/horizon-native rw
 back source source ro
 back mods job/mods ro
 back out job/out rw

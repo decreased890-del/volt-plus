@@ -75,6 +75,38 @@ use crate::window::{Window, WindowAttributes};
 
 use self::activity::{AndroidApp, ConfigurationRef, Rect};
 
+/// Route keyboard editing to a focused Android framework text view.
+///
+/// Back, Escape and volume keys retain their ordinary native dispatch. This is
+/// useful when a NativeActivity uses a system EditText for IME composition.
+pub fn set_native_text_input_active(active: bool) {
+    crate::platform_impl::set_native_text_input_active(active);
+}
+
+/// Map absolute view coordinates into a fixed-size NativeActivity surface.
+/// Relative mouse motion remains unscaled.
+pub fn set_native_input_scale(scale: [f64; 2]) {
+    crate::platform_impl::set_native_input_scale(scale);
+}
+
+/// Current absolute-coordinate scale for platform viewport calculations.
+pub fn native_input_scale() -> [f64; 2] {
+    crate::platform_impl::native_input_scale()
+}
+
+/// Physical safe insets in left, top, right, bottom order.
+pub fn set_native_content_insets(insets: [u32; 4]) {
+    crate::platform_impl::viewport::set_insets(insets);
+}
+/// A fixed width/height ratio, or [0, 0] for the available native area.
+pub fn set_native_content_aspect(aspect: [u32; 2]) {
+    crate::platform_impl::viewport::set_aspect(aspect);
+}
+/// The full-frame presentation rectangle in native surface pixels.
+pub fn native_content_rect(size: [u32; 2]) -> [u32; 4] {
+    crate::platform_impl::viewport::rect(size)
+}
+
 /// Additional methods on [`EventLoop`] that are specific to Android.
 pub trait EventLoopExtAndroid {
     /// Get the [`AndroidApp`] which was used to create this event loop.
@@ -95,12 +127,25 @@ pub trait ActiveEventLoopExtAndroid {
 
 /// Additional methods on [`Window`] that are specific to Android.
 pub trait WindowExtAndroid {
+    /// Set logical render dimensions without changing the native presentation surface.
+    fn set_render_size(
+        &self,
+        size: crate::dpi::PhysicalSize<u32>,
+    ) -> std::io::Result<crate::dpi::PhysicalSize<u32>>;
+
     fn content_rect(&self) -> Rect;
 
     fn config(&self) -> ConfigurationRef;
 }
 
 impl WindowExtAndroid for Window {
+    fn set_render_size(
+        &self,
+        size: crate::dpi::PhysicalSize<u32>,
+    ) -> std::io::Result<crate::dpi::PhysicalSize<u32>> {
+        self.window.set_render_size(size)
+    }
+
     fn content_rect(&self) -> Rect {
         self.window.content_rect()
     }
@@ -131,19 +176,6 @@ pub trait EventLoopBuilderExtAndroid {
     ///
     /// Default is to let the operating system handle the volume keys
     fn handle_volume_keys(&mut self) -> &mut Self;
-}
-
-/// Sunrise's patch: an input event for the app's hook, which answers the events it took (they go
-/// no further) and `None` for the others.
-#[cfg(android_platform)]
-pub type InputHook = fn(&activity::input::InputEvent<'_>) -> Option<activity::InputStatus>;
-
-/// Sunrise's patch: give the app each input event before winit does, for what winit 0.30 drops
-/// or makes touches of (a controller's buttons and sticks, a mouse's hover, wheel and buttons).
-/// The first hook set stays.
-#[cfg(android_platform)]
-pub fn set_input_hook(hook: InputHook) {
-    crate::platform_impl::set_input_hook(hook);
 }
 
 impl<T> EventLoopBuilderExtAndroid for EventLoopBuilder<T> {
@@ -198,4 +230,27 @@ pub mod activity {
     #[cfg(not(android_platform))]
     #[doc(hidden)]
     pub struct AndroidApp;
+}
+
+/// Android input device ID, for disconnect checks through InputDevice.getDevice.
+#[cfg(android_platform)]
+pub fn native_device_id(id: crate::event::DeviceId) -> i32 {
+    id.0.native_id()
+}
+
+/// Known controller devices, including their separately reported D-pad key events.
+#[cfg(android_platform)]
+pub fn set_native_gamepads(ids: &[i32]) {
+    crate::platform_impl::set_gamepad_devices(ids);
+}
+
+/// True only for device IDs observed emitting mouse/touchpad source events.
+#[cfg(android_platform)]
+pub fn native_pointer_device(id: crate::event::DeviceId) -> bool {
+    crate::platform_impl::pointer_device(id.0.native_id())
+}
+
+/// Current content origin in physical surface pixels.
+pub fn native_content_origin() -> [u32; 2] {
+    crate::platform_impl::viewport::origin()
 }

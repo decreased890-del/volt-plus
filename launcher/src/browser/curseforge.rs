@@ -1,9 +1,9 @@
 //! CurseForge's API (api.curseforge.com/v1). It needs a key from CurseForge's developer console,
 //! so this source stays off until one is given (docs/mod-browser.md#curseforge):
-//! `SUNRISE_CURSEFORGE_API_KEY` in the environment, else the same variable when the launcher was
+//! `HORIZON_CURSEFORGE_API_KEY` in the environment, else the same variable when the launcher was
 //! built (the release workflow passes the repository secret). Files carry SHA-1 and MD5; the
 //! download is checked against the SHA-1.
-use super::{modrinth::encode, FileRef, Kind, Project, Query, Source, SourceId, Version, GAME};
+use super::{FileRef, GAME, Kind, Project, Query, Source, SourceId, Version, modrinth::encode};
 use serde_json::Value;
 
 const API: &str = "https://api.curseforge.com/v1";
@@ -45,14 +45,44 @@ pub(super) fn key(runtime: Option<String>, built: Option<&str>) -> Option<String
         .filter(|k| !k.is_empty())
 }
 
+/// CurseForge's class id for Worlds / Maps.
+pub const WORLDS_CLASS: u64 = 17;
+
 impl CurseForge {
     /// The source, when a key exists; else None and CurseForge isn't offered.
     pub fn from_env() -> Option<Self> {
         key(
-            std::env::var("SUNRISE_CURSEFORGE_API_KEY").ok(),
-            option_env!("SUNRISE_CURSEFORGE_API_KEY"),
+            std::env::var("HORIZON_CURSEFORGE_API_KEY").ok(),
+            option_env!("HORIZON_CURSEFORGE_API_KEY"),
         )
         .map(|key| Self { key })
+    }
+
+    /// Creates a CurseForge API client using an explicit API key.
+    pub fn with_key(key: impl Into<String>) -> Self {
+        Self {
+            key: key.into().trim().to_owned(),
+        }
+    }
+
+    /// Searches CurseForge Minecraft Worlds (`classId = 17`).
+    pub fn search_worlds(&self, query: &str, limit: usize) -> Result<Vec<Project>, String> {
+        let mut url = format!(
+            "{API}/mods/search?gameId={MINECRAFT}&classId={WORLDS_CLASS}&sortField=2&sortOrder=desc&index=0&pageSize={}",
+            limit.clamp(1, 50),
+        );
+        let q = query.trim();
+        if !q.is_empty() {
+            url.push_str("&searchFilter=");
+            url.push_str(&encode(q));
+        }
+        let found = self.get(&url)?;
+        Ok(found["data"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(parse_world_mod)
+            .collect())
     }
 
     fn get(&self, url: &str) -> Result<Value, String> {
@@ -116,8 +146,7 @@ fn split_versions(list: &Value) -> (Vec<String>, Vec<String>) {
     (versions, loaders)
 }
 
-pub(super) fn parse_mod(m: &Value) -> Option<Project> {
-    let kind = kind_of(m["classId"].as_u64()?)?;
+pub(super) fn parse_mod_with_kind(m: &Value, kind: Kind) -> Option<Project> {
     let latest = Value::Array(
         m["latestFilesIndexes"]
             .as_array()
@@ -150,6 +179,18 @@ pub(super) fn parse_mod(m: &Value) -> Option<Project> {
         game_versions,
         loaders,
     })
+}
+
+pub(super) fn parse_mod(m: &Value) -> Option<Project> {
+    let kind = kind_of(m["classId"].as_u64()?)?;
+    parse_mod_with_kind(m, kind)
+}
+
+pub(super) fn parse_world_mod(m: &Value) -> Option<Project> {
+    if m["classId"].as_u64() != Some(WORLDS_CLASS) {
+        return None;
+    }
+    parse_mod_with_kind(m, Kind::DataPack)
 }
 
 pub(super) fn parse_file(f: &Value) -> Option<Version> {
@@ -203,7 +244,7 @@ impl Source for CurseForge {
 
     fn search(&self, query: &Query) -> Result<Vec<Project>, String> {
         if query.kind == Kind::Shader {
-            return Err(super::SHADERS_ON_SUNRISE.into());
+            return Err(super::SHADERS_ON_HORIZON.into());
         }
         let found = self.get(&search_url(query))?;
         Ok(found["data"]
@@ -217,7 +258,7 @@ impl Source for CurseForge {
     fn project(&self, id: &str) -> Result<Project, String> {
         let m = self.get(&format!("{API}/mods/{}", encode(id)))?;
         parse_mod(&m["data"])
-            .ok_or_else(|| format!("CurseForge: {id} is not a pack Sunrise loads."))
+            .ok_or_else(|| format!("CurseForge: {id} is not a pack Horizon loads."))
     }
 
     fn versions(&self, project: &Project) -> Result<Vec<Version>, String> {

@@ -1,4 +1,3 @@
-/game-files/
 /.local/
 /target/
 **/__pycache__/
@@ -15,7 +14,7 @@
 /run/
 /logs/
 /dist/
-/mods/sunrise/build/
+/mods/horizon/build/
 /saves/
 /backups/
 /tools/logs/
@@ -23,31 +22,41 @@
 # What the client writes to its working directory when run from the repo root.
 /options.txt
 /debug-profile.json
-/sunrise.txt
-/sunrise-graphics.txt
-/sunrise-controller.txt
-/sunrise-extras.txt
-/sunrise-player.txt
+/horizon.txt
+/horizon-graphics.txt
+/horizon-controller.txt
+/horizon-extras.txt
+/horizon-player.txt
 /servers.dat
-/touch-layout.json
-/resourcepacks/
-/sunrise-mods/
 /screenshots/
-/.sunrise-cache/
-# The same cache real-Game tests write, from a crate's own directory.
-/crates/sunrise-client/.sunrise-cache/
-/crates/sunrise-gameplay/.sunrise-cache/
-/crates/sunrise-client-gameplay/.sunrise-cache/
-/crates/sunrise-gameplay-common/.sunrise-cache/
-/crates/sunrise-client/sunrise-player.txt
+/.horizon-cache/
 /crash-reports/
 /debug/
+/horizon-touch.json
+/horizon-touch.json.tmp
+# Android build outputs, signing material and local account/session state.
+**/.gradle/
+**/node_modules/
+**/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+.env
+.env.*
+!.env.example
+/android-launch.json
+/control.json
 
-# Mod storage the game writes beside a mod it runs (--dev-mod of a source folder).
-.sunrise-mod-data/
 # Release-only compiled original exporter bundle.
 /exporters/
 
-# Visual Studio editor state.
-.vs/
-/.android-patch/
+/horizon-keypad.json
+/horizon-keypad.json.tmp
+
+# Local artwork workspace and original reference images.
+/art/
+
+# Local PR description draft.
+/PR_DESCRIPTION.txt
+/Nexora.zip

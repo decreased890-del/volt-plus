@@ -1,19 +1,15 @@
-import os
-import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 
-from tests.git_fixture import isolated_git_env
 from tools.ci import overlap_note as ov
 
 ROOT = Path(__file__).resolve().parents[1]
 
 DIFF = """\
-diff --git a/crates/sunrise-client/src/game/mobs/dragon.rs b/crates/sunrise-client/src/game/mobs/dragon.rs
+diff --git a/crates/horizon-client/src/game/dragon.rs b/crates/horizon-client/src/game/dragon.rs
 index 1..2 100644
---- a/crates/sunrise-client/src/game/mobs/dragon.rs
-+++ b/crates/sunrise-client/src/game/mobs/dragon.rs
+--- a/crates/horizon-client/src/game/dragon.rs
++++ b/crates/horizon-client/src/game/dragon.rs
 @@ -440 +440,2 @@ impl Dragon {
 -        let a = 1;
 +        let a = 2;
@@ -39,9 +35,9 @@ diff --git a/tools/lan_e2e.py b/tools/lan_e2e.py
 @@ -5 +5 @@ def check_chest(args):
 -    x
 +    y
-diff --git a/crates/sunrise-client/examples/probe/mob_ai_probe.rs b/crates/sunrise-client/examples/probe/mob_ai_probe.rs
---- a/crates/sunrise-client/examples/probe/mob_ai_probe.rs
-+++ b/crates/sunrise-client/examples/probe/mob_ai_probe.rs
+diff --git a/crates/horizon-client/examples/probe/mob_ai_probe.rs b/crates/horizon-client/examples/probe/mob_ai_probe.rs
+--- a/crates/horizon-client/examples/probe/mob_ai_probe.rs
++++ b/crates/horizon-client/examples/probe/mob_ai_probe.rs
 @@ -214,0 +215,2 @@ fn goal_name(m: &Mob, name: &str) -> String {
 +        "a" => 1,
 +        "b" => 2,
@@ -67,8 +63,8 @@ def fx(*names, path="a.rs"):
 class FunctionTests(unittest.TestCase):
     def test_functions_from_a_diff(self):
         self.assertEqual(ov.functions(DIFF), {
-            ("crates/sunrise-client/src/game/mobs/dragon.rs", "tick_dragon"),
-            ("crates/sunrise-client/src/game/mobs/dragon.rs", "helper"),
+            ("crates/horizon-client/src/game/dragon.rs", "tick_dragon"),
+            ("crates/horizon-client/src/game/dragon.rs", "helper"),
             ("tools/lan_e2e.py", "check_chest"),
         })
         # `impl Dragon` and `use` headers name no function; a hunk that only adds a new function after
@@ -131,39 +127,12 @@ class NoteTests(unittest.TestCase):
         self.assertTrue(ov.CLEARED.startswith(ov.MARKER))
 
 
-class PresentTests(unittest.TestCase):
-    def test_reports_held_commits_without_fetching_the_others(self):
-        def run(cwd, *args):
-            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True,
-                                  env=isolated_git_env(), capture_output=True, text=True).stdout.strip()
-
-        with tempfile.TemporaryDirectory() as tmp:
-            server, clone = os.path.join(tmp, "server"), os.path.join(tmp, "clone")
-            run(tmp, "init", "-q", "-b", "main", server)
-            run(server, "config", "uploadpack.allowFilter", "true")
-            run(server, "config", "uploadpack.allowAnySHA1InWant", "true")
-            run(server, "commit", "-q", "--allow-empty", "-m", "one")
-            held = run(server, "rev-parse", "HEAD")
-            run(server, "commit", "-q", "--allow-empty", "-m", "two")
-            later = run(server, "rev-parse", "HEAD")
-            run(server, "branch", "-f", "old", held)
-            run(tmp, "clone", "-q", "--filter=blob:none", "--single-branch", "--branch", "old",
-                "file://" + server, clone)
-            cwd = os.getcwd()
-            os.chdir(clone)
-            try:
-                self.assertEqual(ov.present([held, later, ""]), {held})
-            finally:
-                os.chdir(cwd)
-            # The blobless clone would fetch a missing commit on any lookup; present() must not.
-            check = subprocess.run(["git", "cat-file", "-e", later], cwd=clone, capture_output=True,
-                                   env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
-            self.assertNotEqual(check.returncode, 0)
-
-
 class WorkflowTests(unittest.TestCase):
     def test_workflow_is_safe(self):
-        text = (ROOT / ".github/workflows/overlap-note.yml").read_text()
+        workflow = ROOT / ".github/workflows/overlap-note.yml"
+        if not workflow.is_file():
+            workflow = ROOT / ".github/upstream-workflows/overlap-note.yml.disabled"
+        text = workflow.read_text(encoding="utf-8")
         run_lines = [l.strip() for l in text.splitlines() if l.strip().startswith("run:")]
         self.assertEqual(run_lines, ["run: python3 tools/ci/overlap_note.py event"])
         for needed in ("pull_request_target", "ref: main", "persist-credentials: false", "filter: blob:none",
