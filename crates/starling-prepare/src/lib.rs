@@ -1,7 +1,4 @@
 #![allow(dead_code, clippy::all)]
-pub mod account_files;
-pub mod account_java;
-pub mod core_compat;
 //! Prepares Sunrise's resources from the player's own Minecraft Java Edition: imports the pinned
 //! client jar, libraries and version JSON from their official launcher install and the server
 //! jar they downloaded (each checked against research-lock.json), copies the game's assets and
@@ -14,6 +11,9 @@ pub mod core_compat;
 //! checks it), so the manifest's `schema` is unchanged. Unchanged steps are skipped on the next
 //! run, keyed by the sha256 of their inputs and outputs recorded in the manifest, as before.
 
+pub mod account_files;
+pub mod account_java;
+pub mod core_compat;
 pub mod artifacts;
 mod check;
 pub mod exporters;
