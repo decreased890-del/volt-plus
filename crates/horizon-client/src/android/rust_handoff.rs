@@ -128,17 +128,38 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
         serde_json::json!("hidden")
     } else if let Some(src) = cape_path {
         // `rust` resolves `CapeChoice::Local(id)` from `<player_dir>/game-wardrobe/images/<id>.png`
-        // where `id` is a 64-character lowercase hex SHA-256 digest. Write to both `game_home` and
-        // `private_home` so Starling always resolves online and local capes regardless of player_dir.
+        // where `id` is a 64-character lowercase hex SHA-256 digest, and Starling's `skins::read_cape`
+        // expects a standard 64x32 PNG. Normalize online/HD/animated cape sheets to 64x32 PNG first,
+        // and write to both `game_home` and `private_home`.
         use sha2::{Digest, Sha256};
-        if let Ok(cape_bytes) = std::fs::read(&src) {
-            let id = format!("{:x}", Sha256::digest(&cape_bytes));
+        if let Ok(raw_bytes) = std::fs::read(&src) {
+            let normalized_bytes = crate::android::skins::read_cape_sheet(&raw_bytes)
+                .ok()
+                .and_then(|(img, _)| {
+                    let resized = if img.width() == 64 && img.height() == 32 {
+                        img
+                    } else {
+                        image::imageops::resize(
+                            &img,
+                            64,
+                            32,
+                            image::imageops::FilterType::Nearest,
+                        )
+                    };
+                    let mut out = std::io::Cursor::new(Vec::new());
+                    image::DynamicImage::ImageRgba8(resized)
+                        .write_to(&mut out, image::ImageFormat::Png)
+                        .ok()?;
+                    Some(out.into_inner())
+                })
+                .unwrap_or(raw_bytes);
+            let id = format!("{:x}", Sha256::digest(&normalized_bytes));
             let game_images = game_home.join("game-wardrobe").join("images");
             let priv_images = private_home.join("game-wardrobe").join("images");
             let _ = std::fs::create_dir_all(&priv_images);
-            let _ = std::fs::write(priv_images.join(format!("{id}.png")), &cape_bytes);
+            let _ = std::fs::write(priv_images.join(format!("{id}.png")), &normalized_bytes);
             if std::fs::create_dir_all(&game_images).is_ok()
-                && std::fs::write(game_images.join(format!("{id}.png")), &cape_bytes).is_ok()
+                && std::fs::write(game_images.join(format!("{id}.png")), &normalized_bytes).is_ok()
             {
                 serde_json::json!({ "local": id })
             } else {

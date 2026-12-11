@@ -100,7 +100,11 @@ pub enum CapeChoice {
 impl CapeChoice {
     pub fn load(dir: &Path, key: Option<&str>) -> Option<Self> {
         let all = read_profiles(dir);
-        serde_json::from_value(all.get(key.unwrap_or(""))?.get("cape")?.clone()).ok()
+        let entry = key
+            .and_then(|k| all.get(k))
+            .filter(|v| v.get("cape").is_some())
+            .or_else(|| all.get(""))?;
+        serde_json::from_value(entry.get("cape")?.clone()).ok()
     }
 
     pub fn save(&self, dir: &Path, key: Option<&str>) -> std::io::Result<()> {

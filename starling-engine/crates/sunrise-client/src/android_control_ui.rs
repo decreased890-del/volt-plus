@@ -2886,19 +2886,33 @@ impl TouchUi {
                 )
             };
             if settings.control_style == ControlStyle::Mcpe {
-                ui.fill(
+                ui.rounded(
                     bx,
                     by,
                     bw,
                     bh,
-                    color::with_alpha(rgba(16, 18, 24, 180), bubble_alpha),
+                    8.0,
+                    color::with_alpha(
+                        if self.floating_menu { accent } else { rgba(16, 18, 24, 210) },
+                        bubble_alpha,
+                    ),
                 );
-                ui.icon(
-                    Icon::SunriseLogo,
-                    bx + bw * 0.25,
-                    by + bh * 0.1,
-                    bh * 0.8,
+                ui.stroke_rounded(
+                    bx,
+                    by,
+                    bw,
+                    bh,
+                    8.0,
+                    1.2,
+                    color::with_alpha(accent, bubble_alpha),
+                );
+                ui.text_centered(
+                    Face::Bold,
+                    (bh * 0.56).clamp(11.0, 20.0),
+                    bx + bw * 0.5,
+                    by + bh * 0.20,
                     color::with_alpha(text_c, bubble_alpha),
+                    "V+",
                 );
             } else {
                 ui.rounded(
