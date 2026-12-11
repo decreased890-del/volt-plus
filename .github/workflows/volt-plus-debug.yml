@@ -99,10 +99,13 @@ jobs:
         env:
           DEV_KEYSTORE: ${{ secrets.ANDROID_DEV_KEYSTORE_BASE64 }}
         run: |
-          value=''.join((DEV_KEYSTORE or '').split())
-          [ -n "$value" ] || { echo 'ANDROID_DEV_KEYSTORE_BASE64 is not set; building with a throwaway debug key'; exit 0; }
+          value="$(printf '%s' "${DEV_KEYSTORE:-}" | tr -d '[:space:]')"
+          if [ -z "$value" ]; then
+            echo 'ANDROID_DEV_KEYSTORE_BASE64 is not set; building with a throwaway debug key'
+            exit 0
+          fi
           mkdir -p target/android
-          echo "$value" | base64 -d > target/android/debug.keystore
+          printf '%s' "$value" | base64 -d > target/android/debug.keystore
           chmod 600 target/android/debug.keystore
           echo 'SUNRISE_ANDROID_KEY_ALIAS=androiddebugkey' >> "$GITHUB_ENV"
       - name: Build the Volt Plus debug APK (engine compiled from source)
