@@ -7,12 +7,11 @@ use ash::{khr, vk};
 use parking_lot::{Mutex, MutexGuard};
 
 use crate::vulkan::{
-    conv, map_host_device_oom_and_lost_err,
+    DeviceShared, InstanceShared, conv, map_host_device_oom_and_lost_err,
     semaphore_list::SemaphoreType,
     swapchain::{
         Surface, SurfaceTextureMetadata, Swapchain, SwapchainSubmissionSemaphoreGuard, WindowHandle,
     },
-    DeviceShared, InstanceShared,
 };
 
 pub(crate) struct NativeSurface {
@@ -198,73 +197,20 @@ impl Surface for NativeSurface {
         let original_format = device.shared.private_caps.map_texture_format(config.format);
         let mut raw_flags = vk::SwapchainCreateFlagsKHR::empty();
         let mut raw_view_formats: Vec<vk::Format> = vec![];
-        if config.view_formats.iter().any(|f| *f != config.format) {
+        if !config.view_formats.is_empty() {
             raw_flags |= vk::SwapchainCreateFlagsKHR::MUTABLE_FORMAT;
             raw_view_formats = config
                 .view_formats
                 .iter()
                 .map(|f| device.shared.private_caps.map_texture_format(*f))
                 .collect();
-            if !raw_view_formats.contains(&original_format) {
-                raw_view_formats.push(original_format);
-            }
+            raw_view_formats.push(original_format);
         }
-
-        #[cfg(target_os = "android")]
-        let (min_image_count, vk_present_mode) = {
-            let mut mode = conv::map_present_mode(config.present_mode);
-            let mut count = config.maximum_frame_latency + 1;
-            let supported = unsafe {
-                self.functor.get_physical_device_surface_present_modes(
-                    device.shared.physical_device,
-                    self.raw,
-                )
-            }
-            .unwrap_or_default();
-            if matches!(
-                config.present_mode,
-                wgt::PresentMode::Immediate | wgt::PresentMode::Mailbox
-            ) {
-                if config.present_mode == wgt::PresentMode::Immediate
-                    && supported.contains(&vk::PresentModeKHR::IMMEDIATE)
-                {
-                    mode = vk::PresentModeKHR::IMMEDIATE;
-                } else if config.present_mode == wgt::PresentMode::Mailbox
-                    && supported.contains(&vk::PresentModeKHR::MAILBOX)
-                {
-                    mode = vk::PresentModeKHR::MAILBOX;
-                } else if supported.contains(&vk::PresentModeKHR::FIFO_RELAXED) {
-                    mode = vk::PresentModeKHR::FIFO_RELAXED;
-                } else {
-                    mode = vk::PresentModeKHR::FIFO;
-                }
-                count = count.max(3);
-            } else if !supported.is_empty() && !supported.contains(&mode) {
-                mode = vk::PresentModeKHR::FIFO;
-            }
-            if let Ok(caps) = unsafe {
-                self.functor.get_physical_device_surface_capabilities(
-                    device.shared.physical_device,
-                    self.raw,
-                )
-            } {
-                count = count.max(caps.min_image_count);
-                if caps.max_image_count > 0 {
-                    count = count.min(caps.max_image_count);
-                }
-            }
-            (count, mode)
-        };
-        #[cfg(not(target_os = "android"))]
-        let (min_image_count, vk_present_mode) = (
-            config.maximum_frame_latency + 1,
-            conv::map_present_mode(config.present_mode),
-        );
 
         let mut info = vk::SwapchainCreateInfoKHR::default()
             .flags(raw_flags)
             .surface(self.raw)
-            .min_image_count(min_image_count) // TODO: https://github.com/gfx-rs/wgpu/issues/2869
+            .min_image_count(config.maximum_frame_latency + 1) // TODO: https://github.com/gfx-rs/wgpu/issues/2869
             .image_format(original_format)
             .image_color_space(color_space)
             .image_extent(vk::Extent2D {
@@ -276,7 +222,7 @@ impl Surface for NativeSurface {
             .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
             .pre_transform(vk::SurfaceTransformFlagsKHR::IDENTITY)
             .composite_alpha(conv::map_composite_alpha_mode(config.composite_alpha_mode))
-            .present_mode(vk_present_mode)
+            .present_mode(conv::map_present_mode(config.present_mode))
             .clipped(true)
             .old_swapchain(old_swapchain);
 
@@ -454,19 +400,23 @@ impl Swapchain for NativeSwapchain {
         }
 
         // We cannot take this by value, as the function returns `self`.
+        // A lost device can leave a surface texture alive here: its semaphores are leaked with it
+        // (Sunrise: rather than a panic in the middle of recovering from the loss).
         for semaphore in self.acquire_semaphores.drain(..) {
-            let arc_removed = Arc::into_inner(semaphore).expect(
-                "Trying to destroy a SwapchainAcquireSemaphore that is still in use by a SurfaceTexture",
-            );
+            let Some(arc_removed) = Arc::into_inner(semaphore) else {
+                log::warn!("A SwapchainAcquireSemaphore is still in use by a SurfaceTexture");
+                continue;
+            };
             let mutex_removed = arc_removed.into_inner();
 
             unsafe { mutex_removed.destroy(&device.shared.raw) };
         }
 
         for semaphore in self.present_semaphores.drain(..) {
-            let arc_removed = Arc::into_inner(semaphore).expect(
-                "Trying to destroy a SwapchainPresentSemaphores that is still in use by a SurfaceTexture",
-            );
+            let Some(arc_removed) = Arc::into_inner(semaphore) else {
+                log::warn!("A SwapchainPresentSemaphores is still in use by a SurfaceTexture");
+                continue;
+            };
             let mutex_removed = arc_removed.into_inner();
 
             unsafe { mutex_removed.destroy(&device.shared.raw) };

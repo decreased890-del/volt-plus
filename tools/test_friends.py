@@ -1,23 +1,21 @@
 #!/usr/bin/env python3
 """Play with friends end to end, without the internet.
 
-(a) The code alone: a host Horizon opens a world and shares it (`friends
-host`) with no relay anywhere; a guest Horizon joins with the full invite
+(a) The code alone: a host Sunrise opens a world and shares it (`friends
+host`) with no relay anywhere; a guest Sunrise joins with the full invite
 code (`connect friend:CODE`) by dialling the endpoints in it. (b) A
-self-hosted relay run locally (`horizon-relay`): the host also gets a short
-code from it, and a guest started with HORIZON_FRIENDS_PATH=relay joins with
+self-hosted relay run locally (`sunrise-relay`): the host also gets a short
+code from it, and a guest started with SUNRISE_FRIENDS_PATH=relay joins with
 the short code through it. Each time both sides must see the other's chat
 line, the other moving, a block the host places and the block the guest
 breaks; then the host stops sharing and a guest with the old code is told
 why it can't join. `--baseline` first runs the same checks over plain LAN.
-The router is never asked to open a port (HORIZON_FRIENDS_UPNP=0) and STUN
+The router is never asked to open a port (SUNRISE_FRIENDS_UPNP=0) and STUN
 is off: nothing leaves the machine.
 
-    python3 tools/test_friends.py --client target/fast/horizon-client --relay target/fast/horizon-relay
+    python3 tools/test_friends.py --client target/fast/sunrise-official --relay target/fast/sunrise-relay
 
-The host runs on its integrated server thread by default (the window is a
-client of it). `--in-frame` is DEPRECATED (never use it, it will be removed soon);
-`--server-thread` is accepted for compatibility.
+The host runs on its integrated server thread (the window is a client of it).
 
 `--role host|guest` runs one side only (two machines, e.g. over a tailnet):
 the host prints the code, the guest takes it with `--code` (`--relay-url`
@@ -36,14 +34,11 @@ import tempfile
 import time
 import urllib.request
 
-try:
-    from . import lab
-    from .integration_env import game_environment, require_server_reports
-except ImportError:
-    import lab
-    from integration_env import game_environment, require_server_reports
-
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab
+from tools.integration_env import game_environment, require_server_reports
+
 
 
 def command(endpoint, line, check=True):
@@ -82,17 +77,13 @@ def health(relay_url):
 
 
 class Game:
-    """A Horizon client with a control socket in its own home."""
+    """A Sunrise client with a control socket in its own home."""
 
     # Extra words before and after the client (`--xvfb`, `--offscreen`).
     prefix = []
     extra = []
-    # The host's world on its server thread (`--server-thread`), else in the window.
-    server_thread = True
 
     def __init__(self, client, resources, work, name, env):
-        # Either way explicitly, whatever the game's default.
-        env = dict(env, HORIZON_SERVER_THREAD='1' if Game.server_thread and name == 'host' else '0')
         self.home = work / name
         self.home.mkdir()
         self.endpoint = self.home / 'c.sock'
@@ -101,7 +92,7 @@ class Game:
             str(client), '--resources', str(resources), '--render-distance', '2', '--test-terrain',
             '--control-socket', str(self.endpoint), '--timeout-seconds', '600',
         ] + Game.extra, cwd=self.home,
-            env={**game_environment({**os.environ, **env}, self.home), 'HORIZON_HOME': str(self.home)},
+            env={**game_environment({**os.environ, **env}, self.home), 'SUNRISE_HOME': str(self.home)},
             stdout=self.log, stderr=subprocess.STDOUT)
         wait_for(self.endpoint, 'screen', lambda v: v['screen'] == 'title', 120, f'{name} title')
 
@@ -241,8 +232,8 @@ def start_relay(args, work):
 
 
 def set_relay(game, url):
-    """What typing the relay on Join a friend saves (horizon.txt)."""
-    path = game.home / 'horizon.txt'
+    """What typing the relay on Join a friend saves (sunrise.txt)."""
+    path = game.home / 'sunrise.txt'
     lines = [l for l in (path.read_text().splitlines() if path.exists() else []) if not l.startswith('friendsRelay:')]
     path.write_text('\n'.join(lines + [f'friendsRelay:{url}']) + '\n')
 
@@ -252,7 +243,7 @@ def full(args, work):
     # this machine, so the code also holds 127.0.0.1 (a firewall such as
     # macOS's may hold back connections to the LAN address from an unsigned
     # binary started over SSH, which can't show its prompt).
-    env = {'HORIZON_FRIENDS_UPNP': '0', 'HORIZON_STUN_SERVERS': 'none', 'HORIZON_FRIENDS_LOOPBACK': '1'}
+    env = {'SUNRISE_FRIENDS_UPNP': '0', 'SUNRISE_STUN_SERVERS': 'none', 'SUNRISE_FRIENDS_LOOPBACK': '1'}
     host = Game(args.client, args.resources, work, 'host', env)
     games = [host]
     relay = None
@@ -287,23 +278,22 @@ def full(args, work):
         assert "Couldn't reach your friend's game" in reason, reason
         print(f'after stopping: "{reason}"')
         guest.stop()
-        if Game.server_thread:
-            # Leaving the world ends its code; coming back shares a new one.
-            host('friends host')
-            host.wait('friends status', lambda v: v['code'], 30, 'invite code')
-            host('disconnect')
-            host.wait('screen', lambda v: v['screen'] == 'title', 60, 'the title screen')
-            assert host('friends status')['code'] is None, 'the code outlived its world'
-            assert host_world(host) != code
-            host('friends stop')
-            print('leaving the world ends its code')
+        # Leaving the world ends its code; coming back shares a new one.
+        host('friends host')
+        host.wait('friends status', lambda v: v['code'], 30, 'invite code')
+        host('disconnect')
+        host.wait('screen', lambda v: v['screen'] == 'title', 60, 'the title screen')
+        assert host('friends status')['code'] is None, 'the code outlived its world'
+        assert host_world(host) != code
+        host('friends stop')
+        print('leaving the world ends its code')
         # (b) A self-hosted relay, run locally: the short code, relayed.
         relay, relay_log, relay_url = start_relay(args, work)
         set_relay(host, relay_url)
         host('friends host')
         status = host.wait('friends status', lambda v: v['short'], 30, 'the short code')
         short = status['short']
-        guest = Game(args.client, args.resources, work, 'guest-relay', dict(env, HORIZON_FRIENDS_PATH='relay'))
+        guest = Game(args.client, args.resources, work, 'guest-relay', dict(env, SUNRISE_FRIENDS_PATH='relay'))
         games.append(guest)
         set_relay(guest, relay_url)
         before = health(relay_url)['relayed_bytes']
@@ -343,11 +333,11 @@ def full(args, work):
 
 
 def one_side(args, work):
-    env = {'HORIZON_FRIENDS_UPNP': '0', 'HORIZON_STUN_SERVERS': 'none'}
+    env = {'SUNRISE_FRIENDS_UPNP': '0', 'SUNRISE_STUN_SERVERS': 'none'}
     if args.relay_url:
-        env['HORIZON_RELAY_URL'] = args.relay_url
+        env['SUNRISE_RELAY_URL'] = args.relay_url
     if args.path:
-        env['HORIZON_FRIENDS_PATH'] = args.path
+        env['SUNRISE_FRIENDS_PATH'] = args.path
     game = Game(args.client, args.resources, work, args.role, env)
     try:
         if args.role == 'host':
@@ -374,7 +364,7 @@ def one_side(args, work):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--client', type=Path, required=True)
-    parser.add_argument('--relay', type=Path, help='horizon-relay binary (started on a free local port)')
+    parser.add_argument('--relay', type=Path, help='sunrise-relay binary (started on a free local port)')
     parser.add_argument('--relay-url', help='--role: a relay already running elsewhere, HOST:PORT')
     parser.add_argument('--resources', type=Path, default=lab.RESOURCES)
     parser.add_argument('--role', choices=['host', 'guest'])
@@ -384,18 +374,12 @@ def main():
     parser.add_argument('--hold', type=float, default=0, help='guest: stay this many seconds before leaving')
     parser.add_argument('--baseline', action='store_true', help='first run the same checks over plain LAN')
     parser.add_argument('--offscreen', action='store_true', help='run the games without a window')
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--server-thread', dest='server_thread', action='store_true', default=True,
-                      help='host on its server thread (default; retained for existing callers)')
-    mode.add_argument('--in-frame', dest='server_thread', action='store_false',
-                      help='DEPRECATED, never use: unsupported, will be removed soon')
+    # The host always runs on its server thread; the flag stays for existing callers.
+    parser.add_argument('--server-thread', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--xvfb', action='store_true', help='run the games under xvfb-run (headless Linux)')
     args = parser.parse_args()
     Game.prefix = ['xvfb-run', '-a'] if args.xvfb else []
     Game.extra = ['--offscreen'] if args.offscreen else []
-    Game.server_thread = args.server_thread
-    if not args.server_thread:
-        print('DEPRECATED: --in-frame is unsupported and will be removed soon. Do not use it.', file=sys.stderr)
     args.client, args.resources = args.client.resolve(), args.resources.resolve()
     try:
         require_server_reports(args.resources)
@@ -404,7 +388,6 @@ def main():
     # Short: Unix socket paths are limited to about 100 bytes.
     with tempfile.TemporaryDirectory(prefix='hzf-', dir='/tmp') as directory:
         work = Path(directory)
-        print(f'Friends host mode: {"server-thread" if Game.server_thread else "in-frame"}')
         if args.role:
             return one_side(args, work)
         assert args.relay, 'give --relay (the relay binary, run locally for the relay half)'

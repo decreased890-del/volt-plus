@@ -8,17 +8,30 @@ import platform
 import random
 import struct
 import subprocess
-try:
-    from . import lab, test_rust_parity as base, test_native_client as client
-except ImportError:
-    import lab
-    import test_rust_parity as base
-    import test_native_client as client
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tools import lab, test_rust_parity as base, test_native_client as client
 
 def bits(value): return struct.pack('>d', value).hex()
 def single(value): return struct.pack('>f', value).hex()
 def vec(values): return list(map(bits, values))
 def op(mode, value=None, **extra): return dict(mode=mode, value=value, **extra)
+
+def flight_corpus():
+    # A server may force flight while denying the client permission to toggle
+    # it. Zero flying speed must hold the player in midair even with input.
+    for may_fly in (False, True):
+        for speed in (0.0, 0.05):
+            for direction in ((0, 0, 0), (0, 0, .98)):
+                ops = [op('flying', True, may_fly=may_fly, speed=single(speed)),
+                       op('velocity', vec((0, 0, 0)))]
+                ops += [op('simulation_tick', vec(direction), jumping=False) for _ in range(30)]
+                # An explicit server update ending flight must restore falling.
+                ops += [op('flying', False, may_fly=False)]
+                ops += [op('simulation_tick', vec((0, 0, 0)), jumping=False) for _ in range(10)]
+                yield dict(position=vec((25.5, 20, 25.5)), ops=ops)
 
 def attribute_corpus(controlled):
     def tick(keys=0):
@@ -47,7 +60,7 @@ def attribute_corpus(controlled):
         for operation in range(3):
             for permanent in [False,True]:
                 ops=[attr('max_absorption',20),op('absorption',single(15)),op('refresh_attributes'),
-                     op('modifier',bits(-.5),name='minecraft:'+name,id='horizon:fixture',operation=operation,permanent=permanent),
+                     op('modifier',bits(-.5),name='minecraft:'+name,id='sunrise:fixture',operation=operation,permanent=permanent),
                      tick(),op('refresh_attributes'),tick(1),tick(0)]
                 yield dict(position=vec((25.5,4,25.5)),ops=ops)
     # Walk through a low tunnel, release Shift inside, then leave it; force a
@@ -466,7 +479,51 @@ def swim_corpus():
         ops+=[op('air_tick') for _ in range(40)]+[tick() for _ in range(40)]+clear((21,4,21),(29,7,29))+fill('stone',(25,3,25),(25,3,25))
         yield dict(position=vec((25.5,5,25.5)),ops=ops)
 
+def entity_box_corpus():
+    """Other entities as boxes the player walks into. `Level.getEntityCollisions`
+    queries with the box inflated by 1e-7, so the corpus puts shapes exactly on
+    that boundary; `Entity.move` then resolves against them like block shapes.
+    The bodies themselves are not simulated: the snapshot carries player state,
+    and LivingEntity.pushEntities (their velocity, cramming) is out of scope."""
+    def tick(direction=(0,0,.98),jumping=False):
+        return op('simulation_tick',vec(direction),jumping=jumping)
+    def box(minimum,maximum):
+        return dict(entities=[vec(minimum)+vec(maximum)])
+    # A one-block wall in front of a player walking along +z, its near face put
+    # at the player's leading face (z 25.8) plus or minus the amounts the 1e-7
+    # query inflation decides between: strict AABB intersection keeps the wall
+    # out at 0 and 5e-8, and only the inflation admits it there.
+    for delta in [-1e-4,-2e-7,-1e-7,-5e-8,-0.,0.,5e-8,1e-7,2e-7,1e-4,1.]:
+        z=25.8+delta
+        yield dict(position=vec((25.5,4,25.5)),**box((25,4,z),(26,6,z+1)),
+                   ops=[op('speed',single(.2))]+[tick() for _ in range(30)])
+    # A low box the player steps onto, and the same box too tall to step.
+    for height in [.5,.6,1.]:
+        yield dict(position=vec((25.5,4,25.5)),**box((24,4,26),(27,4+height,27)),
+                   ops=[op('speed',single(.2))]+[tick() for _ in range(30)])
+    # A box the player starts inside: Entity.move's collect-collisions path with
+    # a shape that already overlaps the moving bounds.
+    for inset in [0.,.25,.5,1.]:
+        yield dict(position=vec((25.5,4,25.5)),**box((25.5-inset,4,25.5-inset),(25.5+inset,6,25.5+inset)),
+                   ops=[op('speed',single(.2))]+[tick() for _ in range(20)]+[tick((0,0,-.98)) for _ in range(20)])
+    # Two boxes leaving a gap narrower than the player, and a diagonal approach
+    # into their corner (one axis blocked, the other sliding).
+    for width in [0.,.2,.5]:
+        yield dict(position=vec((25.5,4,20.5)),
+                   entities=[vec((20,4,25)) + vec((26,6,26)), vec((20,4,26+width)) + vec((26,6,27+width))],
+                   ops=[op('speed',single(.2)),op('yaw',single(0))]+[tick() for _ in range(60)])
+    for yaw in [0,45,90,225]:
+        yield dict(position=vec((25.5,4,24.5)),**box((24,4,26),(27,6,27)),
+                   ops=[op('speed',single(.2)),op('yaw',single(yaw)),op('sprint',True)]+[tick((0,0,.98)) for _ in range(40)])
+    # A box that only meets the player while jumping over it, and one above the
+    # head so the jump is cut short.
+    for height in [.5,1.5,2.5,3.5]:
+        yield dict(position=vec((25.5,4,25.5)),entities=[vec((25,4,26))+vec((26,4+height,27)),vec((25,4+height+1.8,26))+vec((26,4+height+2.8,27))],
+                   ops=[op('speed',single(.2))]+[tick(jumping=i%20==0) for i in range(60)])
+
 def corpus():
+    yield from flight_corpus()
+    yield from entity_box_corpus()
     yield from attribute_corpus(False)
     yield from portal_corpus()
     yield from pose_corpus(False)
@@ -772,25 +829,29 @@ def sprint_corpus():
                     yield dict(position=vec((8.5,4,8.5)),ops=ops)
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--sprint-input',action='store_true');args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__)
+    selection=parser.add_mutually_exclusive_group()
+    selection.add_argument('--sprint-input',action='store_true')
+    selection.add_argument('--flight-only',action='store_true')
+    parser.add_argument('--no-default-features',action='store_true',help='build the probe without audio/controllers')
+    args=parser.parse_args()
     lock,jars,libraries=base.verify_artifacts()
     if args.sprint_input:
-        try:from . import test_model_baking_parity as baking
-        except ImportError:import test_model_baking_parity as baking
+        from tools import test_model_baking_parity as baking
         libraries=baking.client_libraries();jars={'client':jars['client']}
-    build=lab.LOCAL/('rust-native-sprint-scene' if args.sprint_input else 'rust-native-scene-motion');build.mkdir(exist_ok=True)
+    build=lab.LOCAL/('rust-native-flight-scene' if args.flight_only else 'rust-native-sprint-scene' if args.sprint_input else 'rust-native-scene-motion');build.mkdir(exist_ok=True)
     report=build/'report.json';report.unlink(missing_ok=True)
-    resources=lab.LOCAL/'horizon-client'/lock['minecraft']['version']
+    resources=lab.LOCAL/'sunrise-client'/lock['minecraft']['version']
     resource_hash=client.resource_fingerprint(resources)
-    oracle=lab.ROOT/'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaSceneMotionOracle.java'
+    oracle=lab.ROOT/'mods/sunrise/src/test/java/dev/sunriselab/parity/VanillaSceneMotionOracle.java'
     helpers=[oracle.with_name(name+'.java') for name in ['VanillaSceneCollisionOracle','VanillaRegistryCollisionScanOracle',
         'VanillaHeightmapOracle','VanillaCollisionOracle','VanillaBlockStateCodecOracle','VanillaSuffocationOracle',
         'VanillaFaceSupportOracle','VanillaEntityAttributeOracle','VanillaBlockLandingOracle','VanillaMovementRegistryOracle','VanillaDamageSourceOracle']]
     if args.sprint_input:helpers.append(oracle.with_name('VanillaSprintInputOracle.java'))
     sources=[Path(__file__),lab.ROOT/'tools/test_native_client.py',lab.ROOT/'tools/test_rust_parity.py',lab.ROOT/'tools/lab.py',
              lab.ROOT/'tools/prepare_native_client.py',oracle,*helpers,lab.ROOT/'Cargo.toml',lab.ROOT/'Cargo.lock',
-             lab.ROOT/'crates/horizon-client/examples/probe/scene_motion_probe.rs']
-    for crate in ['horizon-core','horizon-world','horizon-assets','horizon-client','horizon-client-render']:
+             lab.ROOT/'crates/sunrise-client/examples/probe/scene_motion_probe.rs']
+    for crate in ['sunrise-core','sunrise-world','sunrise-assets','sunrise-client','sunrise-client-render']:
         sources += [lab.ROOT/'crates'/crate/'Cargo.toml',*sorted((lab.ROOT/'crates'/crate/'src').rglob('*.rs'))]
     if args.sprint_input:sources.append(lab.ROOT/'tools/test_model_baking_parity.py')
     tested=base.source_hashes(sources)
@@ -801,20 +862,21 @@ def main():
     dependencies=os.pathsep.join(map(str,libraries))
     run(['javac','--release',lock['minecraft']['java_major'],'-proc:none','-cp',str(jars.get('server',jars['client']))+os.pathsep+dependencies,
          '-d',classes,oracle,*helpers],'compile-java')
-    fixtures=list(sprint_corpus() if args.sprint_input else corpus());operations=sum(len(f['ops']) for f in fixtures);expected_lines=8*operations+len(fixtures)
+    fixtures=list(flight_corpus() if args.flight_only else sprint_corpus() if args.sprint_input else corpus());operations=sum(len(f['ops']) for f in fixtures);expected_lines=8*operations+len(fixtures)
     (build/'inputs.txt').write_text(''.join(json.dumps(f,separators=(',',':'))+'\n' for f in fixtures))
     input_hash=lab.digest(build/'inputs.txt','sha256')
     damage_dir=build/'damage';damage_dir.mkdir(exist_ok=True)
     for target, source in [('types.json','damage-types.json'),('tags.json','damage-tags.json')]:
         (damage_dir/target).write_bytes((resources/source).read_bytes())
-    run(['cargo','build','--locked','-p','horizon-client','--example','client_probe'],'compile-rust')
+    run(['cargo','build','--locked','-p','sunrise-client-lib','--example','client_probe',
+         *(['--no-default-features'] if args.no_default_features else [])],'compile-rust')
     metadata=json.loads(subprocess.check_output(['cargo','metadata','--locked','--no-deps','--format-version','1'],cwd=lab.ROOT))
     binary=Path(metadata['target_directory'])/'debug/examples'/('client_probe.exe' if os.name=='nt' else 'client_probe')
     run([binary,'scene_motion_probe',resources,build,'--describe'],'describe')
     references=[]
     for side,jar in jars.items():
         run(['java','-Xmx768M','-cp',os.pathsep.join([str(classes),str(jar),dependencies]),
-             'dev.horizonlab.parity.VanillaSceneMotionOracle',side,build,resources],side)
+             'dev.sunriselab.parity.VanillaSceneMotionOracle',side,build,resources],side)
         replay_hash=lab.digest(build/('inputs-'+side+'.txt'),'sha256')
         run([binary,'scene_motion_probe',resources,build,side],'rust-'+side)
         if replay_hash!=lab.digest(build/('inputs-'+side+'.txt'),'sha256'):raise AssertionError('Identity replay changed')
@@ -825,6 +887,17 @@ def main():
     base.ensure_sources_unchanged(sources,tested)
     if resource_hash!=client.resource_fingerprint(resources) or input_hash!=lab.digest(build/'inputs.txt','sha256'):
         raise AssertionError('Motion inputs changed during verification')
+    if args.flight_only:
+        lab.write_json(report,dict(schema=2,minecraft=lock['minecraft']['version'],
+            fixtures=len(fixtures),operations=operations,references=references,
+            sources_sha256=tested,resources=resource_hash,input_sha256=input_hash,
+            scope='Actual Player.aiStep/travel in the resident scene, with independently set '
+                  'flying/mayfly abilities, zero/default flight speed, idle/forward input and '
+                  'an explicit update ending flight. Compares movement and stored state against '
+                  'both pinned jars. LocalPlayer double-tap handling and network packet ordering '
+                  'are outside this scene comparison.'))
+        print(f'Scoped forced flight parity passed: {report}',flush=True)
+        return
     lab.write_json(report,{'schema':2,'minecraft':lock['minecraft']['version'],'manifest_sha1':lock['minecraft']['manifest_sha1'],
         'platform':platform.platform(),'rustc':subprocess.check_output(['rustc','--version'],text=True).strip(),
         'java':subprocess.check_output(['java','--version'],text=True).splitlines()[0],'fixtures':len(fixtures),

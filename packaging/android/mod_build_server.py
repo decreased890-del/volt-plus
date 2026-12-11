@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Horizon's mod build service (docs/horizon-native-mods.md).
+"""Starling's mod build service (docs/starling-native-mods.md).
 
 A phone sends its native mods (`.hnmod`); this compiles the game with them, in a sandbox, one build at
 a time, and hands back the library. Python's standard library only.
@@ -11,7 +11,7 @@ a time, and hands back the library. Python's standard library only.
 
 MOD_BUILD_ROOT (default ~/modbuild) holds versions.json ({"0.1.6": "<commit>"}), base/ (a clean build
 cache), source/ (a clone), jobs/ and results/. The same mods for the same version make the same job, so
-a second request gets the first one's library.
+a second request gets the first one's library, or the error, when the mods themselves were at fault.
 """
 import hashlib
 import http.server
@@ -28,16 +28,18 @@ import zipfile
 
 ROOT = pathlib.Path(os.environ.get("MOD_BUILD_ROOT", pathlib.Path.home() / "modbuild"))
 SANDBOX = pathlib.Path(__file__).with_name("mod_build_sandbox.sh")
-BIND = os.environ.get("MOD_BUILD_BIND", "127.0.0.1")
 PORT = int(os.environ.get("MOD_BUILD_PORT", "8787"))
-MAX_BODY = 128 << 20
-MAX_MODS = 128
+MAX_BODY = 32 << 20
+MAX_MODS = 16
 MAX_EXPANDED = 64 << 20
 MAX_ENTRIES = 512
-MAX_QUEUE = 128
+MAX_QUEUE = 8
 BUILD_SECONDS = 15 * 60
-KEEP_RESULTS = 64
+KEEP_RESULTS = 12
 ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+# A refusal, or a compile error with its code: the same mods on the same game fail the same way.
+# A bare "error: ..." can be the machine's, a full disk for one.
+SETTLED = re.compile(r"\(E_[A-Z_]+\):|error\[E\d+\]")
 
 lock = threading.Lock()
 jobs = {}
@@ -50,7 +52,7 @@ class Refused(Exception):
 
 
 def allowed(rest):
-    """As horizon_mods::index::native::allowed: sources, manifests, data, a crate's text files."""
+    """As sunrise_mods::index::native::allowed: sources, manifests, data, a crate's text files."""
     parts = rest.split("/")
     name = parts[-1]
     in_data = len(parts) >= 2 and (parts[0] == "data" or (len(parts) >= 3 and parts[1] == "data"))
@@ -81,36 +83,33 @@ def read_bundle(path):
             ):
                 raise Refused(f"Bad path in the native mod: {info.filename[:80]}")
         try:
-            manifest = json.loads(archive.read("horizon-native.json"))
+            manifest = json.loads(archive.read("sunrise-native.json"))
             mod_id = manifest["id"]
         except (KeyError, ValueError, TypeError):
-            raise Refused("The native mod has no readable horizon-native.json.")
+            raise Refused("The native mod has no readable sunrise-native.json.")
         if not isinstance(mod_id, str) or not ID.match(mod_id):
             raise Refused("The native mod's id is not valid.")
         prefix = f"mixins/{mod_id}/"
-        api_prefix = "api/"
         entries = {}
         for info in infos:
             name = info.filename
-            if name in ("horizon-native.json", "horizon-mod.toml"):
-                entries[name] = archive.read(info)
+            if name == "sunrise-native.json" or name == "sunrise-mod.toml":
                 continue
             if name.startswith(("assets/", "data/")):
-                entries[name] = archive.read(info)
                 continue
-            if name.startswith(prefix) and allowed(name[len(prefix) :]):
-                entries[name[len(prefix) :]] = archive.read(info)
-                continue
-            if name.startswith(api_prefix) and allowed(name[len(api_prefix) :]):
-                entries[name] = archive.read(info)
-                continue
-            raise Refused(f"Unexpected file in the native mod: {name[:80]}")
+            if not name.startswith(prefix) or not allowed(name[len(prefix) :]):
+                raise Refused(f"Unexpected file in the native mod: {name[:80]}")
+            entries[name[len(prefix) :]] = archive.read(info)
         if "horizon-mixin.toml" not in entries:
             raise Refused("The native mod has no horizon-mixin.toml.")
         return mod_id, entries
 
 
-def split_body(body):
+def split_body(body, most=MAX_MODS):
+    """The mods a request's body holds. `most` is this machine's count, which is here to keep one
+    player from filling the service's small machine; `None` is for a machine that lives for one
+    build (mod_build_once.py on GitHub's runner), where the body's size, what it expands to and the
+    build's own clock are the limits and a count on top of them only turns players away."""
     mods, at = [], 0
     while at < len(body):
         if at + 4 > len(body):
@@ -121,19 +120,36 @@ def split_body(body):
             raise Refused("The request was cut short.")
         mods.append(body[at : at + size])
         at += size
-    if not mods or len(mods) > MAX_MODS:
-        raise Refused("Send from 1 to 16 mods.")
+    if not mods:
+        raise Refused("Send at least one mod.")
+    if most is not None and len(mods) > most:
+        raise Refused(f"The build server takes {most} mods at a time; build on GitHub for more.")
     return mods
+
+
+def unpack(files, work):
+    """The request's mods, checked, as work/mods/<id>/. Nothing of them is run."""
+    (work / "mods").mkdir(parents=True)
+    seen = set()
+    for i, mod in enumerate(files):
+        path = work / f"{i}.hnmod"
+        path.write_bytes(mod)
+        mod_id, entries = read_bundle(path)
+        path.unlink()
+        if mod_id in seen:
+            raise Refused(f"Two mods are named {mod_id}.")
+        seen.add(mod_id)
+        for rest, data in entries.items():
+            target = work / "mods" / mod_id / rest
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
 
 
 def commit_of(version):
     try:
-        commit = json.loads((ROOT / "versions.json").read_text())[version]
-        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
-            raise ValueError("invalid commit sha")
-        return commit
+        return json.loads((ROOT / "versions.json").read_text())[version]
     except (OSError, ValueError, KeyError):
-        raise Refused(f"The build server has no game for Horizon {version[:32]}. Update the game.")
+        raise Refused(f"The build server has no game for Starling {version[:32]}. Update the game.")
 
 
 def result_of(key):
@@ -153,28 +169,18 @@ def submit(version, body, client):
         job = jobs.get(key)
         if job and job["state"] in ("queued", "building"):
             return key
+        if job and job["state"] == "failed" and SETTLED.search(job["error"]):
+            return key
         if done.exists():
             jobs[key] = {"state": "done"}
             return key
         if len(line) >= MAX_QUEUE:
             raise Refused("The build server is full. Try again in a few minutes.")
-        # Unlimited builds per client (rate-limit and single-job lock removed)
+        if any(jobs[k].get("client") == client for k in line):
+            raise Refused("You already have a build in line.")
     # Checked and written before it joins the line.
     shutil.rmtree(work, ignore_errors=True)
-    (work / "mods").mkdir(parents=True)
-    seen = set()
-    for i, mod in enumerate(files):
-        path = work / f"{i}.hnmod"
-        path.write_bytes(mod)
-        mod_id, entries = read_bundle(path)
-        path.unlink()
-        if mod_id in seen:
-            raise Refused(f"Two mods are named {mod_id}.")
-        seen.add(mod_id)
-        for rest, data in entries.items():
-            target = work / "mods" / mod_id / rest
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+    unpack(files, work)
     with lock:
         jobs[key] = {"state": "queued", "commit": commit, "client": client}
         line.append(key)
@@ -185,9 +191,12 @@ def submit(version, body, client):
 def why_failed(log):
     """What a player can read of a failed build: the first errors, without the paths."""
     text = log.read_text(errors="replace")
-    codes = re.findall(r'"code": "(E_[A-Z_]+)",\s*"message": "([^"]*)"', text)
-    if codes:
-        return f"The mod does not fit this game ({codes[0][0]}): {codes[0][1]}"[:600]
+    code = re.search(r'"code": "(E_[A-Z_]+)",\s*"message": "([^"]*)"', text)
+    if code:
+        # All of a player's mods build together: the name says which to take out.
+        named = re.match(r'(?:,\s*"file": "[^"]*")?,\s*"mod_id": "([a-z0-9_-]+)"', text[code.end() :])
+        who = f"The mod {named[1]}" if named else "The mod"
+        return f"{who} does not fit this game ({code[1]}): {code[2]}"[:600]
     errors = [l for l in text.splitlines() if l.startswith("error")]
     if errors:
         lines = [l[:160] for l in errors[:4]]
@@ -216,7 +225,7 @@ def build(key):
     result = result_of(key)
     shutil.rmtree(result, ignore_errors=True)
     result.mkdir(parents=True)
-    shutil.move(out / "libhorizon_android.so", result / "libhorizon_android.so")
+    shutil.move(out / "libsunrise_android.so", result / "libsunrise_android.so")
     shutil.move(out / "build.json", result / "build.json")
     return None
 
@@ -252,7 +261,7 @@ def worker():
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    server_version = "HorizonModBuild"
+    server_version = "StarlingModBuild"
     timeout = 60
 
     def answer(self, code, value):
@@ -292,7 +301,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if state == "building":
             return {"state": state, "seconds": int(time.time() - job["started"])}
         if state == "failed":
-            return {"state": state, "error": job["error"]}
+            return {"state": state, "error": job["error"], "settled": bool(SETTLED.search(job["error"]))}
         if state == "done":
             about = json.loads((result_of(key) / "build.json").read_text())
             return {"state": state, "sha256": about["sha256"], "size": about["size"], "build": about}
@@ -310,7 +319,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if len(parts) == 3:
             status = self.status(key)
             return self.answer(200 if status else 404, status or {"error": "No such job."})
-        path = result_of(key) / "libhorizon_android.so"
+        path = result_of(key) / "libsunrise_android.so"
         if parts[3:] != ["lib"] or not path.exists():
             return self.answer(404, {"error": "No such thing here."})
         size = path.stat().st_size
@@ -333,7 +342,7 @@ def main():
     (ROOT / "jobs").mkdir(parents=True, exist_ok=True)
     (ROOT / "results").mkdir(parents=True, exist_ok=True)
     threading.Thread(target=worker, daemon=True).start()
-    http.server.ThreadingHTTPServer((BIND, PORT), Handler).serve_forever()
+    http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 
 
 if __name__ == "__main__":
