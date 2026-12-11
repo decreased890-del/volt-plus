@@ -262,11 +262,9 @@ pub enum Start {
 }
 
 /// The start's choice, from the app's private files and the game folder `home`: the launcher
-/// after its button, the game after Play (or a restart the game asked for), else the launcher
-/// unless the chosen instance opens directly.
+/// only after its button, otherwise directly into the game in the chosen instance.
 pub fn start(private: &Path, home: &Path) -> Start {
     let open = std::fs::remove_file(private.join(OPEN)).is_ok();
-    let play = private.join(PLAY).is_file();
     if open {
         acknowledge_play(private);
     }
@@ -285,7 +283,7 @@ pub fn start(private: &Path, home: &Path) -> Start {
     // The online build starts the game only for an account that owns it: without one, the
     // launcher opens, whose Play asks for it (`Launcher::action`), as Sunrise's does.
     let owner = crate::accounts::has_owner_in(&private.join("accounts"));
-    if !open && owner && (play || config.open_directly) {
+    if !open && owner {
         let instance = config.profile_home(home);
         let _ = std::fs::create_dir_all(&instance);
         return Start::Game(instance);
