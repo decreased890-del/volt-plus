@@ -39,13 +39,13 @@ const COL_GAP: f32 = 16.0;
 const ROW_BUTTON_W: f32 = 148.0;
 const ROW_BUTTON_H: f32 = 64.0;
 /// Volt+ Browse palette matching the obsidian/violet design.
-const VOLT_CARD_BG: [u8; 4] = [18, 19, 26, 245];
-const VOLT_CARD_BORDER: [u8; 4] = [44, 47, 64, 255];
-const VOLT_PILL_BG: [u8; 4] = [14, 15, 22, 255];
-const VOLT_ACCENT: [u8; 4] = [124, 92, 255, 255];
-const VOLT_BADGE_BG: [u8; 4] = [34, 28, 62, 255];
-const VOLT_BADGE_BORDER: [u8; 4] = [110, 86, 220, 220];
-const VOLT_BADGE_TEXT: [u8; 4] = [190, 178, 255, 255];
+const VOLT_CARD_BG: u32 = color::hex(0x12131A, 245);
+const VOLT_CARD_BORDER: u32 = color::hex(0x2C2F40, 255);
+const VOLT_PILL_BG: u32 = color::hex(0x0E0F16, 255);
+const VOLT_ACCENT: u32 = color::hex(0x7C5CFF, 255);
+const VOLT_BADGE_BG: u32 = color::hex(0x221C3E, 255);
+const VOLT_BADGE_BORDER: u32 = color::hex(0x6E56DC, 220);
+const VOLT_BADGE_TEXT: u32 = color::hex(0xBEB2FF, 255);
 /// The line at the end of the list.
 const END_H: f32 = 96.0;
 const CLEAR_W: f32 = 96.0;
