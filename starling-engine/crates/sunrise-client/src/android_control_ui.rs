@@ -2943,19 +2943,20 @@ impl TouchUi {
                     1.6,
                     color::with_alpha(accent, bubble_alpha),
                 );
-                ui.icon(
-                    Icon::MenuEquals,
-                    bx + (bw - 22.0) * 0.5,
-                    by + (bh - 22.0) * 0.5,
-                    22.0,
+                ui.text_centered(
+                    Face::SemiBold,
+                    (bh * 0.42).clamp(11.0, 22.0),
+                    bx + bw * 0.5,
+                    by + bh * 0.28,
                     color::with_alpha(
                         if self.floating_menu {
                             accent_fg
                         } else {
-                            accent_hi
+                            text_c
                         },
                         bubble_alpha,
                     ),
+                    "V+",
                 );
             }
         }

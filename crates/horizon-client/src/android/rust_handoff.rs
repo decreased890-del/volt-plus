@@ -135,19 +135,29 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
         if let Ok(raw_bytes) = std::fs::read(&src) {
             let normalized_bytes = crate::skins::read_cape_sheet(&raw_bytes)
                 .ok()
-                .and_then(|(img, _)| {
-                    let resized = if img.width() == 64 && img.height() == 32 {
+                .and_then(|(img, frames)| {
+                    let frame = if frames > 1 && img.height() >= frames {
+                        let frame_h = (img.height() / frames).max(1);
+                        image::imageops::crop_imm(&img, 0, 0, img.width(), frame_h).to_image()
+                    } else {
                         img
+                    };
+                    let out_img = if frame.width() == 64 && frame.height() == 32 {
+                        frame
+                    } else if frame.width() <= 64 && frame.height() <= 32 {
+                        let mut canvas = image::RgbaImage::new(64, 32);
+                        image::imageops::overlay(&mut canvas, &frame, 0, 0);
+                        canvas
                     } else {
                         image::imageops::resize(
-                            &img,
+                            &frame,
                             64,
                             32,
                             image::imageops::FilterType::Nearest,
                         )
                     };
                     let mut out = std::io::Cursor::new(Vec::new());
-                    image::DynamicImage::ImageRgba8(resized)
+                    image::DynamicImage::ImageRgba8(out_img)
                         .write_to(&mut out, image::ImageFormat::Png)
                         .ok()?;
                     Some(out.into_inner())
