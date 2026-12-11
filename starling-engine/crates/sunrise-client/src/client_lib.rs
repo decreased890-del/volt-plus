@@ -79,6 +79,7 @@ pub mod android_control_keyboard;
 pub mod android_control_text;
 pub mod android_control_theme;
 pub mod android_control_ui;
+pub mod volt_extras_cfg;
 pub mod benchmark;
 pub use sunrise_sim::block_entity_item;
 pub use sunrise_sim::block_pattern;

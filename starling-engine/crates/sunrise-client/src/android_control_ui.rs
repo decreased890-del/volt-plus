@@ -101,6 +101,9 @@ pub struct TouchUi {
     pub slider_slop: f32,
     held_keys: BTreeMap<u64, KeyCode>,
     pub f3_latched: bool,
+    pub volt_extras: crate::volt_extras_cfg::VoltExtras,
+    pub volt_extras_cat: u8,
+    pub volt_extras_filter: u8,
 }
 
 impl Default for TouchUi {
@@ -159,6 +162,9 @@ impl Default for TouchUi {
             slider_slop: 4.0,
             held_keys: BTreeMap::new(),
             f3_latched: false,
+            volt_extras: crate::volt_extras_cfg::VoltExtras::default(),
+            volt_extras_cat: 0,
+            volt_extras_filter: 0,
         }
     }
 }
@@ -2424,11 +2430,11 @@ impl TouchUi {
                 return Some(InGameMenuAction::Close);
             }
 
-            // Left Sidebar Category Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
+            // Left Sidebar Category Tabs (Recommended, Controls, Aiming, Buttons, Advanced, Volt+ Extras)
             let tab_start_y = dy + 54.0;
-            for ti in 0..5u8 {
-                let ty = tab_start_y + ti as f32 * 39.0;
-                if inside([dx + 10.0, ty, side_w - 16.0, 35.0]) {
+            for ti in 0..6u8 {
+                let ty = tab_start_y + ti as f32 * 36.0;
+                if inside([dx + 10.0, ty, side_w - 16.0, 32.0]) {
                     if self.hub_tab != ti {
                         self.hub_tab = ti;
                         self.hub_scroll = 0.0;
@@ -2765,6 +2771,64 @@ impl TouchUi {
                     return Some(InGameMenuAction::ToggleInventoryControls);
                 }
             }
+            5 => {
+                use crate::volt_extras_cfg::{
+                    VOLT_MODS, VoltModCategory, set_volt_mod_enabled, volt_mod_enabled,
+                };
+                // Category filter chips: All, PvP, HUD, Camera, World, Utility
+                let cat_y = body_y + 18.0;
+                let cat_gap = 5.0;
+                let cat_w = (cw - cat_gap * 5.0) / 6.0;
+                for ci in 0..6u8 {
+                    let rx = cx + ci as f32 * (cat_w + cat_gap);
+                    if inside([rx, cat_y, cat_w, 24.0]) {
+                        self.volt_extras_cat = ci;
+                        self.hub_scroll = 0.0;
+                        return Some(InGameMenuAction::Close);
+                    }
+                }
+                // Status filter chips: All, On, Off
+                let flt_y = cat_y + 30.0;
+                let flt_gap = 6.0;
+                let flt_w = (cw - flt_gap * 2.0) / 3.0;
+                for fi in 0..3u8 {
+                    let rx = cx + fi as f32 * (flt_w + flt_gap);
+                    if inside([rx, flt_y, flt_w, 22.0]) {
+                        self.volt_extras_filter = fi;
+                        self.hub_scroll = 0.0;
+                        return Some(InGameMenuAction::Close);
+                    }
+                }
+                let mut row_y = flt_y + 30.0;
+                for meta in VOLT_MODS.iter() {
+                    let cat_ok = match self.volt_extras_cat {
+                        0 => true,
+                        1 => meta.category == VoltModCategory::Pvp,
+                        2 => meta.category == VoltModCategory::Hud,
+                        3 => meta.category == VoltModCategory::Camera,
+                        4 => meta.category == VoltModCategory::World,
+                        5 => meta.category == VoltModCategory::Utility,
+                        _ => true,
+                    };
+                    if !cat_ok {
+                        continue;
+                    }
+                    let on = volt_mod_enabled(&self.volt_extras, meta.id);
+                    let flt_ok = match self.volt_extras_filter {
+                        1 => on,
+                        2 => !on,
+                        _ => true,
+                    };
+                    if !flt_ok {
+                        continue;
+                    }
+                    if inside([cx, row_y, cw, 46.0]) {
+                        set_volt_mod_enabled(&mut self.volt_extras, meta.id, !on);
+                        return Some(InGameMenuAction::Close);
+                    }
+                    row_y += 52.0;
+                }
+            }
             _ => {
                 // Tab 3: Advanced & Quick Actions
                 let row_h = 46.0;
@@ -3047,30 +3111,31 @@ impl TouchUi {
         ui.border(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, border_c);
         ui.centered_fit(Face::SemiBold, 11.0, done_r, text_c, "Done");
 
-        // Left Sidebar Navigation Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
-        let tabs: [(Icon, &str); 5] = [
+        // Left Sidebar Navigation Tabs (Recommended, Controls, Aiming, Buttons, Advanced, Volt+ Extras)
+        let tabs: [(Icon, &str); 6] = [
             (Icon::SunriseLogo, "Recommended"),
             (Icon::Gamepad, "Controls"),
             (Icon::Crosshair, "Aiming"),
             (Icon::MicrosoftGrid, "Buttons"),
             (Icon::Flask, "Advanced"),
+            (Icon::Settings, "Volt+ Extras"),
         ];
         let tab_start_y = dy + 54.0;
         for (ti, (ic, lbl)) in tabs.into_iter().enumerate() {
-            let ty = tab_start_y + ti as f32 * 39.0;
+            let ty = tab_start_y + ti as f32 * 36.0;
             let active = self.hub_tab == ti as u8;
-            let tr = [dx + 10.0, ty, side_w - 18.0, 34.0];
+            let tr = [dx + 10.0, ty, side_w - 18.0, 32.0];
             if active {
                 ui.rounded(tr[0], tr[1], tr[2], tr[3], 10.0, accent);
-                ui.rounded(tr[0] - 4.0, tr[1] + 7.0, 3.0, 20.0, 1.5, accent_hi);
+                ui.rounded(tr[0] - 4.0, tr[1] + 6.0, 3.0, 20.0, 1.5, accent_hi);
             }
             let fg = if active { text_c } else { muted_c };
-            ui.icon(ic, tr[0] + 9.0, tr[1] + 9.0, 15.0, fg);
+            ui.icon(ic, tr[0] + 9.0, tr[1] + 8.0, 15.0, fg);
             ui.text(
                 if active { Face::SemiBold } else { Face::Medium },
-                10.6,
+                10.4,
                 tr[0] + 29.0,
-                tr[1] + 8.0,
+                tr[1] + 7.5,
                 fg,
                 lbl,
             );
@@ -3083,6 +3148,33 @@ impl TouchUi {
             1 => 430.0,
             2 => 470.0,
             3 => 350.0,
+            5 => {
+                use crate::volt_extras_cfg::{VOLT_MODS, VoltModCategory, volt_mod_enabled};
+                let count = VOLT_MODS
+                    .iter()
+                    .filter(|meta| {
+                        let cat_ok = match self.volt_extras_cat {
+                            0 => true,
+                            1 => meta.category == VoltModCategory::Pvp,
+                            2 => meta.category == VoltModCategory::Hud,
+                            3 => meta.category == VoltModCategory::Camera,
+                            4 => meta.category == VoltModCategory::World,
+                            5 => meta.category == VoltModCategory::Utility,
+                            _ => true,
+                        };
+                        if !cat_ok {
+                            return false;
+                        }
+                        let on = volt_mod_enabled(&self.volt_extras, meta.id);
+                        match self.volt_extras_filter {
+                            1 => on,
+                            2 => !on,
+                            _ => true,
+                        }
+                    })
+                    .count();
+                96.0 + count as f32 * 52.0
+            }
             _ => 340.0,
         };
         let max_scroll = (content_height - body_h).max(0.0);
@@ -3909,6 +4001,86 @@ impl TouchUi {
                     Some(settings.inventory_controls),
                     None,
                 );
+            }
+            5 => {
+                use crate::volt_extras_cfg::{VOLT_MODS, VoltModCategory, volt_mod_enabled};
+                ui.text(
+                    Face::SemiBold,
+                    10.2,
+                    cx,
+                    body_y,
+                    muted_c,
+                    "VOLT+ EXTRAS (BUILT-IN CLIENT MODS)",
+                );
+                let cat_y = body_y + 18.0;
+                let cat_gap = 5.0;
+                let cat_w = (cw - cat_gap * 5.0) / 6.0;
+                let cats = ["All", "PvP", "HUD", "Cam", "World", "Util"];
+                for (ci, lbl) in cats.into_iter().enumerate() {
+                    let rx = cx + ci as f32 * (cat_w + cat_gap);
+                    let active = self.volt_extras_cat == ci as u8;
+                    ui.rounded(rx, cat_y, cat_w, 24.0, 7.0, if active { accent } else { card_bg });
+                    ui.border(rx, cat_y, cat_w, 24.0, 7.0, if active { accent_hi } else { border_c });
+                    ui.centered_fit(
+                        if active { Face::SemiBold } else { Face::Medium },
+                        9.4,
+                        [rx, cat_y, cat_w, 24.0],
+                        if active { text_c } else { muted_c },
+                        lbl,
+                    );
+                }
+                let flt_y = cat_y + 30.0;
+                let flt_gap = 6.0;
+                let flt_w = (cw - flt_gap * 2.0) / 3.0;
+                let flts = ["All Mods", "Enabled", "Disabled"];
+                for (fi, lbl) in flts.into_iter().enumerate() {
+                    let rx = cx + fi as f32 * (flt_w + flt_gap);
+                    let active = self.volt_extras_filter == fi as u8;
+                    ui.rounded(rx, flt_y, flt_w, 22.0, 6.0, if active { card_sel } else { card_bg });
+                    ui.border(rx, flt_y, flt_w, 22.0, 6.0, if active { accent } else { border_c });
+                    ui.centered_fit(
+                        if active { Face::SemiBold } else { Face::Medium },
+                        9.2,
+                        [rx, flt_y, flt_w, 22.0],
+                        if active { accent_hi } else { muted_c },
+                        lbl,
+                    );
+                }
+                let mut row_y = flt_y + 30.0;
+                for meta in VOLT_MODS.iter() {
+                    let cat_ok = match self.volt_extras_cat {
+                        0 => true,
+                        1 => meta.category == VoltModCategory::Pvp,
+                        2 => meta.category == VoltModCategory::Hud,
+                        3 => meta.category == VoltModCategory::Camera,
+                        4 => meta.category == VoltModCategory::World,
+                        5 => meta.category == VoltModCategory::Utility,
+                        _ => true,
+                    };
+                    if !cat_ok {
+                        continue;
+                    }
+                    let on = volt_mod_enabled(&self.volt_extras, meta.id);
+                    let flt_ok = match self.volt_extras_filter {
+                        1 => on,
+                        2 => !on,
+                        _ => true,
+                    };
+                    if !flt_ok {
+                        continue;
+                    }
+                    if row_y + 46.0 >= body_top && row_y <= body_top + body_h {
+                        draw_toggle_row(
+                            &mut ui,
+                            row_y,
+                            meta.title,
+                            meta.summary,
+                            Some(on),
+                            None,
+                        );
+                    }
+                    row_y += 52.0;
+                }
             }
             _ => {
                 // Tab 3: Advanced & Quick Actions
