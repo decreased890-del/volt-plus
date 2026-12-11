@@ -1600,6 +1600,8 @@ impl Launcher {
                             "The bundled prepare-kit.zip asset is missing from this APK.".into(),
                         );
                     };
+                    crate::native_ime::wallpaper_stop();
+                    self.wallpaper_has_frame = false;
                     self.error = None;
                     *self
                         .install

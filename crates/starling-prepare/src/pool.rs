@@ -7,9 +7,9 @@ use std::sync::Mutex;
 /// How many threads each copying, hashing or compiling step spreads over: SUNRISE_PREPARE_JOBS,
 /// else the processors (at most 8). With 1 the lanes run one after another too.
 pub(crate) fn jobs() -> usize {
-    // A 32-bit phone may have less than 1 GiB of RAM. Never keep several exporter
-    // JVMs alive together there, including when a desktop job override is set.
-    if crate::java::SMALL_ANDROID {
+    // On Android (both 32-bit and 64-bit), running multiple exporter JVMs concurrently
+    // saturates CPU and RAM and freezes the launcher UI. Keep it to 1 JVM at a time.
+    if crate::java::SMALL_ANDROID || cfg!(target_os = "android") {
         return 1;
     }
     std::env::var("SUNRISE_PREPARE_JOBS")
