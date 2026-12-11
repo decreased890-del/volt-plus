@@ -501,7 +501,10 @@ pub fn install_controlled(
             ("TMPDIR".into(), env_str(&temp)),
             (
                 "JAVA_TOOL_OPTIONS".into(),
-                format!("-Djava.io.tmpdir={}", env_str(&temp)),
+                format!(
+                    "-Djava.io.tmpdir={} -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -XX:TieredStopAtLevel=1",
+                    env_str(&temp)
+                ),
             ),
         ],
     });

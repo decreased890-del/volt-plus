@@ -30,11 +30,14 @@ pub(crate) fn heap_arg(heap: &str) -> String {
     heap_for(heap, max_heap_mib())
 }
 
-/// Maximum exporter heap on Android 32-bit; other targets retain their requests.
-/// Below 1.5 GiB, leave more RAM for Android and the installer's renderer.
+/// Maximum exporter heap on Android; desktop targets retain their requests.
+/// Keep Android's JVM heap bounded so the launcher UI stays responsive and never OOM-freezes.
 pub fn max_heap_mib() -> Option<u64> {
-    if !SMALL_ANDROID {
+    if !cfg!(target_os = "android") {
         return None;
+    }
+    if !SMALL_ANDROID {
+        return Some(768);
     }
     static LIMIT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     Some(
