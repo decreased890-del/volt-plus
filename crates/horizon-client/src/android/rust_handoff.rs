@@ -411,7 +411,7 @@ pub fn install_controlled(
             let mut entry = archive
                 .by_index(i)
                 .map_err(|e| format!("prepare-kit.zip entry: {e}"))?;
-            let Some(rel) = entry.enclosed_name().map(Path::to_path_buf) else {
+            let Some(rel) = entry.enclosed_name() else {
                 continue;
             };
             let dest = kit.join(rel);

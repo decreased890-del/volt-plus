@@ -25,7 +25,7 @@ pub mod launch_api;
 mod pool;
 pub mod pyjson;
 mod server;
-mod sounds;
+pub mod sounds;
 mod survival;
 mod worker;
 
