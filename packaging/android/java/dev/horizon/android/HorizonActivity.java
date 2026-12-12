@@ -786,6 +786,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
                         MusicPlayer.get().onAppPause();
                         startActivity(intent);
                         overridePendingTransition(0, 0);
+                        finish();
                     } catch (Throwable error) {
                         android.util.Log.e("HorizonActivity", "Could not start rust activity", error);
                     }

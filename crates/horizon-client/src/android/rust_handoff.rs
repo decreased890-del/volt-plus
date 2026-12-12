@@ -133,35 +133,55 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
         // and write to both `game_home` and `private_home`.
         use sha2::{Digest, Sha256};
         if let Ok(raw_bytes) = std::fs::read(&src) {
+            let mut extra_frames: Vec<Vec<u8>> = Vec::new();
             let normalized_bytes = crate::skins::read_cape_sheet(&raw_bytes)
                 .ok()
                 .and_then(|(img, frames)| {
-                    let frames = frames as u32;
-                    let frame = if frames > 1 && img.height() >= frames {
+                    let frames = (frames as u32).max(1);
+                    let normalize_frame = |frame: image::RgbaImage| -> Option<Vec<u8>> {
+                        let out_img = if frame.width() == 64 && frame.height() == 32 {
+                            frame
+                        } else if frame.width() <= 64 && frame.height() <= 32 {
+                            let mut canvas = image::RgbaImage::new(64, 32);
+                            image::imageops::overlay(&mut canvas, &frame, 0, 0);
+                            canvas
+                        } else {
+                            image::imageops::resize(
+                                &frame,
+                                64,
+                                32,
+                                image::imageops::FilterType::Nearest,
+                            )
+                        };
+                        let mut out = std::io::Cursor::new(Vec::new());
+                        image::DynamicImage::ImageRgba8(out_img)
+                            .write_to(&mut out, image::ImageFormat::Png)
+                            .ok()?;
+                        Some(out.into_inner())
+                    };
+                    if frames > 1 && img.height() >= frames {
                         let frame_h = (img.height() / frames).max(1);
-                        image::imageops::crop_imm(&img, 0, 0, img.width(), frame_h).to_image()
+                        let mut first = None;
+                        for fi in 0..frames.min(64) {
+                            let cropped = image::imageops::crop_imm(
+                                &img,
+                                0,
+                                fi * frame_h,
+                                img.width(),
+                                frame_h,
+                            )
+                            .to_image();
+                            if let Some(png) = normalize_frame(cropped) {
+                                if first.is_none() {
+                                    first = Some(png.clone());
+                                }
+                                extra_frames.push(png);
+                            }
+                        }
+                        first
                     } else {
-                        img
-                    };
-                    let out_img = if frame.width() == 64 && frame.height() == 32 {
-                        frame
-                    } else if frame.width() <= 64 && frame.height() <= 32 {
-                        let mut canvas = image::RgbaImage::new(64, 32);
-                        image::imageops::overlay(&mut canvas, &frame, 0, 0);
-                        canvas
-                    } else {
-                        image::imageops::resize(
-                            &frame,
-                            64,
-                            32,
-                            image::imageops::FilterType::Nearest,
-                        )
-                    };
-                    let mut out = std::io::Cursor::new(Vec::new());
-                    image::DynamicImage::ImageRgba8(out_img)
-                        .write_to(&mut out, image::ImageFormat::Png)
-                        .ok()?;
-                    Some(out.into_inner())
+                        normalize_frame(img)
+                    }
                 })
                 .unwrap_or(raw_bytes);
             let id = format!("{:x}", Sha256::digest(&normalized_bytes));
@@ -169,9 +189,27 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
             let priv_images = private_home.join("game-wardrobe").join("images");
             let _ = std::fs::create_dir_all(&priv_images);
             let _ = std::fs::write(priv_images.join(format!("{id}.png")), &normalized_bytes);
+            if extra_frames.len() > 1 {
+                let _ = std::fs::write(
+                    priv_images.join(format!("{id}_frames.txt")),
+                    extra_frames.len().to_string(),
+                );
+                for (fi, fbytes) in extra_frames.iter().enumerate() {
+                    let _ = std::fs::write(priv_images.join(format!("{id}_f{fi}.png")), fbytes);
+                }
+            }
             if std::fs::create_dir_all(&game_images).is_ok()
                 && std::fs::write(game_images.join(format!("{id}.png")), &normalized_bytes).is_ok()
             {
+                if extra_frames.len() > 1 {
+                    let _ = std::fs::write(
+                        game_images.join(format!("{id}_frames.txt")),
+                        extra_frames.len().to_string(),
+                    );
+                    for (fi, fbytes) in extra_frames.iter().enumerate() {
+                        let _ = std::fs::write(game_images.join(format!("{id}_f{fi}.png")), fbytes);
+                    }
+                }
                 serde_json::json!({ "local": id })
             } else {
                 serde_json::json!("account")

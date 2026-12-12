@@ -2912,18 +2912,18 @@ impl TouchUi {
         let open_ease = 1.0 - (1.0 - open_t).powi(3);
         let tab_ease = 1.0 - (1.0 - tab_t).powi(3);
 
-        let theme = crate::android_control_theme::active_theme();
-        let surface_bg = theme.bg_solid;
-        let sidebar_bg = theme.sidebar_bg;
-        let card_bg = theme.surface;
-        let card_sel = theme.surface_selected;
-        let border_c = theme.border;
-        let accent = theme.accent;
-        let accent_hi = theme.accent;
-        let accent_fg = theme.accent_text;
-        let text_c = theme.text_primary;
-        let muted_c = theme.text_muted;
-        let danger_c = theme.danger;
+        // Full monochrome Black & White theme matching Volt+'s V+ overlay & Control Hub:
+        let surface_bg = rgba(0, 0, 0, 246);
+        let sidebar_bg = rgba(8, 8, 10, 248);
+        let card_bg = rgba(18, 18, 22, 238);
+        let card_sel = rgba(38, 38, 44, 246);
+        let border_c = rgba(255, 255, 255, 68);
+        let accent = rgba(255, 255, 255, 255);
+        let accent_hi = rgba(255, 255, 255, 255);
+        let accent_fg = rgba(0, 0, 0, 255);
+        let text_c = rgba(255, 255, 255, 255);
+        let muted_c = rgba(190, 190, 196, 255);
+        let danger_c = rgba(242, 242, 246, 245);
 
         let bubble_alpha = if self.floating_menu {
             1.0
@@ -3129,7 +3129,7 @@ impl TouchUi {
                 ui.rounded(tr[0], tr[1], tr[2], tr[3], 10.0, accent);
                 ui.rounded(tr[0] - 4.0, tr[1] + 6.0, 3.0, 20.0, 1.5, accent_hi);
             }
-            let fg = if active { text_c } else { muted_c };
+            let fg = if active { accent_fg } else { muted_c };
             ui.icon(ic, tr[0] + 9.0, tr[1] + 8.0, 15.0, fg);
             ui.text(
                 if active { Face::SemiBold } else { Face::Medium },
@@ -4025,7 +4025,7 @@ impl TouchUi {
                         if active { Face::SemiBold } else { Face::Medium },
                         9.4,
                         [rx, cat_y, cat_w, 24.0],
-                        if active { text_c } else { muted_c },
+                        if active { accent_fg } else { muted_c },
                         lbl,
                     );
                 }
