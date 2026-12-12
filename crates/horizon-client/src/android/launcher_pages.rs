@@ -13426,6 +13426,10 @@ impl Launcher {
                     );
                 }
             }
+            crate::catalog::apply_low_memory_gameplay_limits(
+                settings,
+                horizon_client::android_runtime::is_low_ram_android(),
+            );
         });
         self.modify_touch_settings(|touch_cfg| {
             touch_cfg.disable_game_animations = cfg.disable_game_animations;

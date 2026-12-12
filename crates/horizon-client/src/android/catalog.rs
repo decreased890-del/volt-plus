@@ -259,6 +259,18 @@ impl Orientation {
         }
     }
 }
+pub(super) fn apply_low_memory_gameplay_limits(
+    settings: &mut horizon_client::settings::Settings,
+    low_memory: bool,
+) {
+    if low_memory {
+        // Loading the initial spawn can briefly hold generated, lit and meshed chunks at once.
+        // Keep the opening footprint conservative on phones where Android reports <= 6.5 GiB.
+        settings.render_distance = settings.render_distance.min(8);
+        settings.simulation_distance = settings.simulation_distance.min(6);
+    }
+}
+
 impl Config {
     pub fn load(home: &Path) -> Self {
         let value: serde_json::Value = std::fs::read(home.join("android-launcher.json"))
@@ -484,6 +496,10 @@ impl Config {
                 settings.file.set("preferredGraphicsBackend", horizon_client::options_file::V::Str("vulkan".into()));
             }
         }
+        apply_low_memory_gameplay_limits(
+            &mut settings,
+            cfg!(target_os = "android") && horizon_client::android_runtime::is_low_ram_android(),
+        );
         settings.save(&options_path);
         let _ = std::fs::copy(
             game.join("horizon-graphics.txt"),
@@ -4829,6 +4845,28 @@ pub fn build_world_inspection(
 #[cfg(test)]
 mod world_tests {
     use super::*;
+
+    #[test]
+    fn low_memory_gameplay_guard_caps_world_entry_without_raising_small_values() {
+        let mut settings = horizon_client::settings::Settings::default();
+        settings.render_distance = 12;
+        settings.simulation_distance = 12;
+        apply_low_memory_gameplay_limits(&mut settings, true);
+        assert_eq!(settings.render_distance, 8);
+        assert_eq!(settings.simulation_distance, 6);
+
+        settings.render_distance = 4;
+        settings.simulation_distance = 5;
+        apply_low_memory_gameplay_limits(&mut settings, true);
+        assert_eq!(settings.render_distance, 4);
+        assert_eq!(settings.simulation_distance, 5);
+
+        settings.render_distance = 12;
+        settings.simulation_distance = 12;
+        apply_low_memory_gameplay_limits(&mut settings, false);
+        assert_eq!(settings.render_distance, 12);
+        assert_eq!(settings.simulation_distance, 12);
+    }
 
     #[test]
     fn formats_item_and_play_time_cleanly() {
