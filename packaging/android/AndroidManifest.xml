@@ -32,7 +32,7 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <application android:label="${appLabel}" android:appCategory="game" android:largeHeap="true" android:icon="@drawable/launcher_icon" android:banner="@drawable/tv_banner" android:allowBackup="false" android:extractNativeLibs="true" android:usesCleartextTraffic="false">
-        <provider android:name="dev.horizon.android.HorizonDocumentsProvider" android:authorities="${applicationId}.documents" android:exported="true" android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS">
+        <provider android:name="io.github.juanluci.starling.GameFolderProvider" android:authorities="${applicationId}.documents" android:exported="true" android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS">
             <intent-filter>
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>

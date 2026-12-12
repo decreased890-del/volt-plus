@@ -872,7 +872,7 @@ public class StarlingActivity extends NativeActivity {
      * profiles, saves, resource packs, shader packs, mods and screenshots in the Files app.
      */
     public boolean openFolder(String path) {
-        if (viewFolder(DocumentsContract.buildDocumentUri(getPackageName() + ".documents", "horizon"))) {
+        if (viewFolder(DocumentsContract.buildDocumentUri(getPackageName() + ".documents", GameFolder.ROOT))) {
             return true;
         }
         if (path != null) {
