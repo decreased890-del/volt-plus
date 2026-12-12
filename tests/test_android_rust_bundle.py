@@ -168,6 +168,7 @@ class AndroidRustBundleTests(unittest.TestCase):
             "SunriseImport.java",
             "UpdateProvider.java",
             "GameFolder.java",
+            "GameFolderMigration.java",
             "GameFolderProvider.java",
         ):
             java_file = starling_pkg / required_java
@@ -193,6 +194,20 @@ class AndroidRustBundleTests(unittest.TestCase):
 
         launcher = (ROOT / "crates/horizon-client/src/android/launcher.rs").read_text(encoding="utf-8")
         self.assertIn("crate::rust_handoff::launch(&handoff)?;", launcher)
+
+    def test_volt_plus_uses_a_dedicated_rust_root_and_offers_safe_migration(self) -> None:
+        migration = (ROOT / "packaging/android/java/io/github/juanluci/starling/GameFolderMigration.java").read_text(encoding="utf-8")
+        provider = (ROOT / "packaging/android/java/io/github/juanluci/starling/GameFolderProvider.java").read_text(encoding="utf-8")
+        catalog = (ROOT / "crates/horizon-client/src/android/catalog.rs").read_text(encoding="utf-8")
+        intro = (ROOT / "packaging/android/java/dev/horizon/android/IntroActivity.java").read_text(encoding="utf-8")
+        self.assertIn('new File(context.getFilesDir(), FOLDER)', migration)
+        self.assertIn('"Migrate game files"', migration)
+        self.assertIn('"Start fresh"', migration)
+        self.assertIn(".setCancelable(false)", migration)
+        self.assertIn("deleteGameData(activity.getFilesDir())", migration)
+        self.assertIn("new GameFolder(GameFolderMigration.root(getContext()), false)", provider)
+        self.assertIn('let rust = home.join("Rust")', catalog)
+        self.assertIn("GameFolderMigration.offer(this, this::launchLauncher)", intro)
 
 
 if __name__ == "__main__":

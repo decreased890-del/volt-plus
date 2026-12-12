@@ -197,7 +197,7 @@ public final class DiagnosticsActivity extends Activity {
         for (Button button : actions) button.setEnabled(!value);
     }
     private File gameFolder() {
-        return GameFolder.choose(getFilesDir(), StarlingActivity.sharedFolder(this)).root();
+        return GameFolderMigration.root(this);
     }
     /**
      * The instance the game plays in, where its settings and renderer marker are: the game folder
@@ -321,8 +321,8 @@ public final class DiagnosticsActivity extends Activity {
         busy(true);
         status.setText(R.string.diagnostics_working);
         final String privateFolder = getFilesDir().getAbsolutePath();
-        String shared = StarlingActivity.sharedFolder(this);
-        final String game = shared == null ? privateFolder : shared;
+        String gameFolder = StarlingActivity.gameFolderPath(this);
+        final String game = gameFolder == null ? privateFolder : gameFolder;
         NATIVE.execute(new Runnable() {
             @Override public void run() {
                 try {

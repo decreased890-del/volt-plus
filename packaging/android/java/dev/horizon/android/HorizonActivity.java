@@ -778,6 +778,8 @@ public final class HorizonActivity extends android.app.NativeActivity {
             final android.content.Intent intent =
                     new android.content.Intent(
                             this, io.github.juanluci.starling.GameActivity.class);
+            intent.putExtra(io.github.juanluci.starling.StarlingActivity.GAME_FOLDER_EXTRA,
+                    storageFolder);
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {

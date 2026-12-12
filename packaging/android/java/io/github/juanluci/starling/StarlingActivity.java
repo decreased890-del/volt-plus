@@ -63,7 +63,7 @@ import javax.crypto.spec.GCMParameterSpec;
 
 /**
  * The game runs in libsunrise_android (NativeActivity); this only does what the NDK cannot:
- * tells the game where its folder is (Starling in shared storage once the player allows it), hides the
+ * tells the game where its dedicated Rust folder is, hides the
  * system bars, keeps the screen on while the game is in front, tells the game how tall the
  * on-screen keyboard is (it no longer shrinks the window since edge-to-edge) and where the
  * camera cutout reaches into the window, and ends the process with the activity, since the
@@ -81,6 +81,8 @@ public class StarlingActivity extends NativeActivity {
     private static final int MOD_PERMISSIONS = 3;
     /** The launcher's file picker (Horizon Android's): its answer goes to nativeDocumentResult. */
     private static final int PICK_DOCUMENT = 4101;
+    /** Per-profile folder supplied by Volt Plus's launcher when it starts the bundled game. */
+    public static final String GAME_FOLDER_EXTRA = "io.github.juanluci.starling.GAME_FOLDER";
 
     /** The build with native mods this game runs (loadGame), or null for the APK's own. */
     private File modBuild;
@@ -160,11 +162,9 @@ public class StarlingActivity extends NativeActivity {
     /** The game has drawn: the window may show (firstFrame). */
     private volatile boolean drawn;
 
-    /** Shared storage's Starling folder when the player allowed the app to use it, else null:
-     *  Volt Plus keeps the bundled game's files unified with Volt Plus's private files directory
-     *  so profiles, mods, saves, touch layouts, and skins edited in Volt Plus match the game. */
-    static String sharedFolder(Context context) {
-        return null;
+    /** Dedicated game-only Rust folder. Launcher-only data remains in the parent private folder. */
+    static String gameFolderPath(Context context) {
+        return GameFolderMigration.root(context).getAbsolutePath();
     }
 
     public void openDiagnostics() {
@@ -193,8 +193,10 @@ public class StarlingActivity extends NativeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         StartupRecovery.begin(this);
         loadGame();
-        // Before super.onCreate starts the game's thread, which reads it first thing.
-        onStorage(sharedFolder(this));
+        // Before super.onCreate starts the game's thread, which reads it first thing. A launcher
+        // start supplies the active profile; restarts use the dedicated Rust root by default.
+        String selectedGameFolder = getIntent().getStringExtra(GAME_FOLDER_EXTRA);
+        onStorage(selectedGameFolder == null ? gameFolderPath(this) : selectedGameFolder);
         super.onCreate(savedInstanceState);
         displayPreferences = new DisplayPreferences(this);
         // Made here, on the UI thread: the game reads and writes it from its own.
@@ -715,9 +717,9 @@ public class StarlingActivity extends NativeActivity {
         return names.toString();
     }
 
-    /** Whether the player allowed the Starling folder (they may have just come back from it). */
+    /** The dedicated app-owned game folder is always accessible without a storage prompt. */
     public boolean fileAccessAllowed() {
-        return sharedFolder(this) != null;
+        return gameFolderPath(this) != null;
     }
 
     /**

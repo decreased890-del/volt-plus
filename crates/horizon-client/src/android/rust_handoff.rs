@@ -437,7 +437,8 @@ pub fn launch(handoff: &RustHandoff) -> Result<(), String> {
         &handoff.offline_name,
     )?;
 
-    sync_horizon_files_to_rust(&handoff.private_home);
+    // The dedicated Rust folder is now the sole source for game settings and mods. Legacy files
+    // are copied there only when the player accepts the one-time migration prompt.
     sync_horizon_files_to_rust(&handoff.game_home);
 
     let profile_key = sync_accounts_to_rust(&handoff.private_home, &handoff.offline_name);
@@ -445,7 +446,7 @@ pub fn launch(handoff: &RustHandoff) -> Result<(), String> {
 
     write_rust_args(handoff)?;
 
-    if !crate::platform::launch_rust(&handoff.private_home) {
+    if !crate::platform::launch_rust(&handoff.game_home) {
         return Err("Android could not launch rust. Try tapping Play again.".into());
     }
     Ok(())

@@ -16,13 +16,9 @@ import java.util.List;
 
 /**
  * The game folder as documents, which GameFolderProvider shows to Android's Files app. A document's
- * id is "starling" for the folder and "starling/<path>" for what is in it, so an id still works
- * after the folder moves to shared storage. Nothing here touches Android:
- * tests/test_android_game_folder.py runs it on a computer.
- *
- * <p>In shared storage the whole folder is the player's. In the app's own files it sits beside
- * their sign-ins, native builds and caches, so only PLAYER_FILES and LOGS show there, and those
- * names stay as they are.
+ * id is "starling" for the folder and "starling/<path>" for what is in it. The provider points at
+ * Volt Plus's dedicated Rust directory, separate from launcher accounts, native builds, and caches.
+ * Nothing here touches Android; the document operations remain path-confined and reject links.
  */
 final class GameFolder {
     static final String ROOT = "starling";

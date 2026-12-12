@@ -35,6 +35,7 @@ STARLING_ANDROID_JAVA = frozenset({
     "packaging/android/java/io/github/juanluci/starling/DisplayPreferences.java",
     "packaging/android/java/io/github/juanluci/starling/GameActivity.java",
     "packaging/android/java/io/github/juanluci/starling/GameFolder.java",
+    "packaging/android/java/io/github/juanluci/starling/GameFolderMigration.java",
     "packaging/android/java/io/github/juanluci/starling/GameFolderProvider.java",
     "packaging/android/java/io/github/juanluci/starling/LauncherActivity.java",
     "packaging/android/java/io/github/juanluci/starling/NativeMods.java",

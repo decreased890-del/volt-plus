@@ -20692,11 +20692,10 @@ fn load_resources(
     publish: &mut dyn FnMut(UiResources, &std::path::Path),
 ) -> Result<Loaded> {
     launch_step("loading:resources");
-    let threads = if cfg!(target_os = "android") && settings.horizon.workers == 0 {
-        std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(1).clamp(2, 6))
-    } else {
-        settings.horizon.worker_threads()
-    };
+    // Use the Android-specific pool policy here too. The old auto path independently
+    // selected 2..=6 workers and bypassed both the low-memory cap and the launcher's
+    // worker override, causing a resource-load memory spike before a world could open.
+    let threads = settings.horizon.worker_threads();
     horizon_client::sprites::set_texture_budget(settings.horizon.texture_budget_mib);
     // Only a native pack's material stage reads the LabPBR maps, and Mobile Shader
     // Compatibility runs no pack stage at all: without one they cost neither loading time
