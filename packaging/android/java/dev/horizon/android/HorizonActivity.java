@@ -787,6 +787,14 @@ public final class HorizonActivity extends android.app.NativeActivity {
                         startActivity(intent);
                         overridePendingTransition(0, 0);
                         finish();
+                        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                                new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        android.os.Process.killProcess(android.os.Process.myPid());
+                                    }
+                                },
+                                250);
                     } catch (Throwable error) {
                         android.util.Log.e("HorizonActivity", "Could not start rust activity", error);
                     }
