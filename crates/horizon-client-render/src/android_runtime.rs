@@ -99,7 +99,21 @@ pub fn atlas_limit() -> u32 {
 // Zero preserves the engine's automatic/manual worker selection.
 static WORKER_LIMIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 pub fn configure_worker_limit(limit: u32) {
-    WORKER_LIMIT.store(limit.min(64), Ordering::Relaxed);
+    WORKER_LIMIT.store(effective_worker_limit(limit, is_low_ram_android()), Ordering::Relaxed);
+}
+fn effective_worker_limit(limit: u32, low_memory: bool) -> u32 {
+    if low_memory {
+        // Keep room for Android's UI, the render thread and the integrated server while
+        // generation/meshing jobs allocate temporary chunk data. A user-set larger value
+        // must not defeat this process-wide safety ceiling on small-memory phones.
+        if limit == 0 {
+            2
+        } else {
+            limit.min(2)
+        }
+    } else {
+        limit.min(64)
+    }
 }
 pub fn limit_workers(requested: usize) -> usize {
     worker_limit(requested, WORKER_LIMIT.load(Ordering::Relaxed))
@@ -119,6 +133,15 @@ mod worker_limit_tests {
         assert_eq!(super::worker_limit(6, 2), 2);
         assert_eq!(super::worker_limit(2, 6), 2);
         assert_eq!(super::worker_limit(0, 0), 1);
+    }
+
+    #[test]
+    fn low_memory_phones_always_use_at_most_two_chunk_workers() {
+        assert_eq!(super::effective_worker_limit(0, true), 2);
+        assert_eq!(super::effective_worker_limit(1, true), 1);
+        assert_eq!(super::effective_worker_limit(4, true), 2);
+        assert_eq!(super::effective_worker_limit(0, false), 0);
+        assert_eq!(super::effective_worker_limit(80, false), 64);
     }
 }
 static GPU_BATCHING: AtomicBool = AtomicBool::new(false);
