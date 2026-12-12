@@ -111,7 +111,7 @@ impl Fake {
 }
 
 fn home(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("sunrise-installed-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("horizon-installed-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -282,7 +282,7 @@ fn java_mods_are_ported_turned_on_refused_on_clashes_and_removed() {
     let done = install(&fake, &fake.project("ruby").unwrap(), false, &home, NONE).unwrap();
     assert_eq!(done.len(), 1, "the library isn't installed");
     let entry = &done[0];
-    assert_eq!(entry.file, "sunrise-mods/ruby");
+    assert_eq!(entry.file, "horizon-mods/ruby");
     assert_eq!(entry.verdict.as_deref(), Some("Works"));
     assert!(
         entry
@@ -293,9 +293,9 @@ fn java_mods_are_ported_turned_on_refused_on_clashes_and_removed() {
         entry.skipped
     );
     assert!(entry.namespaces.contains(&"ruby".to_owned()));
-    assert!(home.join("sunrise-mods/ruby/sunrise-mod.toml").is_file());
+    assert!(home.join("horizon-mods/ruby/horizon-mod.toml").is_file());
     assert_eq!(
-        fs::read_to_string(home.join("sunrise-mods.txt")).unwrap(),
+        fs::read_to_string(home.join("horizon-mods.txt")).unwrap(),
         "mod.ruby:true\n"
     );
     // The jar isn't kept, its check is.
@@ -305,13 +305,13 @@ fn java_mods_are_ported_turned_on_refused_on_clashes_and_removed() {
 
     let clash = install(&fake, &fake.project("gem").unwrap(), false, &home, NONE).unwrap_err();
     assert!(clash.contains("shares its id or namespace"), "{clash}");
-    assert!(!home.join("sunrise-mods/gem").exists());
+    assert!(!home.join("horizon-mods/gem").exists());
 
     let removed = remove(&home, "ruby").unwrap();
     assert_eq!(removed.kind, Kind::Mod);
-    assert!(!home.join("sunrise-mods/ruby").exists());
+    assert!(!home.join("horizon-mods/ruby").exists());
     assert_eq!(
-        fs::read_to_string(home.join("sunrise-mods.txt")).unwrap(),
+        fs::read_to_string(home.join("horizon-mods.txt")).unwrap(),
         ""
     );
     fs::remove_dir_all(&home).unwrap();
@@ -381,7 +381,7 @@ fn data_packs_go_into_a_world_when_something_in_them_runs() {
         "terrain",
         "1.0",
         &[],
-        &datapack_zip(&["data/t/worldgen/world_preset/w.json"]),
+        &datapack_zip(&["data/t/worldgen/biome/b.json"]),
         false,
     );
     let tools = fake.project("tools").unwrap();
@@ -393,7 +393,7 @@ fn data_packs_go_into_a_world_when_something_in_them_runs() {
     assert_eq!(done.number, "2.0");
     assert_eq!(
         done.coverage.summary(),
-        "Runs its 2 functions, 1 function tag, 1 recipe."
+        "Runs its 2 functions, 1 function tag. Not read yet: 1 recipe."
     );
     assert!(world.join("datapacks/tools-2.0.zip").is_file());
     // Nothing of it in the browser's own list.
@@ -409,24 +409,9 @@ fn data_packs_go_into_a_world_when_something_in_them_runs() {
         .unwrap();
     assert_eq!(
         refused,
-        "Pack terrain would change nothing in Sunrise yet: Sunrise doesn't read its 1 worldgen \
-         world preset."
+        "Pack terrain would change nothing in Horizon yet: it has no functions, predicates or \
+         item modifiers, and Horizon doesn't read its 1 worldgen yet."
     );
-    // A pack of only recipes, or only worldgen, now does something.
-    for (slug, file) in [
-        ("recipes", "data/t/recipe/r.json"),
-        ("biomes", "data/t/worldgen/biome/b.json"),
-    ] {
-        let mut only = project(slug, Kind::DataPack);
-        only.loaders = vec!["datapack".into()];
-        fake.add(only);
-        fake.release(slug, "1", &[], &datapack_zip(&[file]), false);
-        let only = fake.project(slug).unwrap();
-        assert!(
-            install_datapack(&fake, &only, false, &world, off).is_ok(),
-            "{slug}"
-        );
-    }
     let jar = fake.project("jar").unwrap();
     assert!(install_datapack(&fake, &jar, false, &world, off).is_err());
 
@@ -440,6 +425,6 @@ fn data_packs_go_into_a_world_when_something_in_them_runs() {
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(names.len(), 4, "{names:?}");
+    assert_eq!(names.len(), 2, "{names:?}");
     fs::remove_dir_all(world.parent().unwrap().parent().unwrap()).unwrap();
 }

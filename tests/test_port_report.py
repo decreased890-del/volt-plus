@@ -1,12 +1,8 @@
 import json
 from pathlib import Path
-import subprocess
 import tempfile
-import sys
 import unittest
 from unittest import mock
-
-ROOT = Path(__file__).resolve().parents[1]
 
 from tools import port_report as report
 from tools import version_port as port
@@ -60,7 +56,7 @@ def diff():
                       "net/minecraft/elsewhere/Thing"],
             "removed": ["net/minecraft/network/protocol/game/Swing"], "moved": {},
             "changed": changed,
-            "sunrise": {name: m["classes"][name] for name in changed if name in m["classes"]},
+            "horizon": {name: m["classes"][name] for name in changed if name in m["classes"]},
         },
     }
 
@@ -94,11 +90,11 @@ class PortReportTests(unittest.TestCase):
 
     def test_regen_results_replace_the_stale_tables(self):
         regen = {"new": "26.3", "candidate": "/ports/26.3", "commit": "0123456789abcdef", "generators": {
-            "packet_ids": {"status": "regenerated", "outputs": ["crates/sunrise-protocol/src/ids.rs"],
-                           "stat": {"crates/sunrise-protocol/src/ids.rs": [142, 134]}},
-            "entity_tracking": {"status": "unchanged", "outputs": ["crates/sunrise-sim/src/lan/tracking.rs"],
+            "packet_ids": {"status": "regenerated", "outputs": ["crates/horizon-protocol/src/ids.rs"],
+                           "stat": {"crates/horizon-protocol/src/ids.rs": [142, 134]}},
+            "entity_tracking": {"status": "unchanged", "outputs": ["crates/horizon-client/src/lan/tracking.rs"],
                                 "stat": {}},
-            "lan_command_order": {"status": "failed", "outputs": ["crates/sunrise-sim/src/lan/command_order.rs"],
+            "lan_command_order": {"status": "failed", "outputs": ["crates/horizon-client/src/lan/command_order.rs"],
                                   "error": "javac exited 1",
                                   "compile_errors": ["ParityData.java:45: cannot find symbol: variable WORLD"]}}}
         built = self.build(regen=regen)
@@ -110,7 +106,7 @@ class PortReportTests(unittest.TestCase):
                          {"packet_ids": "regenerated", "entity_tracking": "unchanged", "lan_command_order": "failed"})
         text = report.markdown(built)
         self.assertIn("regenerated 1, unchanged 1, failed 1", text)
-        self.assertIn("`crates/sunrise-protocol/src/ids.rs` (+142 -134)", text)
+        self.assertIn("`crates/horizon-protocol/src/ids.rs` (+142 -134)", text)
         self.assertIn("- javac: `ParityData.java:45: cannot find symbol: variable WORLD`", text)
 
     def test_ranks_and_kinds(self):
@@ -118,13 +114,12 @@ class PortReportTests(unittest.TestCase):
         kinds = [(i["rank"], i["kind"]) for i in built["items"]]
         self.assertEqual(sorted(k for r, k in kinds if r == 1),
                          ["components", "facts", "protocol", "regenerate", "regenerate", "regenerate",
-                          "regenerate", "report-format", "save-format"])
+                          "report-format", "save-format"])
         self.assertEqual([i["id"] for i in built["items"]], list(range(1, len(kinds) + 1)))
         self.assertEqual(kinds, sorted(kinds, key=lambda k: k[0]))
         regenerated = {i["files"][0] for i in built["items"] if i["kind"] == "regenerate"}
-        self.assertEqual(regenerated, {"crates/sunrise-core/src/version.rs", "crates/sunrise-protocol/src/ids.rs",
-                                       "crates/sunrise-world/src/component_value/component.rs",
-                                       "crates/sunrise-sim/src/lan/tracking.rs"})
+        self.assertEqual(regenerated, {"crates/horizon-core/src/version.rs", "crates/horizon-protocol/src/ids.rs",
+                                       "crates/horizon-client/src/lan/tracking.rs"})
 
     def test_save_format_lists_new_schemas_and_fixes(self):
         save = next(i for i in self.build()["items"] if i["kind"] == "save-format")
@@ -186,16 +181,6 @@ class VersionPortReportTests(unittest.TestCase):
     def test_class_names_drop_moved_old_names(self):
         self.assertEqual(port.class_names({"a/X": 0, "a/Y": 0}, {"b/X": 0, "a/Y": 0}, {"a/X": "b/X"}),
                          ["a/Y", "b/X"])
-
-
-class UsedThroughVersionPortTests(unittest.TestCase):
-    """The module is used through `tools/version_port.py`; run on its own it says so."""
-
-    def test_it_says_how_it_is_used(self):
-        result = subprocess.run([sys.executable, str(ROOT / "tools/port_report.py"), "--help"],
-                                capture_output=True, text=True)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("version_port.py", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

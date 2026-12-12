@@ -1,7 +1,7 @@
 use alloc::boxed::Box;
 use core::{any::Any, fmt::Debug, time::Duration};
 
-use crate::vulkan::{DeviceShared, semaphore_list::SemaphoreType};
+use crate::vulkan::{semaphore_list::SemaphoreType, DeviceShared};
 
 pub(super) use native::*;
 

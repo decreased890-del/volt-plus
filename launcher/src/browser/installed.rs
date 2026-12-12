@@ -1,7 +1,7 @@
 //! What the browser installed into the game folder, and installing, updating and removing it.
 //!
 //! `mod-browser.json` beside `options.txt` lists each file the browser put in `resourcepacks/`,
-//! and each Java mod it ported into `sunrise-mods/`: where it came from, its version and its
+//! and each Java mod it ported into `horizon-mods/`: where it came from, its version and its
 //! checksum. Files the player put there themselves are never touched: the browser only replaces
 //! or removes what it lists.
 use super::{pick, safe_name, Kind, Project, Source, SourceId, Support, Version};
@@ -16,7 +16,7 @@ const FOLDERS: [&str; 5] = [
     "resourcepacks",
     "shaderpacks",
     super::java::MODS_DIR,
-    crate::native_mods::INSTALLED,
+    "horizon-native-mods",
 ];
 /// How deep required dependencies are followed.
 const MAX_DEPTH: usize = 4;
@@ -104,10 +104,8 @@ impl Installed {
             .unwrap_or_default()
     }
 
-    /// Atomically publishes the list. Mutating callers must hold `lock_home`
-    /// from before `load` through this save, not just while writing the file.
     pub fn save(&self, home: &Path) -> Result<(), String> {
-        let _lock = super::lock_home(home).map_err(|e| e.to_string())?;
+        let _lock = super::lock_home(home);
         static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path = home.join(MANIFEST);
@@ -145,7 +143,7 @@ pub struct Step {
 }
 
 /// What installing `project` takes, dependencies first, checked before any byte is downloaded:
-/// every file runs in Sunrise and has a version to install.
+/// every file runs in Horizon and has a version to install.
 pub fn plan(source: &dyn Source, project: &Project, everything: bool) -> Result<Vec<Step>, String> {
     if project.kind == Kind::Modpack {
         return Err(format!(
@@ -179,19 +177,19 @@ fn add(
         return Err(format!("{}'s dependencies go too deep.", project.title));
     }
     if let Support::No(why) = project.support() {
-        return Err(format!("{} doesn't run in Sunrise: {why}", project.title));
+        return Err(format!("{} doesn't run in Horizon: {why}", project.title));
     }
     let versions = source.versions(&project)?;
     let Some(version) = pick(project.kind, &versions, everything).cloned() else {
         return Err(match versions.iter().find_map(|v| v.blocked.clone()) {
             Some(why) => format!("{} can't be installed from here: {why}", project.title),
-            None => format!("{} has no version Sunrise runs.", project.title),
+            None => format!("{} has no version Horizon runs.", project.title),
         });
     };
     for id in &version.required {
         let needed = source.project(id).map_err(|_| {
             format!(
-                "{} needs {id} on {}, which isn't a pack Sunrise loads (a Java mod?).",
+                "{} needs {id} on {}, which isn't a pack Horizon loads (a Java mod?).",
                 project.title,
                 source.id().label()
             )
@@ -218,9 +216,9 @@ pub fn install(
     home: &Path,
     progress: &dyn Fn(&str, f32),
 ) -> Result<Vec<Entry>, String> {
-    let _lock = super::lock_home(home).map_err(|e| e.to_string())?;
-    if project.source == SourceId::Sunrise {
-        return super::sunrise::install(project, home, progress);
+    let _lock = super::lock_home(home);
+    if project.source == SourceId::Horizon {
+        return super::horizon::install(project, home, progress);
     }
     if project.kind == Kind::Mod {
         return super::java::install(source, project, everything, home, progress);
@@ -244,7 +242,7 @@ pub(super) fn put(
     folder: &dyn Fn(Kind) -> &'static str,
     progress: &dyn Fn(&str, f32),
 ) -> Result<Vec<Entry>, String> {
-    let _lock = super::lock_home(home).map_err(|e| e.to_string())?;
+    let _lock = super::lock_home(home);
     let mut installed = Installed::load(home);
     let mut done = Vec::new();
     for step in steps {
@@ -314,13 +312,13 @@ pub(super) fn put(
 
 /// Removes what the browser installed for `name` (a project id or slug): its file and its entry.
 pub fn remove(home: &Path, name: &str) -> Result<Entry, String> {
-    let _lock = super::lock_home(home).map_err(|e| e.to_string())?;
+    let _lock = super::lock_home(home);
     let mut installed = Installed::load(home);
     let entry = installed
         .lookup(name)
         .cloned()
         .ok_or_else(|| format!("{name} wasn't installed by the browser."))?;
-    if entry.kind == Kind::Mod && entry.source != SourceId::Sunrise {
+    if entry.kind == Kind::Mod && entry.source != SourceId::Horizon {
         super::java::remove(home, &entry)?;
     } else {
         match entry.path(home).map_or(Ok(()), fs::remove_file) {
@@ -329,7 +327,11 @@ pub fn remove(home: &Path, name: &str) -> Result<Entry, String> {
             Err(e) => return Err(format!("{}: {e}", entry.file)),
         }
     }
-    if let Some(id) = super::sunrise::mod_id(&entry).filter(|_| entry.source == SourceId::Sunrise) {
+    if let Some(id) = super::horizon::mod_id(&entry).filter(|_| entry.source == SourceId::Horizon) {
+        // The `.hmod` a mod that turned native left behind (horizon::install_version).
+        if entry.file.ends_with(".hnmod") || (entry.file.starts_with("horizon-native-mods/") && entry.file.ends_with(".hmod")) {
+            let _ = fs::remove_file(home.join(super::java::MODS_DIR).join(format!("{id}.hmod")));
+        }
         super::java::set_enabled(home, id, false)?;
     }
     installed
@@ -339,8 +341,20 @@ pub fn remove(home: &Path, name: &str) -> Result<Entry, String> {
     Ok(entry)
 }
 
-/// The newer version `entry` can be updated to, if any.
-pub fn update_for(source: &dyn Source, entry: &Entry) -> Result<Option<Version>, String> {
+/// The newer version `entry`, installed in game folder `home`, can be updated to, if any. A
+/// registry native mod's is the newest that builds on the Horizon `home` plays.
+pub fn update_for(
+    source: &dyn Source,
+    entry: &Entry,
+    home: &Path,
+) -> Result<Option<Version>, String> {
+    #[cfg(not(target_os = "android"))]
+    if entry.source == SourceId::Horizon {
+        if let Some(update) = super::horizon::fitting_update(&entry.project, &entry.version, home) {
+            return Ok(update);
+        }
+    }
+    let _ = home;
     let project = source.project(&entry.project)?;
     let versions = source.versions(&project)?;
     Ok(pick(project.kind, &versions, true)
@@ -366,17 +380,19 @@ pub fn fetch_modpack(
 }
 
 /// A data pack installed into a world.
+#[cfg(not(target_os = "android"))]
 pub struct DataPackInstall {
     pub pack: crate::datapacks::DataPack,
     /// Its version's number.
     pub number: String,
-    /// What of it runs in Sunrise.
+    /// What of it runs in Horizon.
     pub coverage: crate::datapacks::Coverage,
 }
 
 /// Downloads a project's data pack (checksum checked) into the world folder `world`, under a
-/// free name. Refused when nothing in it runs in Sunrise yet. It isn't recorded with the
+/// free name. Refused when nothing in it runs in Horizon yet. It isn't recorded with the
 /// browser's installs: the world's data pack list (Home, `worlds datapack-list`) has it.
+#[cfg(not(target_os = "android"))]
 pub fn install_datapack(
     source: &dyn Source,
     project: &Project,
@@ -388,13 +404,13 @@ pub fn install_datapack(
         return Err(format!("{} isn't a data pack.", project.title));
     }
     let folder = std::env::temp_dir().join(format!(
-        "sunrise-launcher-datapack-{}-{}",
+        "horizon-launcher-datapack-{}-{}",
         std::process::id(),
         project.id
     ));
     // The registry's are checked against its index (signature, `pack.mcmeta` and `data/`).
     let fetched = match project.source {
-        SourceId::Sunrise => super::sunrise::fetch_datapack(project, &folder, progress),
+        SourceId::Horizon => super::horizon::fetch_datapack(project, &folder, progress),
         _ => {
             let versions = source.versions(project)?;
             let version = pick(Kind::DataPack, &versions, everything).ok_or_else(|| {
@@ -419,7 +435,7 @@ pub fn install_datapack(
         let coverage = crate::datapacks::coverage(&zip)?;
         if coverage.read.is_empty() {
             return Err(crate::i18n::trf(
-                "{title} would change nothing in Sunrise yet: Sunrise doesn't read its {files}.",
+                "{title} would change nothing in Horizon yet: Horizon doesn't read its {files}.",
                 &[("title", &project.title), ("files", &coverage.not_read())],
             ));
         }

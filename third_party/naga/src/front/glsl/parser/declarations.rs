@@ -77,12 +77,12 @@ impl ParsingContext<'_> {
         {
             let token = self.bump(frontend)?;
             match token.value {
-                // An empty declaration, which GLSL 4.60's grammar allows: GL drivers take one in
-                // every version, and shader packs leave them after a function a macro writes
-                // (`DECLARE_NOISE(fbm, noise);`, DrDestens).
-                TokenValue::Semicolon => Ok(()),
+                TokenValue::Semicolon if frontend.meta.version == 460 => Ok(()),
                 _ => {
-                    let expected = vec![TokenValue::Semicolon.into(), ExpectedToken::Eof];
+                    let expected = match frontend.meta.version {
+                        460 => vec![TokenValue::Semicolon.into(), ExpectedToken::Eof],
+                        _ => vec![ExpectedToken::Eof],
+                    };
                     Err(Error {
                         kind: ErrorKind::InvalidToken(token.value, expected),
                         meta: token.meta,
@@ -110,42 +110,38 @@ impl ParsingContext<'_> {
         //     initializer_list COMMA initializer
         if let Some(Token { mut meta, .. }) = self.bump_if(frontend, TokenValue::LeftBrace) {
             // initializer_list
-            let components = self.track_recursion(meta, |this| {
-                let mut components = Vec::new();
-                loop {
-                    // The type expected to be parsed inside the initializer list
-                    let new_ty =
-                        element_or_member_type(ty, components.len(), &mut ctx.module.types);
+            let mut components = Vec::new();
+            loop {
+                // The type expected to be parsed inside the initializer list
+                let new_ty = element_or_member_type(ty, components.len(), &mut ctx.module.types);
 
-                    components.push(this.parse_initializer(frontend, new_ty, ctx)?.0);
+                components.push(self.parse_initializer(frontend, new_ty, ctx)?.0);
 
-                    let token = this.bump(frontend)?;
-                    match token.value {
-                        TokenValue::Comma => {
-                            if let Some(Token { meta: end_meta, .. }) =
-                                this.bump_if(frontend, TokenValue::RightBrace)
-                            {
-                                meta.subsume(end_meta);
-                                break;
-                            }
-                        }
-                        TokenValue::RightBrace => {
-                            meta.subsume(token.meta);
+                let token = self.bump(frontend)?;
+                match token.value {
+                    TokenValue::Comma => {
+                        if let Some(Token { meta: end_meta, .. }) =
+                            self.bump_if(frontend, TokenValue::RightBrace)
+                        {
+                            meta.subsume(end_meta);
                             break;
                         }
-                        _ => {
-                            return Err(Error {
-                                kind: ErrorKind::InvalidToken(
-                                    token.value,
-                                    vec![TokenValue::Comma.into(), TokenValue::RightBrace.into()],
-                                ),
-                                meta: token.meta,
-                            })
-                        }
+                    }
+                    TokenValue::RightBrace => {
+                        meta.subsume(token.meta);
+                        break;
+                    }
+                    _ => {
+                        return Err(Error {
+                            kind: ErrorKind::InvalidToken(
+                                token.value,
+                                vec![TokenValue::Comma.into(), TokenValue::RightBrace.into()],
+                            ),
+                            meta: token.meta,
+                        })
                     }
                 }
-                Ok(components)
-            })?;
+            }
 
             Ok((
                 ctx.add_expression(Expression::Compose { ty, components }, meta)?,
@@ -171,7 +167,7 @@ impl ParsingContext<'_> {
     pub fn parse_init_declarator_list(
         &mut self,
         frontend: &mut Frontend,
-        ty: Handle<Type>,
+        mut ty: Handle<Type>,
         ctx: &mut DeclarationContext,
     ) -> Result<()> {
         // init_declarator_list:
@@ -220,9 +216,6 @@ impl ParsingContext<'_> {
             // parse an array specifier if it exists
             // NOTE: unlike other parse methods this one doesn't expect an array specifier and
             // returns Ok(None) rather than an error if there is not one
-            // Each declarator extends the common type independently; an earlier
-            // variable's array specifiers do not belong to the next variable.
-            let mut ty = ty;
             self.parse_array_specifier(frontend, ctx.ctx, &mut meta, &mut ty)?;
 
             let is_global_const =
@@ -259,11 +252,7 @@ impl ParsingContext<'_> {
                     init.and_then(|expr| ctx.ctx.lift_up_const_expression(expr).ok());
                 late_initializer = None;
             } else if let Some(init) = init {
-                // A loop runs a declaration again on each pass; a `const` keeps its value.
-                let is_const = ctx.qualifiers.storage.0 == StorageQualifier::Const;
-                if (ctx.is_inside_loop && !is_const)
-                    || !ctx.ctx.local_expression_kind_tracker.is_const(init)
-                {
+                if ctx.is_inside_loop || !ctx.ctx.local_expression_kind_tracker.is_const(init) {
                     decl_initializer = None;
                     late_initializer = Some(init);
                 } else {
@@ -565,12 +554,9 @@ impl ParsingContext<'_> {
         };
 
         let mut members = Vec::new();
-        let span = self.track_recursion(meta, |this| {
-            this.parse_struct_declaration_list(frontend, ctx, &mut members, layout)
-        })?;
+        let span = self.parse_struct_declaration_list(frontend, ctx, &mut members, layout)?;
         self.expect(frontend, TokenValue::RightBrace)?;
 
-        let depth = frontend.struct_depth(&members);
         let mut ty = ctx.module.types.insert(
             Type {
                 name: Some(ty_name),
@@ -581,7 +567,6 @@ impl ParsingContext<'_> {
             },
             Default::default(),
         );
-        frontend.set_type_depth(ty, depth, meta)?;
 
         let token = self.bump(frontend)?;
         let name = match token.value {
@@ -646,7 +631,6 @@ impl ParsingContext<'_> {
     ) -> Result<u32> {
         let mut span = 0;
         let mut align = Alignment::ONE;
-        let mut last_member;
 
         loop {
             // TODO: type_qualifier
@@ -666,10 +650,7 @@ impl ParsingContext<'_> {
                     layout,
                     &mut ctx.module.types,
                     &mut frontend.errors,
-                )?;
-                // The laid-out member is a new handle for the same nesting.
-                let depth = frontend.type_depth(ty);
-                frontend.type_depths.insert(info.ty, depth);
+                );
 
                 let member_alignment = info.align;
                 span = member_alignment.round_up(span);
@@ -682,11 +663,7 @@ impl ParsingContext<'_> {
                     offset: span,
                 });
 
-                span = offset::member_end(span, info.span).ok_or(Error {
-                    kind: ErrorKind::TypeTooLarge,
-                    meta,
-                })?;
-                last_member = meta;
+                span += info.span;
 
                 if self.bump_if(frontend, TokenValue::Comma).is_none() {
                     break;
@@ -700,9 +677,8 @@ impl ParsingContext<'_> {
             }
         }
 
-        offset::struct_span(span, align).ok_or(Error {
-            kind: ErrorKind::TypeTooLarge,
-            meta: last_member,
-        })
+        span = align.round_up(span);
+
+        Ok(span)
     }
 }

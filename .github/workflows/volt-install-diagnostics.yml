@@ -1,0 +1,30 @@
+name: Install failure diagnostics
+on:
+  push:
+    branches: [arena/d8a7f449-volt-plus]
+    paths: ['.github/workflows/volt-install-diagnostics.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Report installer failure category
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run view 46419601329 --repo "$GITHUB_REPOSITORY" --log-failed > /tmp/failed-log
+          python3 - <<'PY'
+          import re
+          text = open('/tmp/failed-log', errors='replace').read()
+          codes = sorted(set(re.findall(r'INSTALL_FAILED_[A-Z_]+|INSTALL_PARSE_FAILED_[A-Z_]+|adb: failed to install', text)))
+          print('::notice::Installer result categories: ' + (', '.join(codes) if codes else 'none found'))
+          if not codes:
+              lines = text.splitlines()
+              interesting = [line.split('\t')[-1] for line in lines if re.search(r'error|failed|exception|not found|cannot|No such|adb install|find apks|emulator:', line, re.I)]
+              for line in interesting[-12:]:
+                  print('::notice::' + line[:400].replace('%', '%25'))
+              msg = '\n'.join(line.split('\t')[-1][:300] for line in lines[-45:])
+              print('::warning::' + msg.replace('%', '%25').replace('\n', '%0A'))
+          PY

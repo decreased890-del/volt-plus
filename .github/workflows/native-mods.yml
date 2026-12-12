@@ -1,5 +1,5 @@
 name: native-mods
-# Starling with native mods (docs/starling-native-mods.md): a release's game library with a set of the mods in
+# Horizon with native mods (docs/horizon-native-mods.md): a release's game library with a set of the mods in
 # native-mods/ compiled in (packaging/android/native_build.sh), published as two assets of the native-builds release,
 # where the game looks for it (game/native_builds.rs): NAME.json (what went in, the library's SHA-256) and NAME.so,
 # NAME being v<version>__<mod ids, sorted, joined by __>.
@@ -9,9 +9,9 @@ name: native-mods
 # the sets in native-mods/prebuilt.txt. Only mods in native-mods/ build: each was read before it was added there, since
 # its code is compiled into a game players run.
 #
-# Until 2026-11-21 it builds on the build VM when that is set up (repository variable STARLING_VM = on, Azure's
+# Until 2026-11-21 it builds on the build VM when that is set up (repository variable HORIZON_VM = on, Azure's
 # federated login in the variables AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID): it starts the VM, builds
-# on its self-hosted runner (label starling-vm) and deallocates it when no other build waits. After that date, or
+# on its self-hosted runner (label horizon-vm) and deallocates it when no other build waits. After that date, or
 # without the VM, on GitHub's runners.
 on:
   issues:
@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Starling version (0.1.4); its tag v0.1.4 is built
+        description: Horizon version (0.1.4); its tag v0.1.4 is built
         required: true
       mods:
         description: Mod ids from native-mods/, separated by spaces or commas (none, the sets of native-mods/prebuilt.txt)
@@ -58,7 +58,7 @@ jobs:
               m = re.search(rf"^### {name}\s*$(.*?)(?=^### |\Z)", os.environ.get("BODY") or "", re.S | re.M)
               return m.group(1).strip() if m else ""
           if event == "issues":
-              sets = [(field("Starling version"), field("Mods"))]
+              sets = [(field("Horizon version"), field("Mods"))]
           elif os.environ["MODS"].strip():
               sets = [(os.environ["VERSION"], os.environ["MODS"])]
           else:
@@ -69,12 +69,12 @@ jobs:
               version = version.strip().removeprefix("v")
               ids = sorted(set(m for m in re.split(r"[\s,]+", mods.lower()) if m))
               if not re.fullmatch(r"\d+(\.\d+){1,3}", version):
-                  problems.append(f"`{version[:40]}` is not a Starling version (0.1.4)")
+                  problems.append(f"`{version[:40]}` is not a Horizon version (0.1.4)")
                   continue
               tag = subprocess.run(["git", "ls-remote", "--tags", os.environ["REPO_URL"], f"refs/tags/v{version}"],
                                    capture_output=True, text=True).stdout.strip()
               if not tag:
-                  problems.append(f"Starling {version} has no release tag")
+                  problems.append(f"Horizon {version} has no release tag")
               unknown = [i for i in ids if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,40}", i)
                          or not pathlib.Path(f"native-mods/{i}/mixins/{i}/horizon-mixin.toml").is_file()]
               if not ids:
@@ -102,10 +102,10 @@ jobs:
           gh issue close "$NUMBER" -R "$GITHUB_REPOSITORY" --reason "not planned"
       - id: runner
         env:
-          VM: ${{ vars.STARLING_VM }}
+          VM: ${{ vars.HORIZON_VM }}
         run: |
           if [ "$VM" = on ] && [ "$(date -u +%F)" \< "$VM_UNTIL" ]; then
-            echo 'runner=["self-hosted","starling-vm"]' >> "$GITHUB_OUTPUT"
+            echo 'runner=["self-hosted","horizon-vm"]' >> "$GITHUB_OUTPUT"
           else
             echo 'runner="ubuntu-latest"' >> "$GITHUB_OUTPUT"
           fi
@@ -121,7 +121,7 @@ jobs:
 
   vm-start:
     needs: request
-    if: contains(needs.request.outputs.runner, 'starling-vm')
+    if: contains(needs.request.outputs.runner, 'horizon-vm')
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -131,7 +131,7 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - run: az vm start -g starling-build -n starling-build
+      - run: az vm start -g horizon-build -n horizon-build
 
   build:
     needs: [request, vm-start]
@@ -165,7 +165,7 @@ jobs:
         if: runner.environment == 'github-hosted'
         with:
           distribution: temurin
-          java-version: '25'
+          java-version: '21'
       - name: Install the build-tools, platform and NDK build_apk.py pins
         if: runner.environment == 'github-hosted'
         run: |
@@ -174,8 +174,8 @@ jobs:
       - name: Install Rust for Android and cargo-ndk
         if: runner.environment == 'github-hosted'
         run: |
-          # The Rust Sunrise pins (tools/ci/rust-version), as android.yml builds with, and its std's source.
-          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android
+          rustup default stable
           cargo install cargo-ndk --version 3.5.4 --locked
       # As android.yml's release build: the fast profile needs more than the runner's 16 GB.
       - name: Make room for the release build
@@ -193,12 +193,13 @@ jobs:
       - name: Build
         env:
           MODS: ${{ matrix.build.mods }}
+          BUILD_NAME: ${{ matrix.build.name }}
         run: |
           bundles=()
           for id in $MODS; do bundles+=("tools/native-mods/$id/mixins/$id"); done
           bash tools/packaging/android/native_build.sh source out "${bundles[@]}"
-          mv out/libsunrise_android.so "out/${{ matrix.build.name }}.so"
-          mv out/build.json "out/${{ matrix.build.name }}.json"
+          mv out/libhorizon_android.so "out/${BUILD_NAME}.so"
+          mv out/build.json "out/${BUILD_NAME}.json"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.build.name }}
@@ -234,7 +235,7 @@ jobs:
           gh release view native-builds -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 || \
             gh release create native-builds -R "$GITHUB_REPOSITORY" --prerelease --latest=false \
               --title "Native mod builds" \
-              --notes "Starling's game library with native mods compiled in, which the game downloads by itself. Not an install: use the APKs of the releases."
+              --notes "Horizon's game library with native mods compiled in, which the game downloads by itself. Not an install: use the APKs of the releases."
           gh release upload native-builds -R "$GITHUB_REPOSITORY" --clobber "${built[@]}"
       - name: Tell the player
         if: github.event_name == 'issues'
@@ -246,7 +247,7 @@ jobs:
         run: |
           if [ "$OK" = true ]; then
             gh issue comment "$NUMBER" -R "$GITHUB_REPOSITORY" \
-              --body "Built: Starling's Native mods page has it now (tap Check)."
+              --body "Built: Horizon's Native mods page has it now (tap Check)."
             gh issue close "$NUMBER" -R "$GITHUB_REPOSITORY" --reason completed
           else
             gh issue comment "$NUMBER" -R "$GITHUB_REPOSITORY" \
@@ -255,7 +256,7 @@ jobs:
 
   vm-stop:
     needs: [request, build]
-    if: always() && contains(needs.request.outputs.runner, 'starling-vm')
+    if: always() && contains(needs.request.outputs.runner, 'horizon-vm')
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -276,4 +277,4 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - if: steps.others.outputs.waiting == '0'
-        run: az vm deallocate -g starling-build -n starling-build --no-wait
+        run: az vm deallocate -g horizon-build -n horizon-build --no-wait

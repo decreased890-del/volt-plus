@@ -1,33 +1,31 @@
-<!-- Generated from crates/sunrise-server/src and crates/sunrise-server-launch/src (the help text, config::TEMPLATE, api::ROUTES) by reference.rs; a test fails when this file is out of date. Update it with: SUNRISE_WRITE_DOCS=1 cargo test -p sunrise-server reference -->
+<!-- Generated from crates/horizon-server/src (the help text, config::TEMPLATE, api::ROUTES) by reference.rs; a test fails when this file is out of date. Update it with: HORIZON_WRITE_DOCS=1 cargo test -p horizon-server reference -->
 # Server reference
 
-Everything `sunrise-server` offers a host or a tool: its commands, every `server.toml` key and the control API. How to host: [hosting.md](../hosting.md); the design: [server.md](../server.md); stability and versions: [stability.md](stability.md).
+Everything `horizon-server` offers a host or a tool: its commands, every `server.toml` key and the control API. How to host: [hosting.md](../hosting.md); the design: [server.md](../server.md); stability and versions: [stability.md](stability.md).
 
 ## Commands
 
-`sunrise-server help` prints:
+`horizon-server help` prints:
 
 ```text
-sunrise-server: host a Sunrise (Minecraft Java Edition 26.3) server
+horizon-server: host a Horizon (Minecraft Java Edition 26.3) server
 
-Usage: sunrise-server [--dir DIR] <command>
+Usage: horizon-server [--dir DIR] <command>
 
   init        Set up a server here: the EULA, the world, the port, who may join (asks, or takes flags:
               --eula --world NAME --seed SEED --port N --whitelist/--no-whitelist --player NAME... --op NAME
-              --offline --yes); prepares game files when none are found, or takes --server-jar PATH
-              for an offline prepare or --resources DIR to use an existing preparation.
-              On an existing server, `init --yes` only prepares its managed game files.
+              --offline --yes)
   run         Run the server in the foreground; type console commands, Ctrl-C stops it cleanly. It
               restarts the game if it crashes.
-  start       Run the server in the background, or resume a stopped supervisor (output goes to logs/supervisor.log)
+  start       Run the server in the background (its output goes to logs/supervisor.log)
   stop, restart
   status [--json]
               Up or not, TPS, MSPT, players, RAM and CPU
   cmd COMMAND...
               Run a console command on the running server and print what it answers
-  report [SECONDS] [--no-samples]
-              Record a performance capture for SECONDS (default 60) into reports/profile-<time>Z.hzperf
-              (no player data); prints its path and where to open it
+  report [SECONDS]
+              Record a performance report for SECONDS (default 60): where the ticks' time goes,
+              entities, chunks, network, memory; saved in reports/ (JSON and text, no player data)
   logs [-f] [-n N]
               The last N lines of the log (default 50); -f follows it
   console     Attach to the running server: its log as it happens, TPS, MSPT, players and RAM at the
@@ -38,10 +36,9 @@ Usage: sunrise-server [--dir DIR] <command>
               Zip the world and the settings into backups/ (a running server saves first and stays up)
   backups [--json]
               List the backups
-  restore BACKUP [--dimension ID] [--yes]
+  restore BACKUP [--yes]
               Put a backup's world in place (the current one is kept in backups/); a running
-              server restarts with it. --dimension (like minecraft:the_nether) brings back only
-              that dimension and leaves the rest of the world as it is
+              server restarts with it
   service install|uninstall|print [--system]
               Start the server at boot or login: a systemd unit on Linux (--system: for every user,
               with sudo), a launchd agent on macOS, a task at logon on Windows
@@ -59,19 +56,13 @@ Usage: sunrise-server [--dir DIR] <command>
               a running server takes the difficulty, default game mode and whitelist at once, the rest
               at its next start
   import FILE Write server.toml from a vanilla server.properties
-  engine-command [--json]
-              The game command `run` would start here (program, arguments, folder, environment and
-              the prepared game files), without starting it; exit 3 when those files are missing
-  import-resources DIR
-              Copy game files prepared elsewhere (by the launcher or sunrise-prepare) into place, after
-              checking they are complete and for this Minecraft version; the old copy stays on failure
   op NAME, deop NAME
   whitelist on|off|list, whitelist add|remove NAME
               Who may join (on the running server, or in the files when it is stopped)
   players [--json]
               Who is online, the operators, the whitelist and the bans
   kick NAME [REASON], ban NAME [REASON], pardon NAME, ban-ip ADDRESS|NAME [REASON], pardon-ip ADDRESS
-              Moderate the running server, or edit ban files while it is stopped
+              Moderate the running server (vanilla's commands, as from its console)
 
   --dir DIR   The server folder (default: the current folder)
 
@@ -80,7 +71,7 @@ Settings live in server.toml; the server writes server.properties from it before
 
 ## `server.toml`
 
-Sunrise server settings (docs/server.md). The server writes them into server.properties before every start: edit this file, not that one. Unknown keys are refused. `sunrise-server init` writes this file with these defaults; `sunrise-server config set SECTION.KEY=VALUE` changes it.
+Horizon server settings (docs/server.md). The server writes them into server.properties before every start: edit this file, not that one. Unknown keys are refused. `horizon-server init` writes this file with these defaults; `horizon-server config set SECTION.KEY=VALUE` changes it.
 
 ### `[server]`
 
@@ -95,11 +86,8 @@ Sunrise server settings (docs/server.md). The server writes them into server.pro
 | `enforce_whitelist` | `false` | `enforce-whitelist` | kick online players taken off the whitelist |
 | `view_distance` | `10` | `view-distance` | chunks sent around each player |
 | `simulation_distance` | `10` | `simulation-distance` | chunks around each player where mobs, crops and redstone tick |
-| `max_viewed_loaded_chunks` | `2048` | `sunrise-max-viewed-loaded-chunks` | chunks a mod may keep loaded for one player in another level (0: none; at most 4489, higher values lowered with a warning; an older Sunrise client gets at most 2048) |
-| `max_viewed_ticking_chunks` | `441` | `sunrise-max-viewed-ticking-chunks` | of them, ticking (one player's simulation area at distance 10) |
-| `max_viewed_loaded_chunks_per_level` | `16384` | `sunrise-max-viewed-loaded-chunks-per-level` | the same for all players together, per level |
-| `max_viewed_ticking_chunks_per_level` | `3528` | `sunrise-max-viewed-ticking-chunks-per-level` | ticking, all players together, per level |
-| `admin_feedback_to_ops` | `true` | `sunrise-admin-feedback-to-ops` | operators see each other's commands ([name: ...], vanilla); false: only the log |
+| `max_view_distance` | `0` | `horizon-max-view-distance` | past view_distance, saved chunks only, up to this (never generated; 0: off) |
+| `admin_feedback_to_ops` | `true` | `horizon-admin-feedback-to-ops` | operators see each other's commands ([name: ...], vanilla); false: only the log |
 
 ### `[world]`
 
@@ -119,13 +107,10 @@ Any other server.properties key, spelled as vanilla spells it, for example: spaw
 
 | Key | Default | In `server.properties` | What it does |
 | --- | --- | --- | --- |
-| `path` | `""` |  | the game program; empty: the one installed beside sunrise-server |
+| `path` | `""` |  | the game program; empty: the one installed beside horizon-server |
 | `resources` | `""` |  | the prepared game files; empty: resources/ here, else the usual places |
 | `restart_on_crash` | `true` |  | start the game again when it crashes |
 | `low_memory` | `false` |  | true: no transparent huge pages, ~60 MB less idle for ~1 % more tick time |
-| `parallel_tick` | `false` |  | reserved: parallel phases are currently disabled in this fork |
-| `droppable_clientbound` | `262144` |  | bytes a second of droppable mod payloads (voice) sent to each player; 0 turns them off |
-| `droppable_serverbound` | `16384` |  | the same, accepted from each player |
 
 ### `[backups]`
 
@@ -155,20 +140,6 @@ Any other server.properties key, spelled as vanilla spells it, for example: spaw
 | `token` | `""` |  | its token (16 characters or more); "" a new random one at every start |
 | `allow_public` | `false` |  | true lets bind be any address; the token is then all that guards the server |
 
-### `[transfer]`
-
-A proxy handing players over between servers (docs/server.md). Not vanilla's accepts-transfers (the transfer packet).
-
-| Key | Default | In `server.properties` | What it does |
-| --- | --- | --- | --- |
-| `enabled` | `false` |  | true: take a proxy's player-* requests; refused at start since Velocity forwarding was removed |
-| `expect_seconds` | `10` |  | how long a player the proxy announced is waited for, when it names no time |
-| `max_expect_seconds` | `60` |  | the longest the proxy may ask for |
-| `max_expected` | `64` |  | players waited for at once |
-| `max_freeze_seconds` | `30` |  | the longest a player stays frozen while it is handed over |
-| `max_hold_seconds` | `60` |  | the longest a player arriving from another server is held before it is dropped |
-| `stop_wait_seconds` | `10` |  | a stop with players on waits this long for the proxy to move them out (0 to 60; 0: no wait) |
-
 ### `[discord]`
 
 Post the chat, joins, leaves and deaths to a Discord channel, drawn like the in-game chat (docs/hosting.md)
@@ -181,29 +152,25 @@ Post the chat, joins, leaves and deaths to a Discord channel, drawn like the in-
 
 ## Control API (`/api/v1`)
 
-HTTP and JSON on 127.0.0.1. A running server writes its address and a random token to `.sunrise/api.json`, readable only by its own user; every request sends `Authorization: Bearer <token>` and a `Host` that is that address. Errors answer `{"error": "..."}` with 400, 401, 403, 404, 405 or 409. The web panel uses the same routes with its session.
+HTTP and JSON on 127.0.0.1. A running server writes its address and a random token to `.horizon/api.json`, readable only by its own user; every request sends `Authorization: Bearer <token>` and a `Host` that is that address. Errors answer `{"error": "..."}` with 400, 401, 403, 404, 405 or 409. The web panel uses the same routes with its session.
 
 | Method | Path | Takes | Answers | What it does |
 | --- | --- | --- | --- | --- |
 | `GET` | `/api/v1/status` | nothing | `phase`, `version`, `pid`, `uptime_seconds`, `engine_pid`, `engine_uptime_seconds`, `crashes`, `last_crash`, `sample` (TPS, MSPT, players, RAM, CPU), `update` | How the server does |
 | `GET` | `/api/v1/metrics` | `?since=T` (seconds since 1970) | `{"samples": [...]}`: one a second, the last 10 minutes | The samples taken after T, for graphs |
 | `GET` | `/api/v1/logs` | `?since=N` | `{"next": N, "lines": [...]}` | The log lines after the Nth (the last 2000 are kept) |
-| `GET` | `/api/v1/events` | `?since=N` (or `Last-Event-ID`), `?types=join,leave,kick,chat,death,log,phase` (all by default) | with `Accept: text/event-stream`, server-sent events as they happen (`id`, `event`: the type, `data`: JSON); otherwise `{"next": N, "events": [...]}` | Log lines, the supervisor's phase, and the game's joins, leaves, kicks, chat and deaths (the last 2000 kept) |
+| `GET` | `/api/v1/events` | `?since=N` (or `Last-Event-ID`), `?types=join,leave,kick,chat,chat_filtered,death,log,phase` (all by default) | with `Accept: text/event-stream`, server-sent events as they happen (`id`, `event`: the type, `data`: JSON); otherwise `{"next": N, "events": [...]}` | Log lines, the supervisor's phase, and the game's joins, leaves, kicks, chat, messages the chat filter refused (`chat_filtered`, without their text) and deaths (the last 2000 kept) |
 | `POST` | `/api/v1/command` | `{"line": "<one command>"}` | the lines the command logged | Run a console command on the running game |
 | `POST` | `/api/v1/stop` | nothing | `{"ok": true}` | Stop the game and the supervisor |
-| `POST` | `/api/v1/start` | nothing | `{"ok": true}` | Start the game while keeping the supervisor and API running |
 | `POST` | `/api/v1/restart` | nothing | `{"ok": true}` | Restart the game |
 | `GET` | `/api/v1/backups` | nothing | `{"backups": [{"name", "bytes"}]}` | List the backups |
 | `POST` | `/api/v1/backups` | `{"name": "..."}` (optional) | `{"name": "<file>"}` | Back up now (a running game saves first and stays up) |
 | `DELETE` | `/api/v1/backups` | `?name=<file>` (the full name `backups` lists) | `{"name": "<file>"}` | Delete a backup |
 | `GET` | `/api/v1/backups/download` | `?name=<file>` | the zip | Download a backup |
-| `GET` | `/api/v1/crash-reports` | nothing | `{"reports": [{"name", "bytes"}]}`, newest first (the `.txt` files in `crash-reports/`) | List the game's crash reports |
-| `GET` | `/api/v1/crash-reports/read` | `?name=<file>` (a name `crash-reports` lists) | the report's text (`text/plain`) | Read one crash report |
-| `POST` | `/api/v1/restore` | `{"name": "<backup>", "dimension": "minecraft:the_nether"}` (`dimension` optional) | `{"name": "<backup>", "dimension": "<id>" or null}` | Restart the game with that backup's world, or only one dimension of it (what it replaces is kept in backups/) |
+| `POST` | `/api/v1/restore` | `{"name": "<backup>"}` | `{"name": "<backup>"}` | Restart the game with that backup's world (the current one is kept in backups/) |
 | `POST` | `/api/v1/update` | `{"tag": "...", "timeout": seconds}` (both optional) | `{"ok": true}`; `status` says how it went (`update`) | Restart on that installed release, or download the newest first; goes back if the game isn't up within the timeout |
-| `GET` | `/api/v1/metrics/prometheus` | nothing | the latest sample as Prometheus text: `sunrise_up`, `sunrise_tps`, `sunrise_mspt{stat}`, `sunrise_players_online`, `sunrise_memory_rss_bytes`, `sunrise_loaded_chunks{dimension}` and `sunrise_entities{dimension}` (players and block entities apart)... | Metrics for a monitoring tool to scrape |
-| `GET` | `/api/v1/players` | nothing | `online` (name, uuid, address, ping_ms, dimension, position, op_level), `max_players`, `ops`, `whitelist` (`enabled`, `players`), `bans`, `ip_bans` (with reason, source, created, expires) | Who is online, and vanilla's lists |
-| `GET` | `/api/v1/mods` | nothing | `mods` (id, version) from the running engine's LoadedMods inventory; `provenance` contains `engine` (found, target, base, sunrise, hooks) and `native` (id, version, sha256) from the configured program's native-mods.json. 409 when the runtime inventory is unavailable | The packages loaded by the running server, with build provenance separate |
+| `GET` | `/api/v1/metrics/prometheus` | nothing | the latest sample as Prometheus text: `horizon_up`, `horizon_tps`, `horizon_mspt{stat}`, `horizon_players_online`, `horizon_memory_rss_bytes`... | Metrics for a monitoring tool to scrape |
+| `GET` | `/api/v1/players` | nothing | `online` (name, uuid, address, ping_ms, op_level), `max_players`, `ops`, `whitelist` (`enabled`, `players`), `bans`, `ip_bans` (with reason, source, created, expires) | Who is online, and vanilla's lists |
 | `POST` | `/api/v1/players/kick` | `{"name", "reason"}` (reason optional) | `{"changed": bool, "output": [...]}`: whether the list (or who is online) changed, and the console's lines | Kick an online player |
 | `POST` | `/api/v1/players/ban` | `{"name", "reason"}` (reason optional) | `{"changed": bool, "output": [...]}`: whether the list (or who is online) changed, and the console's lines | Ban a player (kicked if online) |
 | `POST` | `/api/v1/players/pardon` | `{"name"}` | `{"changed": bool, "output": [...]}`: whether the list (or who is online) changed, and the console's lines | Lift a player's ban |

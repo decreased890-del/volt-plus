@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Dev-only NeoForge oracle for Sunrise's mod-port harnesses (docs/modpacks.md).
+"""Dev-only NeoForge oracle for Horizon's mod-port harnesses (docs/modpacks.md).
 
     neoforge_oracle.py export --jars DIR [--deps DIR] [--namespaces a,b] --out FACTS.json
 
 installs a NeoForge server under .local/neoforge-oracle (once), builds the exporter mod in
-mods/sunrise/src/neoforge-oracle, starts the server headless with the given mod jars, and writes every
+mods/horizon/src/neoforge-oracle, starts the server headless with the given mod jars, and writes every
 block, item, recipe and tag of the mods' namespaces (and the vanilla blocks, for templates) to
 FACTS.json. The jars are the user's own; nothing here is shipped or committed.
 """
@@ -20,44 +20,18 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-
 LOCAL = ROOT / '.local' / 'neoforge-oracle'
-SOURCE = ROOT / 'mods' / 'sunrise' / 'src' / 'neoforge-oracle'
+SOURCE = ROOT / 'mods' / 'horizon' / 'src' / 'neoforge-oracle'
 # ATM10 8.x: Minecraft 1.21.1 on NeoForge 21.1.259 (docs/modpacks.md).
-NEOFORGE = os.environ.get('SUNRISE_NEOFORGE', '21.1.259')
+NEOFORGE = os.environ.get('HORIZON_NEOFORGE', '21.1.259')
 MAVEN = 'https://maven.neoforged.net/releases/net/neoforged/neoforge'
-WINDOWS = os.name == 'nt'
-
-
-def args_file(home):
-    """The installer's JVM argument file: `win_args.txt` on Windows (`unix_args.txt` has a `:` classpath
-    separator the JVM rejects there), `unix_args.txt` elsewhere."""
-    name = 'win_args.txt' if WINDOWS else 'unix_args.txt'
-    return home / f'libraries/net/neoforged/neoforge/{NEOFORGE}/{name}'
-
-
-def link(link_path, target):
-    """Makes `link_path` show `target`: a symlink; on Windows, where symlinks need a privilege ordinary users
-    lack (WinError 1314), a junction for a folder and a hard link for a file, a copy when those fail."""
-    link_path, target = Path(link_path), Path(target)
-    if not WINDOWS:
-        link_path.symlink_to(target)
-    elif target.is_dir():
-        made = subprocess.run(['cmd', '/c', 'mklink', '/J', str(link_path), str(target)], capture_output=True)
-        if made.returncode:
-            shutil.copytree(target, link_path)
-    else:
-        try:
-            os.link(target, link_path)
-        except OSError:
-            shutil.copy2(target, link_path)
 
 
 def install():
     """The NeoForge server, installed once per version."""
     home = LOCAL / NEOFORGE
-    if args_file(home).exists():
+    args = home / f'libraries/net/neoforged/neoforge/{NEOFORGE}/unix_args.txt'
+    if args.exists():
         return home
     home.mkdir(parents=True, exist_ok=True)
     installer = LOCAL / f'neoforge-{NEOFORGE}-installer.jar'
@@ -74,8 +48,9 @@ def install():
 def client():
     """The NeoForge client (tools/perf_bench.py --game neoforge), installed once per version: the installer's
     own files, then the vanilla libraries its version inherits, fetched as the launcher does (sha1-checked)."""
+    sys.path.insert(0, str(ROOT / 'tools'))
     import hashlib
-    from tools import lab
+    import lab
     home = LOCAL / f'client-{NEOFORGE}'
     profile = home / 'versions' / f'neoforge-{NEOFORGE}' / f'neoforge-{NEOFORGE}.json'
     if not profile.exists():
@@ -110,10 +85,10 @@ def client():
 def client_command(java, heap, game_dir, natives, assets, jvm=(), game=()):
     """The command the launcher would run for the NeoForge client profile, with no account."""
     home, neo, base, jars = client()
-    from tools import lab
+    import lab
     values = {'library_directory': str(home / 'libraries'), 'classpath_separator': os.pathsep,
               'version_name': f'neoforge-{NEOFORGE}', 'natives_directory': str(natives),
-              'launcher_name': 'sunrise-bench', 'launcher_version': '1'}
+              'launcher_name': 'horizon-bench', 'launcher_version': '1'}
     expand = lambda s: s.replace('${', '{').format(**values)
     command = [str(java), f'-Xmx{heap}']
     for argument in base['arguments']['jvm']:
@@ -135,8 +110,8 @@ def client_command(java, heap, game_dir, natives, assets, jvm=(), game=()):
 
 
 def build_bench(home):
-    """The NeoForge benchmark driver (mods/sunrise/src/neoforge-bench), against the client."""
-    return build(home, ROOT / 'mods/sunrise/src/neoforge-bench', 'sunrise-bench-neoforge.jar', client_classpath(home))
+    """The NeoForge benchmark driver (mods/horizon/src/neoforge-bench), against the client."""
+    return build(home, ROOT / 'mods/horizon/src/neoforge-bench', 'horizon-bench-neoforge.jar', client_classpath(home))
 
 
 def client_classpath(home):
@@ -157,7 +132,7 @@ def classpath(home):
     return os.pathsep.join(map(str, first + rest))
 
 
-def build(home, source=SOURCE, name='sunrise-oracle.jar', cp=None):
+def build(home, source=SOURCE, name='horizon-oracle.jar', cp=None):
     """A dev-only mod jar (by default the exporter), rebuilt when its sources change."""
     out = LOCAL / 'build'
     jar = out / name
@@ -199,17 +174,18 @@ def instance(name, jars, extra=()):
     run = LOCAL / 'runs' / name
     shutil.rmtree(run, ignore_errors=True)
     (run / 'mods').mkdir(parents=True)
-    link(run / 'libraries', home / 'libraries')
+    (run / 'libraries').symlink_to(home / 'libraries')
     (run / 'eula.txt').write_text('eula=true\n')
     (run / 'server.properties').write_text(SERVER_PROPERTIES)
     for jar in [*jars, *extra]:
-        link(run / 'mods' / Path(jar).name, Path(jar).resolve())
+        (run / 'mods' / Path(jar).name).symlink_to(Path(jar).resolve())
     return home, run
 
 
 def start(home, run, props, log_name='server.log', timeout=900):
     """Runs the server to its end; returns (seconds, the log)."""
-    command = ['java', '-Xmx4G', *[f'-D{k}={v}' for k, v in props.items()], f'@{args_file(home)}', 'nogui']
+    args = home / f'libraries/net/neoforged/neoforge/{NEOFORGE}/unix_args.txt'
+    command = ['java', '-Xmx4G', *[f'-D{k}={v}' for k, v in props.items()], f'@{args}', 'nogui']
     began = time.monotonic()
     with (run / log_name).open('w') as log:
         subprocess.run(command, cwd=run, stdin=subprocess.DEVNULL, stdout=log,
@@ -241,7 +217,7 @@ def export(args):
     out = Path(args.out).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     out.unlink(missing_ok=True)
-    seconds, log = start(home, run, {'sunrise.oracle.out': out, 'sunrise.oracle.namespaces': namespaces})
+    seconds, log = start(home, run, {'horizon.oracle.out': out, 'horizon.oracle.namespaces': namespaces})
     if not out.exists():
         tail = '\n'.join(log.splitlines()[-40:])
         sys.exit(f'the oracle wrote nothing; the end of {run / "server.log"}:\n{tail}')

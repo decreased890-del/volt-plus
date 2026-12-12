@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Check #1518: mobs and dropped items go through an End gateway.
 
-Build sunrise-client and sunrise-ctl with the fast profile first, then run:
+Build horizon-client and horizon-ctl with the fast profile first, then run:
   python3 tools/singleplayer_end_cargo_audit.py --case gateway
-Runs singleplayer on its server thread: a cow and a seven-diamond stack stand in a gateway in the End, and both are
+Runs the in-frame singleplayer (and the server-thread one with --mode server):
+a cow and a seven-diamond stack stand in a gateway in the End, and both are
 expected to leave it and land at the gateway's exit, the stack with its seven
 diamonds.
 """
@@ -16,12 +17,8 @@ import subprocess
 import tempfile
 import time
 
-import sys
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from tools.agent_control_e2e import Cli
-from tools import lab
+from agent_control_e2e import Cli
+import lab
 
 
 # The gateway beside the End's spawn platform, where the player waits.
@@ -50,17 +47,19 @@ def numbers(text):
     return [float(v) for v in re.findall(r'-?\d+(?:\.\d+)?', text.split(':', 1)[-1])]
 
 
-def run(bin_dir, resources):
+def run(bin_dir, resources, in_frame):
     with tempfile.TemporaryDirectory(prefix='hz-end-gateway-') as scratch:
         work = Path(scratch)
         env = lab.game_env({k: v for k, v in os.environ.items() if k not in (
-            'SUNRISE_HOME', 'SUNRISE_LAUNCHER_HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME')})
-        home = Path(env['SUNRISE_HOME'])
+            'HORIZON_HOME', 'HORIZON_LAUNCHER_HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME')})
+        home = Path(env['HORIZON_HOME'])
         socket = work / 'game.sock'
-        cli = Cli(bin_dir / 'sunrise-ctl', socket, home, env)
-        args = [str(bin_dir / 'sunrise-client'), '--resources', str(resources),
+        cli = Cli(bin_dir / 'horizon-ctl', socket, home, env)
+        args = [str(bin_dir / 'horizon-client'), '--resources', str(resources),
                 '--world', 'cargo', '--creative', '--seed', '4242', '--offscreen',
                 '--render-distance', '4', '--control', '--control-socket', str(socket)]
+        if in_frame:
+            args.append('--in-frame')
         with (work / 'game.log').open('w') as log:
             process = subprocess.Popen(args, cwd=home, env=env, stdout=log, stderr=log)
             try:
@@ -84,8 +83,8 @@ def run(bin_dir, resources):
                 cli('command', command=(
                     f'execute in minecraft:the_end run setblock {x} {y} {z} minecraft:end_gateway'))
                 cli('command', command=(
-                    f'execute in minecraft:the_end run summon minecraft:cow {x}.5 {y}.5 {z}.5 {{NoAI:1b,Tags:["sunrise_gateway_cow"]}}'))
-                nbt = '{Tags:["sunrise_gateway_item"],Item:{id:"minecraft:diamond",count:' + str(DIAMONDS) + '}}'
+                    f'execute in minecraft:the_end run summon minecraft:cow {x}.5 {y}.5 {z}.5 {{NoAI:1b,Tags:["horizon_gateway_cow"]}}'))
+                nbt = '{Tags:["horizon_gateway_item"],Item:{id:"minecraft:diamond",count:' + str(DIAMONDS) + '}}'
                 cli('command', command=(
                     'execute in minecraft:the_end run summon minecraft:item '
                     + f'{x}.5 {y}.5 {z}.5 ' + nbt))
@@ -99,13 +98,13 @@ def run(bin_dir, resources):
                 cli('command', command=f'execute in minecraft:the_end run tp @s {ex:.1f} 80 {ez:.1f}')
                 for _ in range(60):
                     cli('wait', ticks=20)
-                    cow = data_get(cli, '@e[type=cow,tag=sunrise_gateway_cow,limit=1]', 'Pos')
+                    cow = data_get(cli, '@e[type=cow,tag=horizon_gateway_cow,limit=1]', 'Pos')
                     if 'entity data' in cow:
                         break
                 else:
                     raise AssertionError('the cow never arrived')
-                item = data_get(cli, '@e[type=item,tag=sunrise_gateway_item,limit=1]', 'Pos')
-                count = numbers(data_get(cli, '@e[type=item,tag=sunrise_gateway_item,limit=1]', 'Item.count'))
+                item = data_get(cli, '@e[type=item,tag=horizon_gateway_item,limit=1]', 'Pos')
+                count = numbers(data_get(cli, '@e[type=item,tag=horizon_gateway_item,limit=1]', 'Item.count'))
                 cow_at, item_at = numbers(cow), numbers(item)
                 print(f'cow at {cow_at}, item at {item_at}, count {count}')
                 assert len(cow_at) == 3, f'the cow has no position: {cow_at}'
@@ -130,7 +129,8 @@ def run(bin_dir, resources):
                 if process.poll() is None:
                     process.terminate()
                     process.wait(timeout=30)
-        print('PASS end gateway: the cow and the stack left the gateway with their data')
+        print(f'PASS end gateway: {"in-frame" if in_frame else "server-thread"}, '
+              f'the cow and the stack left the gateway with their data')
 
 
 def main():
@@ -138,8 +138,11 @@ def main():
     parser.add_argument('--case', choices=['gateway'], default='gateway')
     parser.add_argument('--bin-dir', type=Path, default=lab.cargo_target() / 'fast')
     parser.add_argument('--resources', type=Path, default=lab.RESOURCES)
+    parser.add_argument('--mode', choices=['server', 'in-frame', 'both'], default='in-frame')
     args = parser.parse_args()
-    run(args.bin_dir.resolve(), args.resources.resolve())
+    modes = {'server': (False,), 'in-frame': (True,), 'both': (False, True)}
+    for in_frame in modes[args.mode]:
+        run(args.bin_dir.resolve(), args.resources.resolve(), in_frame)
 
 
 if __name__ == '__main__':

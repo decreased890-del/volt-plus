@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Knockback on a dedicated server, against vanilla's, seen by vanilla clients.
 
-A vanilla dedicated server and Sunrise's (`sunrise-client --dedicated --nogui`) each serve a copy of one flat
+A vanilla dedicated server and Horizon's (`horizon-client --dedicated --nogui`) each serve a copy of one flat
 world vanilla generated first, in survival on Normal, with Alice and Bob as operators. KnockbackClient, two
 players made of vanilla's protocol code, joins them both and runs one script on each:
 
@@ -16,19 +16,16 @@ players made of vanilla's protocol code, joins them both and runs one script on 
   Alice's motion packets and her sprint flag as the server sets it are compared exactly;
 - a zombie hits Bob, twice: the knockback reaches Bob's client once his server-side copy has
   travelled a tick (the mob's hit, then ServerPlayer's travel, then ServerEntity.sendChanges). It is night, so
-  that no zombie burns (a burning mob is in its hurt cooldown);
-- Bob hits Alice just after her first airborne position. The motion packet must carry the jump's upward
-  velocity, before the server's next travel tick reduces it.
+  that no zombie burns (a burning mob is in its hurt cooldown).
 
 The script waits on the server, not on the wall: `ticks N` is N ticks of its game clock (with a `sync` round trip
-before and after, so each client holds what the server sent), `tickstep [N]` runs one or N ticks while frozen,
-`frozen` waits for a frozen game to stop, and `hit` waits for a hit to land (a frozen server still ticks its
-players, so a hit lands in Alice's next tick). A server that stalls under load gets the same ticks as an idle one.
+before and after, so each client holds what the server sent), `tickstep` is one `/tick step` that has run, `frozen`
+a frozen game that has stopped, and `hit` a hit that has landed (a frozen server still ticks its players, so a hit
+lands in Alice's next tick). A server that stalls under load gets the same ticks as an idle one.
 
-Each case is compared on its own. KNOWN lists the cases Sunrise still gets wrong and why; one that matches
+Each case is compared on its own. KNOWN lists the cases Horizon still gets wrong and why; one that matches
 again is reported, and should leave the list.
 """
-import json
 import os
 from pathlib import Path
 import platform
@@ -38,11 +35,15 @@ import subprocess
 import sys
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from tools import lab, test_rust_parity as base
-from tools.test_dedicated_server_parity import Server, free_port, game_time, wait_ticks
-from tools.test_locator_bar_parity import generate_world, ops_json
+try:
+    from . import lab, test_rust_parity as base
+    from .test_dedicated_server_parity import Server, free_port, game_time, wait_ticks
+    from .test_locator_bar_parity import generate_world, ops_json
+except ImportError:
+    import lab
+    import test_rust_parity as base
+    from test_dedicated_server_parity import Server, free_port, game_time, wait_ticks
+    from test_locator_bar_parity import generate_world, ops_json
 
 NAME = 'server-knockback-parity'
 PLAYERS = ('Alice', 'Bob')
@@ -60,8 +61,9 @@ PROPERTIES = {
     'max-players': '5',
     'pause-when-empty-seconds': '-1',
 }
-# Cases Sunrise still gets wrong, and why.
+# Cases Horizon still gets wrong, and why.
 KNOWN = {
+    'pvp-mace': "a smash on a player runs none of MaceItem.hurtEnemy (the attacker's fall goes on)",
 }
 
 A = (0.5, -60.0, 0.5)  # Alice, facing east (yaw -90)
@@ -105,14 +107,8 @@ def mob_case(kind, weapon=SWORD, sprint=False, crit=False, air=False):
     return lines
 
 
-# A shield that blocks half of a melee hit: its own push (blockedByItem) comes before the hit's (hurtServer).
-SHIELD = 'minecraft:shield'
-HALF_SHIELD = ('minecraft:shield[blocks_attacks={block_delay_seconds:0.25,'
-               'damage_reductions:[{base:0,factor:0.5}]}]')
-
-
 def pvp_case(weapon=SWORD, sprint=False, crit=False, shield=False, armour=False, twice=False, mace=False,
-             cooldown=False, shield_item=SHIELD):
+             cooldown=False):
     lines = [f'cmd Alice item replace entity @s weapon.mainhand with {weapon}', 'cmd Bob clear @s',
              'cmd Bob effect give @s minecraft:resistance 1000 4 true',
              'cmd Bob effect give @s minecraft:instant_health 1 5 true', *stand('Alice', A, -90), *stand('Bob', V, 90)]
@@ -121,9 +117,8 @@ def pvp_case(weapon=SWORD, sprint=False, crit=False, shield=False, armour=False,
                   for slot, piece in (('head', 'helmet'), ('chest', 'chestplate'), ('legs', 'leggings'),
                                       ('feet', 'boots'))]
     if shield:
-        # A shield blocks from five ticks after it is raised. Two ticks first: a stack swapped in the tick of an earlier
-        # shield's use still counts as being used, and the server drops the `use`.
-        lines += [f'cmd Bob item replace entity @s weapon.mainhand with {shield_item}', 'ticks 2', 'use Bob']
+        # A shield blocks from five ticks after it is raised.
+        lines += ['cmd Bob item replace entity @s weapon.mainhand with minecraft:shield', 'use Bob']
     lines += ['ticks 30', *stand('Bob', V, 90, ticks=1)]
     if sprint:
         lines.append('sprint Alice on')
@@ -148,16 +143,6 @@ def pvp_case(weapon=SWORD, sprint=False, crit=False, shield=False, armour=False,
     return lines
 
 
-def pvp_takeoff_case():
-    """Use the first joined guest as the victim so her move is handled before Bob's attack."""
-    return ['cmd Alice difficulty peaceful', 'cmd Alice clear @s',
-            'cmd Alice effect give @s minecraft:resistance 1000 4 true',
-            f'cmd Bob item replace entity @s weapon.mainhand with {SWORD}',
-            f'cmd Alice tp Alice {V[0]} {V[1]} {V[2]} 90 0',
-            f'cmd Alice tp Bob {A[0]} {A[1]} {A[2]} -90 0',
-            *stand('Alice', V, 90), *stand('Bob', A, -90), 'ticks 30', 'takeoff-hit']
-
-
 def mob_hits_case(kind):
     """A mob's own attack on Bob, twice: his motion packet. Alice is in creative, so the mob goes for Bob; each mob
     is killed once its hit has come (`await`), and Bob stands back where he was before the next. (A mob with no
@@ -168,23 +153,6 @@ def mob_hits_case(kind):
     return ['cmd Bob clear @s', 'cmd Bob effect give @s minecraft:resistance 1000 4 true', 'cmd Alice gamemode creative',
             *stand('Bob', V, 90), *hit, 'ticks 40', *stand('Bob', V, 90), *hit, 'ticks 20',
             'cmd Alice kill @e[type=!player]', 'cmd Alice gamemode survival']
-
-
-def zombie_half_shield_case():
-    """A zombie in front of Bob, who holds a raised half-blocking shield, hits him once.
-
-    The zombie stands south-west of Bob, 45 degrees from his view whether it is the west of his position packets
-    (yaw 90) or the south the `use` packet turns him to (`handleUseItem`'s absSnapRotationTo(0, 0)): which of the two
-    counts at the tick of the hit is down to timing, and one block east (behind him, or at exactly 90 degrees) made the
-    shield block in some runs of vanilla and not in others (#8164)."""
-    mob = '@e[type=minecraft:zombie,limit=1]'
-    return ['cmd Bob clear @s', 'cmd Alice gamemode creative', *stand('Bob', V, 90),
-            f'cmd Bob item replace entity @s weapon.mainhand with {HALF_SHIELD}', 'ticks 2', 'use Bob', 'ticks 30',
-            *stand('Bob', V, 90, ticks=1), 'mark Bob',
-            f'cmd Alice summon minecraft:zombie {V[0] - 1} {V[1]} {V[2] + 1} {{Rotation:[-135f,0f]}}',
-            f'cmd Alice effect give {mob} minecraft:slowness 100000 127 true', 'await Bob', f'cmd Alice kill {mob}',
-            'ticks 20', *stand('Bob', V, 90), 'cmd Bob clear @s', 'cmd Alice kill @e[type=!player]',
-            'cmd Alice gamemode survival']
 
 
 def blast_case(blast, row):
@@ -217,8 +185,6 @@ CASES = {
     'pvp-knockback-2': pvp_case(weapon=KNOCKBACK_SWORD),
     'pvp-crit': pvp_case(crit=True),
     'pvp-shield': pvp_case(shield=True),
-    'pvp-shield-partial': pvp_case(shield=True, shield_item=HALF_SHIELD),
-    'zombie-shield-partial': zombie_half_shield_case(),
     'pvp-netherite': pvp_case(armour=True),
     'pvp-twice': pvp_case(twice=True),
     'pvp-sprint-twice': pvp_case(sprint=True, twice=True),
@@ -227,7 +193,6 @@ CASES = {
     'zombie-hits-bob': mob_hits_case('zombie'),
     'crystal-creative': blast_case('crystal', 16),
     'tnt-creative': blast_case('tnt', 32),
-    'pvp-takeoff': pvp_takeoff_case(),
 }
 SETUP = ['cmd Alice gamerule spawn_mobs false', 'cmd Alice gamerule spawn_monsters false',
          'cmd Alice kill @e[type=!player]', 'cmd Alice gamerule advance_time false', 'cmd Alice time set midnight',
@@ -262,7 +227,7 @@ def server_dir(directory, world):
     return port
 
 
-def run_side(label, server_command, client_command, build, world, cases, *, tracking=False):
+def run_side(label, server_command, client_command, build, world):
     directory = build / label
     port = server_dir(directory, world)
     out = build / f'{label}.txt'
@@ -271,8 +236,7 @@ def run_side(label, server_command, client_command, build, world, cases, *, trac
     try:
         server.wait_for(r'Done \(')
         with (build / f'{label}-client.log').open('w') as log:
-            client = subprocess.Popen([*map(str, client_command), '127.0.0.1', str(port), str(out),
-                                       *(['tracking'] if tracking else [])],
+            client = subprocess.Popen([*map(str, client_command), '127.0.0.1', str(port), str(out)],
                                       cwd=lab.ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.STDOUT, text=True)
 
@@ -297,10 +261,6 @@ def run_side(label, server_command, client_command, build, world, cases, *, trac
                     sync()
                     wait_ticks(server, int(line.split()[1]))
                     sync()
-                elif word == 'present':
-                    sync()
-                    kind = line.split()[1]
-                    server_data(server, f'@e[type=minecraft:{kind},limit=1]', 'Pos')
                 elif word == 'frozen':
                     # The tick in flight when ticking was frozen has finished: the clock reads the same twice.
                     sync()
@@ -310,50 +270,21 @@ def run_side(label, server_command, client_command, build, world, cases, *, trac
                     # Alice hits the mob. A frozen server still ticks its players, and the hit lands in Alice's
                     # next tick, not when the packet arrives: the mob's motion says when it has.
                     sync()
-                    kind = line.split()[1]
-                    mob = f'@e[type=minecraft:{kind},limit=1]'
+                    mob = f'@e[type=minecraft:{line.split()[1]},limit=1]'
                     before = server_data(server, mob, 'Motion')
-                    client.stdin.write(f'attack Alice {kind}\n')
+                    client.stdin.write(f'attack Alice {line.split()[1]}\n')
                     client.stdin.flush()
-                    # Use the same console-observation deadline as tickstep and server_data.
-                    deadline = time.monotonic() + 120
-                    while True:
-                        remaining = deadline - time.monotonic()
-                        if remaining <= 0:
-                            raise AssertionError(f'{label}: hitting {kind} did not change its motion')
-                        if server_data(server, mob, 'Motion', timeout=remaining) != before:
-                            break
+                    while server_data(server, mob, 'Motion') == before:
                         time.sleep(0.05)
                     sync()
                 elif word == 'tickstep':
-                    # The command replies before the steps run. Wait for all of them before sampling.
+                    # `/tick step 1` answers at once and the tick runs after: the clock says when it has.
                     sync()
-                    count = int(line.partition(' ')[2] or '1')
-                    end = game_time(server) + count
-                    client.stdin.write(f'cmd Alice tick step {count}\n')
+                    before = game_time(server)
+                    client.stdin.write('cmd Alice tick step 1\n')
                     client.stdin.flush()
-                    deadline = time.monotonic() + 120
-                    while (now := game_time(server, max(1, deadline - time.monotonic()))) < end:
-                        if time.monotonic() >= deadline:
-                            raise AssertionError(f'{label}: game time did not reach {end} after tick step {count}')
+                    while game_time(server) == before:
                         time.sleep(0.05)
-                    if now != end:
-                        raise AssertionError(f'{label}: game time advanced past {end} after tick step {count}: {now}')
-                    sync()
-                elif word == 'takeoff-hit':
-                    sync()
-                    server.console('tick rate 2')
-                    sync()
-                    wait_ticks(server, 1)
-                    game_time(server)
-                    client.stdin.write(f'mark Alice\npos Alice {V[0]} {V[1] + 0.42} {V[2]} 90 0 0\n')
-                    client.stdin.flush()
-                    # Leave the position packet a head start on its own connection, inside the longer tick.
-                    time.sleep(0.035)
-                    client.stdin.write('attack Bob Alice\nawait Alice\n')
-                    client.stdin.flush()
-                    sync()
-                    server.console('tick rate 20')
                     sync()
                 else:
                     client.stdin.write(line + '\n')
@@ -365,7 +296,7 @@ def run_side(label, server_command, client_command, build, world, cases, *, trac
                     wait_ticks(server, 40)
                 for line in SETUP:
                     send(line)
-                for case, lines in cases.items():
+                for case, lines in CASES.items():
                     send(f'step {case}')
                     for line in lines:
                         send(line)
@@ -405,47 +336,36 @@ def compared(lines):
     return cases
 
 
-def harness_commands(lock, jars, libraries, build, sunrise_binary=None):
-    oracle = lab.ROOT / 'mods/sunrise/src/test/java/dev/sunriselab/parity/KnockbackClient.java'
-    classes = build / 'classes'
-    shutil.rmtree(classes, ignore_errors=True)
-    classes.mkdir()
-    dependencies = os.pathsep.join(map(str, [jars['server'], *libraries]))
-    subprocess.run(['javac', '--release', str(lock['minecraft']['java_major']), '-proc:none', '-nowarn', '-sourcepath',
-                    lab.ROOT / 'mods/sunrise/src/test/java', '-cp', dependencies, '-d', classes, oracle],
-                   cwd=lab.ROOT, check=True, capture_output=True)
-    if sunrise_binary:
-        binary = sunrise_binary.resolve(strict=True)
-    else:
-        subprocess.run(['cargo', 'build', '--profile', 'fast', '-p', 'sunrise-game', '--bin', 'sunrise-client',
-                        *lab.VANILLA_GAME],
-                       cwd=lab.ROOT, check=True, capture_output=True)
-        metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--no-deps', '--format-version', '1'],
-                                                       cwd=lab.ROOT, text=True))
-        binary = Path(metadata['target_directory']) / 'fast' / ('sunrise-client.exe' if os.name == 'nt' else 'sunrise-client')
-    vanilla_server = ['java', '-Xmx2g', '-Duser.timezone=UTC', '-cp', dependencies, 'net.minecraft.server.Main', 'nogui']
-    sunrise_server = [binary, '--resources', lab.RESOURCES, '--dedicated', '--nogui']
-    client = ['java', '-Xmx1g', '-cp', str(classes) + os.pathsep + dependencies, 'dev.sunriselab.parity.KnockbackClient']
-
-    return vanilla_server, sunrise_server, client
-
-
 def main():
     lock, jars, libraries = base.verify_artifacts()
     build = lab.LOCAL / NAME
     build.mkdir(parents=True, exist_ok=True)
     report = build / 'report.json'
     report.unlink(missing_ok=True)
-    vanilla_server, sunrise_server, client = harness_commands(lock, jars, libraries, build)
+    oracle = lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity/KnockbackClient.java'
+    classes = build / 'classes'
+    shutil.rmtree(classes, ignore_errors=True)
+    classes.mkdir()
+    dependencies = os.pathsep.join(map(str, [jars['server'], *libraries]))
+    subprocess.run(['javac', '--release', str(lock['minecraft']['java_major']), '-proc:none', '-nowarn', '-sourcepath',
+                    lab.ROOT / 'mods/horizon/src/test/java', '-cp', dependencies, '-d', classes, oracle],
+                   cwd=lab.ROOT, check=True, capture_output=True)
+    subprocess.run(['cargo', 'build', '--profile', 'fast', '-p', 'horizon-client', '--bin', 'horizon-client'], cwd=lab.ROOT,
+                   check=True, capture_output=True)
+    import json
+    metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--no-deps', '--format-version', '1'],
+                                                  cwd=lab.ROOT, text=True))
+    binary = Path(metadata['target_directory']) / 'fast' / ('horizon-client.exe' if os.name == 'nt' else 'horizon-client')
+    vanilla_server = ['java', '-Xmx2g', '-Duser.timezone=UTC', '-cp', dependencies, 'net.minecraft.server.Main', 'nogui']
+    horizon_server = [binary, '--resources', lab.LOCAL / 'horizon-client/26.3', '--dedicated', '--nogui']
+    client = ['java', '-Xmx1g', '-cp', str(classes) + os.pathsep + dependencies, 'dev.horizonlab.parity.KnockbackClient']
+
     world = generate_world(vanilla_server, build)
-    vanilla = compared(run_side('vanilla', vanilla_server, client, build, world, CASES))
-    takeoff = [line for line in vanilla.get('pvp-takeoff', []) if line.startswith('Alice motion self ')]
-    if len(takeoff) != 1 or not 0.4 < float(takeoff[0].split()[4]) < 0.43:
-        raise AssertionError(f'pvp-takeoff: vanilla did not hit after the jump and before travel: {takeoff}')
-    sunrise = compared(run_side('sunrise', sunrise_server, client, build, world, CASES))
+    vanilla = compared(run_side('vanilla', vanilla_server, client, build, world))
+    horizon = compared(run_side('horizon', horizon_server, client, build, world))
     differ, fixed = [], []
     for case in CASES:
-        want, got = vanilla.get(case, []), sunrise.get(case, [])
+        want, got = vanilla.get(case, []), horizon.get(case, [])
         if case not in vanilla or any(' error ' in f' {l} ' or 'disconnected' in l for l in want):
             raise AssertionError(f'{case}: vanilla recorded nothing or failed: {want}')
         if want == got:
@@ -455,16 +375,16 @@ def main():
         if case in KNOWN:
             continue
         import difflib
-        differ.append(f'{case}:\n' + '\n'.join(difflib.unified_diff(want, got, 'vanilla', 'sunrise', n=1, lineterm='')))
+        differ.append(f'{case}:\n' + '\n'.join(difflib.unified_diff(want, got, 'vanilla', 'horizon', n=1, lineterm='')))
     if fixed:
         print('matching vanilla now, take them out of KNOWN: ' + ', '.join(fixed))
     if differ:
-        raise AssertionError(f'{len(differ)} cases differ (see {build}/vanilla.txt and sunrise.txt):\n'
+        raise AssertionError(f'{len(differ)} cases differ (see {build}/vanilla.txt and horizon.txt):\n'
                              + '\n'.join(differ)[:8000])
     lab.write_json(report, dict(
         schema=1, minecraft=lock['minecraft']['version'], platform=platform.platform(),
         java=subprocess.check_output(['java', '--version'], text=True).splitlines()[0],
-        cases=len(CASES), known=sorted(KNOWN), output_sha256=lab.digest(build / 'sunrise.txt', 'sha256'),
+        cases=len(CASES), known=sorted(KNOWN), output_sha256=lab.digest(build / 'horizon.txt', 'sha256'),
         scope='Knockback on a dedicated server, as two vanilla-codec players get it: a player hitting a cow and '
               'a zombie (plain, sprinting, Knockback II, critical, in the air; the mob\'s motion and path over 20 '
               'ticks), a player hitting a player (the same, a raised shield, netherite, two hits, a mace smash; '

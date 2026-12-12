@@ -2,19 +2,15 @@
 """Compare Creative mining eligibility for every item and tool overrides."""
 import json
 
-import sys
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from tools import lab, oracle_harness as harness
+try:
+    from . import lab, oracle_harness as harness
+except ImportError:
+    import lab, oracle_harness as harness
 
 
 def make_input(build):
-    text = (lab.RESOURCES / 'items.json').read_text()
-    # The oracle reads the same item defaults beside its input, whatever the pinned version.
-    (build / 'items.json').write_text(text)
-    items = json.loads(text)
+    resources = lab.LOCAL / 'horizon-client' / '26.3'
+    items = json.loads((resources / 'items.json').read_text())
     rows = [dict(item=item, creative=creative, count=count, tool=tool)
             for item in sorted(items)
             for creative in (False, True)
@@ -32,7 +28,7 @@ def main():
         'Item.canDestroyBlock with each vanilla item, empty stacks, Survival/Creative '
         'abilities, and explicit/implicit tool overrides. Block destruction and network '
         'prediction call this predicate; end-to-end packet handling is not covered here.',
-        sources=[lab.ROOT / 'crates/sunrise-items/src/items.rs'])
+        sources=[lab.ROOT / 'crates/horizon-items/src/items.rs'])
 
 
 if __name__ == '__main__':

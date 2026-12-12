@@ -29,17 +29,13 @@ mod command;
 pub mod conv;
 mod descriptor;
 mod device;
-pub mod disk_cache;
 mod drm;
 mod instance;
-mod relaxed;
 mod sampler;
 mod semaphore_list;
 mod swapchain;
 
 pub use adapter::PhysicalDeviceFeatures;
-// Starling's custom GPU driver (Android): the setter lives in `instance`.
-pub use instance::set_custom_get_instance_proc_addr;
 
 use alloc::{boxed::Box, ffi::CString, sync::Arc, vec::Vec};
 use core::{borrow::Borrow, ffi::CStr, fmt, marker::PhantomData, mem, num::NonZeroU32};
@@ -410,8 +406,6 @@ struct PrivateCapabilities {
     /// [`VK_KHR_shader_float16_int8`]: https://registry.khronos.org/vulkan/specs/latest/man/html/VK_KHR_shader_float16_int8.html
     /// [see spec]: https://registry.khronos.org/vulkan/specs/latest/man/html/VkPhysicalDeviceShaderFloat16Int8Features.html#extension-features-shaderInt8
     shader_int8: bool,
-    /// Starling: a pipeline can shade coarser (`SUNRISE_PACK_VRS`, `#vrs2x2` in its label).
-    pipeline_fragment_shading_rate: bool,
 
     /// This is done to panic before undefined behavior, and is imperfect.
     /// Basically, to allow implementations to emulate mv using instancing, if you
@@ -537,10 +531,6 @@ struct DeviceShared {
 
     empty_descriptor_set_layout: vk::DescriptorSetLayout,
 
-    /// Sunrise: the cache a pipeline made without one of its own goes through, kept on disk
-    /// between runs ([`disk_cache`]); null when the application named no file for it.
-    fallback_pipeline_cache: vk::PipelineCache,
-
     // The `drop_guard` field must be the last field of this struct so it is dropped last.
     // Do not add new fields after it.
     drop_guard: Option<crate::DropGuard>,
@@ -555,12 +545,6 @@ impl Drop for DeviceShared {
             self.raw
                 .destroy_descriptor_set_layout(self.empty_descriptor_set_layout, None)
         };
-        if self.fallback_pipeline_cache != vk::PipelineCache::null() {
-            unsafe {
-                self.raw
-                    .destroy_pipeline_cache(self.fallback_pipeline_cache, None)
-            };
-        }
         if self.drop_guard.is_none() {
             unsafe { self.raw.destroy_device(None) };
         }

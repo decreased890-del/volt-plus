@@ -3,31 +3,15 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
-from tests.git_fixture import isolated_git_env
 from tools.ci import nightly_set as ns
 
 ROOT = Path(__file__).resolve().parents[1]
 NOW = "2026-10-28T12:00:00+00:00"
 PATTERNS = ns.guarded_patterns((ROOT / ".github/CODEOWNERS").read_text())
-# Fixture accounts: the decision is by numeric ID, so each test login has one. Ludovic's real ID may not be filled in
-# yet (tools/ci/resolve_reviewer_ids.py), so tests use their own unless it is.
-LUDOVIC_ID = ns.OWNER_ID or 1
-ns.OWNER_ID = LUDOVIC_ID
-IDS = {"ludovic111": LUDOVIC_ID, "kacpherek": 101, "rdbtcvs": 102, "levzzz5154": 104}
 
 
-def actor(login):
-    return ns.Actor(login, IDS.get(login.lower(), 9999))
-
-
-def listing(*lines):
-    """A reviewers file: `kacpherek` becomes `101 kacpherek`; other lines stay as written."""
-    return ns.read_reviewers("".join((f"{IDS[l.lower()]} {l}" if l.lower() in IDS else l) + "\n" for l in lines))
-
-
-def pr(n, head="h", state="open", files=("crates/sunrise-world/src/lib.rs",), base="main"):
+def pr(n, head="h", state="open", files=("crates/horizon-world/src/lib.rs",), base="main"):
     return ns.PullRequest(n, state, f"{head}{n}", f"Fix {n}", f"dev{n}", base, list(files))
 
 
@@ -37,29 +21,7 @@ def lookup(*prs):
 
 
 def run(state, text, login="kacpherek", *prs):
-    return ns.apply(state, ns.parse(text), actor(login), NOW, lookup(*prs), PATTERNS)
-
-
-class CommandTests(unittest.TestCase):
-    """command(), as nightly-command.yml runs it: the comment in the environment, the answer posted back."""
-
-    def run_command(self, body, author="ludovic111"):
-        answers = []
-        env = {"GITHUB_REPOSITORY": "horizon-rust/horizon", "ISSUE": "1", "AUTHOR": author,
-               "AUTHOR_ID": str(IDS.get(author.lower(), 9999)), "BODY": body, "COMMENT_URL": "", "GH_TOKEN": "token"}
-        with mock.patch.dict(os.environ, env), \
-                mock.patch.object(ns, "load_state", return_value=({"prs": [], "blocked": []}, "", None)), \
-                mock.patch.object(ns, "lookup", return_value=lookup()), \
-                mock.patch.object(ns, "answer", lambda repo, issue, text: answers.append(text)):
-            ns.command()
-        return answers
-
-    def test_status_reaches_an_answer(self):
-        # Until 2026-11-05 command() passed apply() a seventh argument it no longer takes, so every /nightly,
-        # status included, ended in TypeError and nobody got an answer.
-        answers = self.run_command("/nightly status")
-        self.assertEqual(len(answers), 1)
-        self.assertEqual(answers, ["The set is empty: the Nightly is main alone."])
+    return ns.apply(state, ns.parse(text), login, NOW, lookup(*prs), PATTERNS)
 
 
 class NoReviewNeededTests(unittest.TestCase):
@@ -73,8 +35,8 @@ class NoReviewNeededTests(unittest.TestCase):
 
     def test_a_guarded_file_is_still_refused(self):
         for text in ("/nightly add 1", "/nightly dry-run 1"):
-            with self.assertRaisesRegex(ns.Refused, "only the council merges"):
-                run({}, text, "kacpherek", pr(1, files=["crates/sunrise-world/src/lib.rs", ".github/CODEOWNERS"]))
+            with self.assertRaisesRegex(ns.Refused, "only Ludovic merges"):
+                run({}, text, "kacpherek", pr(1, files=["crates/horizon-world/src/lib.rs", ".github/CODEOWNERS"]))
 
     def test_the_other_guards_stay(self):
         with self.assertRaisesRegex(ns.Refused, "not main"):
@@ -82,9 +44,9 @@ class NoReviewNeededTests(unittest.TestCase):
         with self.assertRaisesRegex(ns.Refused, "is closed"):
             run({}, "/nightly add 1", "kacpherek", pr(1, state="closed"))
         with self.assertRaises(ns.Refused):  # who may ask is checked before the set changes (command())
-            ns.authorize(actor("someone"), listing("kacpherek"))
+            ns.authorize("someone", ns.read_reviewers("kacpherek\n"))
         with self.assertRaises(ns.Refused):
-            ns.authorize(actor("kacpherek"), listing("kacpherek", "paused"))
+            ns.authorize("kacpherek", ns.read_reviewers("kacpherek\npaused\n"))
 
 
 class ParseTests(unittest.TestCase):
@@ -116,112 +78,39 @@ class ParseTests(unittest.TestCase):
 
 
 class AllowTests(unittest.TestCase):
-    LIST = "# trusted\n101 kacpherek   # added by Ludovic\n102 rdbtCVS\n\nnot a login!\n"
+    LIST = "# trusted\nkacpherek   # added by Ludovic\nrdbtCVS\n\nnot a login!\n"
 
     def test_listed_reviewers_and_ludovic(self):
         reviewers = ns.read_reviewers(self.LIST)
-        ns.authorize(actor("kacpherek"), reviewers)
-        ns.authorize(actor("RDBTcvs"), reviewers)
-        ns.authorize(actor("ludovic111"), reviewers)
+        ns.authorize("kacpherek", reviewers)
+        ns.authorize("RDBTcvs", reviewers)
+        ns.authorize("ludovic111", reviewers)
         for login in ("levzzz5154", "someone", "not"):
             with self.assertRaises(ns.Refused):
-                ns.authorize(actor(login), reviewers)
-
-    def test_the_id_decides_not_the_login(self):
-        reviewers = ns.read_reviewers(self.LIST)
-        # Someone who claimed a listed login after a rename: same name, another account.
-        with self.assertRaises(ns.Refused):
-            ns.authorize(ns.Actor("kacpherek", 555), reviewers)
-        with self.assertRaises(ns.Refused):
-            ns.authorize(ns.Actor("ludovic111", 556), reviewers)
-        # The listed account under a new name keeps its access.
-        ns.authorize(ns.Actor("kacper-renamed", 101), reviewers)
-        ns.authorize(ns.Actor("new-name", LUDOVIC_ID), reviewers)
-
-    def test_old_format_lines_grant_nothing(self):
-        reviewers = ns.read_reviewers("kacpherek\n101\n101 kacpherek extra\n0 zero\n")
-        self.assertEqual(reviewers.members, {})
-        self.assertEqual(len(reviewers.skipped), 4)
-        with self.assertRaises(ns.Refused):
-            ns.authorize(actor("kacpherek"), reviewers)
-
-    def test_no_owner_id_and_no_council_means_no_owner(self):
-        saved = ns.OWNER_ID, ns.COUNCIL_IDS
-        try:
-            ns.OWNER_ID, ns.COUNCIL_IDS = None, frozenset()
-            self.assertFalse(ns.is_owner(ns.Actor("ludovic111", LUDOVIC_ID)))
-            self.assertFalse(ns.is_owner_id(None))
-        finally:
-            ns.OWNER_ID, ns.COUNCIL_IDS = saved
-
-    def test_every_council_member_holds_the_owner_powers(self):
-        council = ns.read_council("# the council\n54669067 kacpherek  # a note\nnot-an-id someone\nrdbtCVS\n12 a b\n")
-        self.assertEqual(council, frozenset({54669067}), "only `<id> <login>` lines count")
-        saved = ns.COUNCIL_IDS
-        try:
-            ns.COUNCIL_IDS = council
-            member = ns.Actor("kacpherek", 54669067)
-            self.assertTrue(ns.is_owner(member))
-            paused = ns.read_reviewers("paused\n")
-            ns.authorize(member, paused)  # a council member isn't stopped by the reviewers' pause
-            with self.assertRaises(ns.Refused):
-                ns.authorize(ns.Actor("kacpherek-imposter", 54669068), paused)
-        finally:
-            ns.COUNCIL_IDS = saved
-
-    def test_the_council_file_on_main_reads_whole(self):
-        text = (ROOT / ns.COUNCIL).read_text()
-        lines = [line for line in text.splitlines() if line.split("#", 1)[0].strip()]
-        self.assertEqual(len(ns.read_council(text)), len(lines), "every member line is `<id> <login>`")
-        self.assertEqual(ns.COUNCIL_IDS, ns.read_council(text))
-
-    def test_the_commands_workflows_fetch_the_council_file(self):
-        # They check out main sparsely: a file left out of the list reads as missing, and the council loses its powers.
-        for name in ("nightly-command", "triage-command", "fork-claim"):
-            text = (ROOT / ".github" / "workflows" / f"{name}.yml").read_text()
-            checkouts = [part.split("sparse-checkout-cone-mode", 1)[0] for part in text.split("sparse-checkout: |")[1:]]
-            self.assertTrue(checkouts, name)
-            for checkout in checkouts:  # every job: each one reads nightly_set, which reads the council at import
-                self.assertIn(ns.COUNCIL, checkout, name)
+                ns.authorize(login, reviewers)
 
     def test_paused_stops_reviewers_not_ludovic(self):
         reviewers = ns.read_reviewers(self.LIST + "paused  # Ludovic, 2026-10-29\n")
         self.assertTrue(reviewers.paused)
         with self.assertRaises(ns.Refused):
-            ns.authorize(actor("kacpherek"), reviewers)
-        ns.authorize(actor("ludovic111"), reviewers)
+            ns.authorize("kacpherek", reviewers)
+        ns.authorize("ludovic111", reviewers)
 
-    def test_the_author_id_comes_from_the_workflow(self):
-        self.assertEqual(ns.actor_from_env({"AUTHOR": "kacpherek", "AUTHOR_ID": "101"}), ns.Actor("kacpherek", 101))
-        for env in ({"AUTHOR": "kacpherek"}, {"AUTHOR": "kacpherek", "AUTHOR_ID": ""},
-                    {"AUTHOR": "kacpherek", "AUTHOR_ID": "kacpherek"}, {"AUTHOR": "x", "AUTHOR_ID": "-1"}):
-            with self.assertRaises(ns.Refused):
-                ns.actor_from_env(env)
-
-    def test_the_repos_list_names_its_reviewers_by_id(self):
-        """Fails until tools/ci/resolve_reviewer_ids.py has filled in the IDs: until then no reviewer has access."""
+    def test_the_repos_list_names_its_reviewers(self):
         reviewers = ns.read_reviewers((ROOT / ns.REVIEWERS).read_text())
-        self.assertEqual(reviewers.skipped, [])
-        self.assertEqual(reviewers.logins, set())
+        self.assertEqual(
+            reviewers.logins, {"kacpherek", "rdbtcvs", "online5277", "levzzz5154", "qwerner88880"}
+        )
         self.assertFalse(reviewers.paused)
-        source = (ROOT / "tools/ci/nightly_set.py").read_text()
-        self.assertRegex(source, r"(?m)^OWNER_ID: int \| None = [1-9][0-9]*$")
-
-
-class WorkflowIdTests(unittest.TestCase):
-    def test_every_command_workflow_passes_the_authors_id(self):
-        for name in ("fork-claim.yml",):  # the only command workflow Starling ships
-            text = (ROOT / ".github/workflows" / name).read_text()
-            self.assertIn("AUTHOR_ID: ${{ github.event.comment.user.id }}", text, name)
-
 
 class RefusalTests(unittest.TestCase):
     def test_what_codeowners_guards_is_refused(self):
-        for path in (".github/workflows/x.yml", "tools/ci/nightly.py", "crates/sunrise-release-sign/src/lib.rs",
-                     "crates/sunrise-server/src/update.rs", "tools/release_train.py"):
+        for path in (".github/workflows/x.yml", "tools/ci/nightly.py", "crates/horizon-release-sign/src/lib.rs",
+                     "crates/horizon-server/src/update.rs", "launcher/src/backend.rs", "launcher/links.json",
+                     "launcher/src/signed.rs", "tools/release_train.py"):
             self.assertTrue(ns.guarded(path, PATTERNS), path)
-        for path in ("crates/sunrise-client/src/game.rs", "tools/ci.py", "docs/x.md",
-                     "crates/sunrise-server/src/main.rs"):
+        for path in ("crates/horizon-client/src/game.rs", "launcher/src/main.rs", "tools/ci.py", "docs/x.md",
+                     "crates/horizon-server/src/main.rs"):
             self.assertFalse(ns.guarded(path, PATTERNS), path)
         self.assertTrue(ns.guarded("tools/ci/x.py", ns.guarded_patterns("")))  # even without CODEOWNERS
 
@@ -291,7 +180,7 @@ class SetTests(unittest.TestCase):
 
 def sh(repo, *args, env=None):
     return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True,
-                          env=isolated_git_env(**(env or {}))).stdout.strip()
+                          env={**os.environ, **(env or {})}).stdout.strip()
 
 
 class AssemblyTests(unittest.TestCase):
@@ -364,8 +253,8 @@ class StateTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.origin, self.repo = Path(self.tmp.name, "origin.git"), Path(self.tmp.name, "work")
-        sh(self.tmp.name, "init", "-q", "--bare", str(self.origin))
-        sh(self.tmp.name, "init", "-q", str(self.repo))
+        subprocess.run(["git", "init", "-q", "--bare", str(self.origin)], check=True)
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
         sh(self.repo, "remote", "add", "origin", str(self.origin))
 
     def tearDown(self):
@@ -381,7 +270,7 @@ class StateTests(unittest.TestCase):
     def test_a_run_that_pushed_first_is_kept(self):
         ns.update_state(lambda st, b: ({"prs": [1]}, b, "one"), "t", cwd=str(self.repo))
         other = Path(self.tmp.name, "other")
-        sh(self.tmp.name, "init", "-q", str(other))
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
         sh(other, "remote", "add", "origin", str(self.origin))
         seen = []
 

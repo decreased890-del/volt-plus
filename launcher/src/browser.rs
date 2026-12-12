@@ -1,30 +1,42 @@
 //! The mod browser's sources: search Modrinth (CurseForge support is coming soon) for what
-//! Sunrise loads, say how well each result runs, and download a file only after its checksum
+//! Horizon loads, say how well each result runs, and download a file only after its checksum
 //! matches (docs/mod-browser.md).
 //!
-//! Offered: Java mods (Fabric, NeoForge, Forge), whose content Sunrise ports and whose jar is
+//! Offered: Java mods (Fabric, NeoForge, Forge), whose content Horizon ports and whose jar is
 //! checked before install ([`java`]), modpacks (imported and ported), resource packs
 //! (`resourcepacks/`) and data packs (into a world, [`installed::install_datapack`]). Java code
-//! itself doesn't run in Sunrise (docs/modding/src/how-to/content-mods.md).
+//! itself doesn't run in Horizon (docs/mods.md).
+#[path = "browser/curseforge.rs"]
 pub mod curseforge;
+#[path = "browser/details.rs"]
 pub mod details;
+#[path = "browser/download.rs"]
 pub mod download;
-pub mod sunrise;
+#[path = "browser/horizon.rs"]
+pub mod horizon;
+#[path = "browser/images.rs"]
 pub mod images;
+#[path = "browser/installed.rs"]
 pub mod installed;
+#[path = "browser/java.rs"]
 pub mod java;
+#[cfg(not(target_os = "android"))]
+#[path = "browser/java_instance.rs"]
 pub mod java_instance;
+#[path = "browser/lock.rs"]
+pub mod lock;
+#[path = "browser/modrinth.rs"]
 pub mod modrinth;
 
-pub use sunrise_mod_package::install_lock::{lock_home, try_lock_home, HomeLockGuard};
+pub use lock::{lock_home, try_lock_home, HomeLockGuard};
 
 use serde::{Deserialize, Serialize};
 
-/// The Minecraft version Sunrise plays: the pinned version, so a port's regenerated
-/// `crates/sunrise-core/src/version.rs` moves it with everything else (docs/version-ports.md).
-pub const GAME: &str = sunrise_platform::version::VERSION_ID;
+/// The Minecraft version Horizon plays: the pinned version, so a port's regenerated
+/// `crates/horizon-core/src/version.rs` moves it with everything else (docs/version-ports.md).
+pub const GAME: &str = "26.3";
 
-/// What a project is, as far as Sunrise is concerned.
+/// What a project is, as far as Horizon is concerned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
@@ -32,7 +44,7 @@ pub enum Kind {
     Modpack,
     /// A Java mod: its content is ported ([`java`]).
     Mod,
-    /// One of Sunrise's own shader packs (`.sshader`, docs/shaders.md), from Sunrise's registry
+    /// One of Horizon's own shader packs (`.hshader`, docs/shaders.md), from Horizon's registry
     /// only.
     Shader,
     /// A data pack: it goes into one world's `datapacks/` (`crate::datapacks`).
@@ -75,8 +87,8 @@ impl Kind {
 pub enum SourceId {
     Modrinth,
     CurseForge,
-    /// Sunrise's own registry of reviewed mods, modpacks and resource packs ([`sunrise`]).
-    Sunrise,
+    /// Horizon's own registry of reviewed mods, modpacks and resource packs ([`horizon`]).
+    Horizon,
 }
 
 impl SourceId {
@@ -84,29 +96,29 @@ impl SourceId {
         match self {
             SourceId::Modrinth => "Modrinth",
             SourceId::CurseForge => "CurseForge",
-            SourceId::Sunrise => "Sunrise",
+            SourceId::Horizon => "Horizon",
         }
     }
 
     /// The source a list names after the author ("from {source}") for project `id`: Modrinth and
-    /// CurseForge always, Sunrise's registry only for Sunrise's own projects
-    /// ([`sunrise::official`]), so a contributor's project reads "by <author>" alone.
+    /// CurseForge always, Horizon's registry only for Horizon's own projects
+    /// ([`horizon::official`]), so a contributor's project reads "by <author>" alone.
     pub fn shown_for(self, id: &str) -> Option<&'static str> {
         match self {
-            SourceId::Sunrise if !sunrise::is_official(id) => None,
+            SourceId::Horizon if !horizon::is_official(id) => None,
             _ => Some(self.label()),
         }
     }
 }
 
-/// How well a project runs in Sunrise.
+/// How well a project runs in Horizon.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Support {
-    /// Made for the version Sunrise plays, and Sunrise reads everything it uses.
+    /// Made for the version Horizon plays, and Horizon reads everything it uses.
     Works,
     /// It loads, with the limit said.
     Partial(String),
-    /// It can't run in Sunrise: never offered for install.
+    /// It can't run in Horizon: never offered for install.
     No(String),
 }
 
@@ -158,6 +170,10 @@ impl Project {
 
     /// The project as a data pack, for a search of data packs or an install into a world;
     /// its page is Modrinth's data pack page.
+    pub fn into_datapack(self) -> Project {
+        self.as_datapack()
+    }
+
     pub fn as_datapack(self) -> Project {
         Project {
             page: match self.source {
@@ -177,7 +193,7 @@ pub struct FileRef {
     pub name: String,
     pub size: u64,
     pub sha512: Option<String>,
-    /// What Sunrise's registry lists.
+    /// What Horizon's registry lists.
     pub sha256: Option<String>,
     pub sha1: Option<String>,
     pub primary: bool,
@@ -278,15 +294,15 @@ pub trait Source: Send + Sync {
 
 /// What the launcher says wherever CurseForge would be.
 pub const CURSEFORGE_SOON: &str = "CurseForge support is coming soon.";
-/// What another source answers for shader packs: Sunrise's own are on its registry only.
-pub const SHADERS_ON_SUNRISE: &str =
-    "Sunrise's shader packs are on Sunrise's registry: pick Sunrise.";
+/// What another source answers for shader packs: Horizon's own are on its registry only.
+pub const SHADERS_ON_HORIZON: &str =
+    "Horizon's shader packs are on Horizon's registry: pick Horizon.";
 
-/// The sources this launcher uses: Modrinth and Sunrise's registry. CurseForge support is coming
+/// The sources this launcher uses: Modrinth and Horizon's registry. CurseForge support is coming
 /// soon: its API needs a paid key, so no search or install goes to it; `curseforge` is kept for
 /// then.
 pub fn sources() -> Vec<Box<dyn Source>> {
-    vec![Box::new(modrinth::Modrinth), Box::new(sunrise::Registry)]
+    vec![Box::new(modrinth::Modrinth), Box::new(horizon::Registry)]
 }
 
 /// The source of that id, when this launcher can use it.
@@ -294,14 +310,14 @@ pub fn source(id: SourceId) -> Option<Box<dyn Source>> {
     sources().into_iter().find(|s| s.id() == id)
 }
 
-/// How well a project of `kind` made for `game_versions` and `loaders` runs in Sunrise.
+/// How well a project of `kind` made for `game_versions` and `loaders` runs in Horizon.
 pub fn support(kind: Kind, game_versions: &[String], loaders: &[String]) -> Support {
-    if loaders.iter().any(|l| l == sunrise::LOADER) {
-        // Made for Sunrise and reviewed: it runs when it is for the version Sunrise plays.
+    if loaders.iter().any(|l| l == horizon::LOADER) {
+        // Made for Horizon and reviewed: it runs when it is for the version Horizon plays.
         return match newest_release(game_versions)
             .filter(|_| !game_versions.iter().any(|v| v == GAME))
         {
-            Some(other) => Support::No(format!("Made for Sunrise on {other}.")),
+            Some(other) => Support::No(format!("Made for Horizon on {other}.")),
             None => Support::Works,
         };
     }
@@ -319,9 +335,9 @@ pub fn support(kind: Kind, game_versions: &[String], loaders: &[String]) -> Supp
             }
         }
         Kind::Modpack => {
-            Support::Partial("Sunrise runs the mods it can port, from your own downloads.".into())
+            Support::Partial("Horizon runs the mods it can port, from your own downloads.".into())
         }
-        Kind::Shader => Support::No("Not one of Sunrise's own shader packs.".into()),
+        Kind::Shader => Support::No("Not one of Horizon's own shader packs.".into()),
         Kind::DataPack => {
             let made_for = match newest_release(game_versions) {
                 _ if game_versions.iter().any(|v| v == GAME) => String::new(),
@@ -336,7 +352,7 @@ pub fn support(kind: Kind, game_versions: &[String], loaders: &[String]) -> Supp
             } else if !game_versions.iter().any(|v| portable_version(v)) {
                 let newest = newest_release(game_versions).unwrap_or("an unknown version");
                 Support::No(format!(
-                    "Made for {newest}: Sunrise ports mods made for 1.21 and later."
+                    "Made for {newest}: Horizon ports mods made for 1.21 and later."
                 ))
             } else {
                 Support::Partial(
@@ -347,12 +363,19 @@ pub fn support(kind: Kind, game_versions: &[String], loaders: &[String]) -> Supp
     }
 }
 
-/// What a data pack does in Sunrise today, said before install; the install says it for the
+/// What a data pack does in Horizon today, said before install; the install says it for the
 /// pack's own files (`crate::datapacks::coverage`).
+pub const DATAPACK_SUPPORT: &str = "Horizon runs a data pack's functions, function tags, predicates, item modifiers, recipes, loot tables, advancements, villager trades, damage types, most tags and most worldgen (biomes, features, structures, dimensions). Other files, such as world presets, are not read yet.";
+
 pub fn datapack_support() -> &'static str {
-    crate::i18n::tr(
-        "Sunrise runs a data pack's functions, function tags, predicates, item modifiers, recipes, loot tables, advancements, villager trades, damage types, most tags and most worldgen (biomes, features, structures, dimensions). Other files, such as world presets, are not read yet.",
-    )
+    #[cfg(not(target_os = "android"))]
+    {
+        crate::i18n::tr(DATAPACK_SUPPORT)
+    }
+    #[cfg(target_os = "android")]
+    {
+        DATAPACK_SUPPORT
+    }
 }
 
 /// A Minecraft version whose mods port-pack carries over: 1.21 and later (the data folders
@@ -390,7 +413,7 @@ pub fn pick(kind: Kind, versions: &[Version], everything: bool) -> Option<&Versi
         .filter(|v| v.blocked.is_none() && v.file().is_some());
     if versions
         .iter()
-        .any(|v| v.loaders.iter().any(|l| l == sunrise::LOADER))
+        .any(|v| v.loaders.iter().any(|l| l == horizon::LOADER))
     {
         return usable.find(|v| v.game_versions.iter().any(|g| g == GAME));
     }
@@ -439,27 +462,9 @@ pub fn safe_name(name: &str) -> Option<&str> {
         && name.chars().all(|c| {
             !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
         });
-    // Windows opens a device for CON, NUL.jar, COM1.zip and so on, whatever follows the first dot.
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or("")
-        .trim_end()
-        .to_ascii_uppercase();
-    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || ["COM", "LPT"].iter().any(|port| {
-            stem.strip_prefix(port).is_some_and(|n| {
-                let mut digits = n.chars();
-                matches!(digits.next(), Some('0'..='9' | '¹' | '²' | '³'))
-                    && digits.next().is_none()
-            })
-        });
-    // Bidirectional and invisible marks that make a shown name read as another.
-    let disguised = name.chars().any(|c| {
-        matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
-    });
-    (ok && !device && !disguised).then_some(name)
+    ok.then_some(name)
 }
 
 #[cfg(test)]
+#[path = "browser/tests.rs"]
 mod tests;

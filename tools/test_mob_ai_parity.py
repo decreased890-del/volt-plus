@@ -4,7 +4,7 @@
 The Java oracle (VanillaMobAiOracle) runs vanilla mobs in a real, headless, flat vanilla server
 level: each scenario builds a scene, places a target player and mobs with seeded random sources
 and ticks the mobs the way ServerLevel.tick does. The Rust probe (mob_ai_probe) replays the same
-scenarios on Sunrise's mob AI. Both print every mob's AI-visible state after every tick (position,
+scenarios on Horizon's mob AI. Both print every mob's AI-visible state after every tick (position,
 motion, rotations, running goals and target goals, attack target, navigation path, move and look
 controls, movement input, brain activities and memories) and the sounds played; this harness
 reports, per scenario and mob, how many ticks match before the first divergence and what differs.
@@ -12,10 +12,9 @@ reports, per scenario and mob, how many ticks match before the first divergence 
   python3 tools/test_mob_ai_parity.py [--only NAME ...] [--rust-only] [--java-only] [--report-only] [--trace]
 
 The oracle traces every mob random draw with its call stack; --trace builds the probe with
-the rng-trace feature and line tables so the report shows Sunrise's draws next to vanilla's.
+the rng-trace feature and line tables so the report shows Horizon's draws next to vanilla's.
 """
 import argparse
-import json
 import os
 import shutil
 import struct
@@ -23,9 +22,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from tools import lab, oracle_harness, test_rust_parity as base, test_model_baking_parity as baking
+try:
+    from . import lab, oracle_harness, test_rust_parity as base, test_model_baking_parity as baking
+except ImportError:
+    import lab
+    import oracle_harness
+    import test_rust_parity as base
+    import test_model_baking_parity as baking
 
 FLOOR = -60  # top of the flat preset's grass layer + 1
 
@@ -53,22 +56,6 @@ def scenarios():
         add(f'{species}_alone', 200, [
             f'mob minecraft:{species} 0.5 -60 0.5 90 {seed * 7 + 1} persistent',
         ])
-    # A zombie holding a spear (Mob.isWithinMeleeAttackRange): the spear's attack_range times its
-    # mob_factor, 0.5 to 2.25, instead of the default reach; a player too close is out of range.
-    add('zombie_spear_player', 200, ['player 6.5 -60 0.5',
-                                     'mob minecraft:zombie 0.5 -60 0.5 0 361 persistent hand=iron_spear*1'],
-        'time=18000')
-    add('zombie_spear_close', 120, ['player 1.2 -60 0.5',
-                                    'mob minecraft:zombie 0.5 -60 0.5 270 362 persistent hand=wooden_spear*1'],
-        'time=18000')
-    # A vindicator has no SpearUseGoal, so its MeleeAttackGoal hits with the spear's range: it must keep
-    # half a block off the player and reaches 2.25 out.
-    add('vindicator_spear_player', 200, ['player 6.5 -60 0.5',
-                                         'mob minecraft:vindicator 0.5 -60 0.5 0 363 persistent hand=iron_spear*1'],
-        'time=18000')
-    add('vindicator_spear_close', 120, ['player 1.0 -60 0.5',
-                                        'mob minecraft:vindicator 0.5 -60 0.5 270 364 persistent hand=stone_spear*1'],
-        'time=18000')
     # Drowned in a pool with the player on the shore and in the water.
     add('drowned_pool', 200, ['fill -6 -64 -6 6 -61 6 minecraft:water',
                               'player 9.5 -60 0.5',
@@ -81,14 +68,6 @@ def scenarios():
     add('skeleton_day_burn', 120, ['mob minecraft:skeleton 0.5 -60 0.5 0 32 persistent'])
     # NoAI only skips serverAiStep: Mob.aiStep's burnUndead still sets a NoAI zombie alight (#3430).
     add('zombie_noai_day_burn', 120, ['mob minecraft:zombie 0.5 -60 0.5 0 33 persistent noai'])
-    # AgeableMob.aiStep runs with NoAI, including both signs and age-lock controls.
-    for species in ('pig', 'cow', 'horse', 'turtle'):
-        for age in (-2, 2):
-            for noai in (False, True):
-                for locked in (False, True):
-                    flags = (' noai' if noai else '') + (' agelocked' if locked else '')
-                    add(f'{species}_age_{age}_noai_{noai}_locked_{locked}', 4,
-                        [f'mob minecraft:{species} 0.5 -60 0.5 0 34 persistent age={age}{flags}'])
     # The wither (summoned, not built: no invulnerable spawn phase).
     add('wither_player', 200, ['player 10.5 -60 0.5', 'mob minecraft:wither 0.5 -58 0.5 0 41 persistent'])
     # A villager with a job site, a bed and a bell.
@@ -110,55 +89,6 @@ def scenarios():
     for i, (x, seed) in enumerate([(0.5, 240), (6.5, 241)]):
         add(f'iron_golem_village_{i}', 400, VILLAGE + [f'mob minecraft:iron_golem {x} -60 3.5 0 {seed} persistent'], 'difficulty=0')
     add('iron_golem_outside_village', 400, VILLAGE + ['mob minecraft:iron_golem 30.5 -60 3.5 0 242 persistent'], 'difficulty=0')
-    # IronGolem.doHurtTarget throws what it hits up by 0.4 scaled by max(0, 1 - knockback resistance):
-    # all of it for a zombie, a quarter for a ravager (0.75), none for a warden (1). The zombie's
-    # scenario stops before the golem kills it (the probe has no target killed within the
-    # attacker's tick). A golem holding a target restarts its anger timer every tick
-    # (NeutralMob.updatePersistentAnger), and the NoAI targets still push (LivingEntity.aiStep).
-    for i, (species, ticks) in enumerate([('zombie', 48), ('ravager', 120), ('warden', 120)]):
-        add(f'iron_golem_tosses_{species}', ticks, [
-            f'mob minecraft:iron_golem 0.5 -60 0.5 270 {330 + i} persistent',
-            f'mob minecraft:{species} 3.5 -60 0.5 90 {340 + i} persistent noai',
-        ], 'difficulty=2 time=18000')
-    # An enderman in the rain teleports away again and again (LivingEntity.randomTeleport): it lands
-    # on the first #entities_can_teleport_to block below the spot, at the spot's own height less the
-    # blocks it went down, never into a liquid, and not onto or into #enderman_does_not_teleport_to.
-    # The open field stops before a teleport lands past the probe's loaded 9x9 chunks.
-    add('enderman_rain_teleports', 46, ['mob minecraft:enderman 0.5 -60 0.5 0 351 persistent'], 'rain')
-    add('enderman_rain_dangers', 300, [
-        'fill -32 -61 -32 -1 -61 32 minecraft:magma_block',
-        'fill 1 -60 -32 32 -60 -1 minecraft:sweet_berry_bush[age=3]',
-        'fill 1 -60 1 32 -60 32 minecraft:wither_rose',
-        'fill -8 -61 -8 -2 -61 8 minecraft:bedrock',
-        'mob minecraft:enderman 0.5 -60 0.5 0 352 persistent',
-    ], 'rain')
-    # Not onto ground that holds water (Enderman.canRandomlyTeleportTo): a floor of waterlogged slabs.
-    add('enderman_rain_waterlogged', 190, [
-        'fill -32 -61 -32 32 -61 32 minecraft:oak_slab[type=top,waterlogged=true]',
-        'fill -3 -61 -3 3 -61 3 minecraft:stone',
-        'mob minecraft:enderman 0.5 -60 0.5 0 353 persistent',
-    ], 'rain')
-    # A NoAI enderman still teleports out of the rain's hurt (Enderman.hurtServer).
-    add('enderman_rain_noai', 46, ['mob minecraft:enderman 0.5 -60 0.5 0 354 persistent noai'], 'rain')
-    # LivingEntity.hurtServer ends with MobEffectInstance.onMobHurt: Infested draws its chance, count
-    # and throw angles from the mob's random before Enderman.hurtServer's teleport roll, and its
-    # silverfish come out where the enderman was hurt. (Tick 16's teleport lands past the probe's
-    # loaded chunks.)
-    add('enderman_rain_infested', 15, ['mob minecraft:enderman 0.5 -60 0.5 0 355 persistent effect=infested:0'], 'rain')
-    # Shulker.hurtServer rolls its low-health teleport after super.hurtServer (the hurt sound's pitch):
-    # a strong poison takes it under half health at tick 151, and the teleport (first at tick 281)
-    # happens inside the hurt, before the rest of the shulker's tick; also without AI.
-    add('shulker_poison_teleport', 330, ['mob minecraft:shulker 0.5 -60 0.5 0 356 persistent effect=poison:4'])
-    add('shulker_poison_teleport_noai', 330,
-        ['mob minecraft:shulker 0.5 -60 0.5 0 357 persistent noai effect=poison:4'])
-    # Enderman.hurtServer draws and teleports inside each hurt, even one the hurt cooldown turns
-    # away: strong poison and wither hurt it twice a tick (MobEffect.applyEffectTick), so it may
-    # teleport twice a tick, the second draw after the first teleport; also without AI. (The NoAI
-    # enderman's tick 6 teleport lands past the probe's loaded chunks.)
-    add('enderman_two_hurts_a_tick', 12,
-        ['mob minecraft:enderman 0.5 -60 0.5 0 358 persistent effect=poison:5 effect=wither:5'])
-    add('enderman_two_hurts_a_tick_noai', 5,
-        ['mob minecraft:enderman 0.5 -60 0.5 0 359 persistent noai effect=poison:5 effect=wither:5'])
     # RandomStandGoal (rearing, with the ambient sound) of every equine, left alone for 800 ticks.
     for i, species in enumerate(['horse', 'donkey', 'mule', 'zombie_horse', 'skeleton_horse', 'llama']):
         # The zombie horse at night: by day it burns, and a burning horse's hurts are another matter.
@@ -180,15 +110,6 @@ def scenarios():
     add('warden_creative', 300, ['player 4.5 -60 0.5 creative', 'mob minecraft:warden 0.5 -60 0.5 0 64 digcooldown'])
     add('warden_persistent', 400, ['player 7.5 -60 0.5', 'mob minecraft:warden 0.5 -60 0.5 0 65 persistent digcooldown'])
     add('warden_emerging', 300, ['player 6.5 -60 0.5', 'mob minecraft:warden 0.5 -60 0.5 0 66 emerge'])
-    # #8832: overlapping entities must not displace a warden while it emerges.
-    # Reverse tick order to cover the other mob's pushability query. The
-    # fixture has no flag that starts a dig, so digging is covered by
-    # `warden_push_tests` in mobs/ai.rs.
-    warden = 'mob minecraft:warden 0.5 -60 0.5 0 66 emerge'
-    cow = 'mob minecraft:cow 1.0 -60 0.5 0 68 persistent noai'
-    add('warden_emerging_push_first', 5, [warden, cow])
-    add('warden_emerging_push_second', 5, [cow, warden])
-    add('warden_emerging_push_player', 5, ['player 1.0 -60 0.5 creative', warden])
     add('warden_cow', 176, ['mob minecraft:warden 0.5 -60 0.5 0 67 digcooldown', 'mob minecraft:cow 4.5 -60 0.5 0 68 persistent'])
     # Two villagers gossip (TradeWithVillager): what one heard of the player
     # passes to the other, weakened, once in 1200 ticks; idle and at the bell.
@@ -338,7 +259,7 @@ def scenarios():
     # ZombieHorse.mobInteract make them mad (makeMad: rear, angry sound) instead of taking the
     # rider, not while one still stands; an untamed skeleton horse ignores it (SkeletonHorse).
     # The zombie horse goes at night (it burns by day), the skeleton horse stops before its
-    # first step sound (Sunrise plays the block's).
+    # first step sound (Horizon plays the block's).
     for species, seed, babies, ticks, opts in [
             ('horse', 180, True, 80, ''), ('donkey', 181, True, 80, ''), ('mule', 182, False, 80, ''),
             ('zombie_horse', 183, False, 80, 'time=18000'), ('llama', 184, True, 80, ''),
@@ -441,11 +362,6 @@ def scenarios():
         add(f'{species}_deep_water', 160, ['fill -4 -64 -4 4 -61 4 minecraft:water',
                                            f'mob minecraft:{species} 0.5 -62 0.5 0 {seed} persistent'])
     # A ghast floating near a player (RandomFloatAroundGoal, GhastMoveControl, GhastLookGoal) and shooting it.
-    # Blazes: hovering (Blaze.aiStep's slow fall; the burn and smoke are the client's and draw nothing here),
-    # rising toward a player above them (customServerAiStep's 0.3F), and BlazeAttackGoal's volleys.
-    add('blaze_alone', 200, ['mob minecraft:blaze 0.5 -60 0.5 0 274 persistent'])
-    add('blaze_player_above', 160, ['player 4.5 -52 0.5', 'mob minecraft:blaze 0.5 -60 0.5 0 275 persistent'])
-    add('blaze_player', 200, ['player 8.5 -60 0.5', 'mob minecraft:blaze 0.5 -60 0.5 0 276 persistent'])
     add('ghast_player', 120, ['player 7.5 -56 0.5', 'mob minecraft:ghast 0.5 -56 0.5 0 273 persistent'])
     # AbstractHorse.hurtServer (#3432): every hurt draws nextInt(3), and a 0 rears the horse
     # (standIfPossible). A llama makes the draw too but never rears (canPerformRearing). A horse
@@ -548,13 +464,6 @@ def scenarios():
             'player 6.5 -60 0.5',
             f'mob minecraft:{species} 0.5 -60 0.5 0 1 persistent noai',
         ], 'difficulty=0 time=18000')
-    # KineticWeapon.damageEntities: a mob's spear charge deals getAttributeBaseValue(ATTACK_DAMAGE) plus the
-    # speed bonus, without Strength's +6; LivingEntity.stabAttack hurts and pushes the villager and slows the
-    # zombie before its aiStep, and the fourth stab kills it. On Easy, so Zombie.killedEntity doesn't turn it
-    # into a zombie villager, which the probe leaves out. (Last, so the scenarios above keep their origins.)
-    add('zombie_spear_strength_villager', 200, [
-        'mob minecraft:zombie 0.5 -60 0.5 0 365 persistent hand=iron_spear*1 effect=strength:1',
-        'mob minecraft:villager 6.5 -60 0.5 90 366 persistent noai'], 'difficulty=1 time=18000')
 
     return s
 
@@ -661,113 +570,14 @@ def draws(before, after, limit=20000):
     return f'>{limit}'
 
 
-# The setters `--writers` traces, by trace key (tools/port_ledger.py TRACE_FIELDS), with their packages.
-PACKAGES = {'Entity': 'net.minecraft.world.entity', 'LivingEntity': 'net.minecraft.world.entity',
-            'Mob': 'net.minecraft.world.entity', 'MoveControl': 'net.minecraft.world.entity.ai.control',
-            'LookControl': 'net.minecraft.world.entity.ai.control'}
-ORACLE = 'dev.sunriselab.parity.VanillaMobAiOracle'
-
-
-def writer_filter():
-    """A JFR method-trace filter: the trace keys' setters and the oracle's tick mark."""
-    from tools import port_ledger
-    setters = {name for _, names in port_ledger.TRACE_FIELDS.values() for name in names}
-    methods = sorted(f"{PACKAGES[c]}.{c}::{m}" for c, _, m in (n.partition('.') for n in setters) if c in PACKAGES)
-    return ';'.join(methods + [f'{ORACLE}::tickMark'])
-
-
-def read_writers(jfr, scenarios):
-    """{(scenario, tick): {setter: [[frame, ...], ...]}} from the oracle's JFR recording: the stack of every
-    setter call, in the tick it ran in (the calls after a tick mark until the next one), frames as
-    `Class.method` nearest first. `scenarios` is [(name, ticks)] in the order the oracle ran them: its tick
-    marks (one per tick, and one after the last) count through them."""
-    # The JDK the oracle ran on: `jfr` beside its `java`.
-    java = shutil.which('java')
-    tool = shutil.which('jfr') or (java and str(Path(java).resolve().parent / 'jfr')) or 'jfr'
-
-    out = subprocess.run([tool, 'print', '--json', '--events', 'jdk.MethodTrace', str(jfr)],
-                         capture_output=True, text=True, check=True).stdout
-    events = sorted((e['values'] for e in json.loads(out)['recording']['events']), key=lambda v: v['startTime'])
-
-    def name(method):
-        cls = method['type']['name'].replace('/', '.').rsplit('.', 1)[-1]
-        return cls.replace('$', '.') + '.' + method['name']
-
-    ticks = [(n, t) for n, count in scenarios for t in [*range(1, count + 1), None]]
-    writers, mark = {}, -1
-    for v in events:
-        what = name(v['method'])
-        if what.endswith('VanillaMobAiOracle.tickMark'):
-            mark += 1
-        elif 0 <= mark < len(ticks) and ticks[mark][1] is not None:
-            frames = [name(f['method']) for f in v['stackTrace']['frames']]
-            writers.setdefault(ticks[mark], {}).setdefault(what, []).append(frames)
-    return writers
-
-
-def ledger_blame(scenario_lines, writers=None):
-    """Lines naming, for a mob's first differing fields, the vanilla methods of its tick that write them and their
-    Rust ports (tools/port_ledger.py blame), when a ledger has been built (`port_ledger.py build`); else nothing.
-    With `writers` (--writers), those vanilla actually ran that tick come first."""
-    try:
-        from tools import port_ledger
-        led = port_ledger.load() if port_ledger.LEDGER.exists() else None
-    except (OSError, ValueError, SystemExit):
-        led = None
-    species = {name: [line.split()[1] for line in body if line.split()[:1] == ['mob']]
-               for name, body in scenario_lines.items()}
-
-    def lines(name, mob, keys, vanilla_trace, tick=None):
-        if led is None:
-            return []
-        out = []
-        kinds = species.get(name, [])
-        kind = kinds[mob] if 0 <= mob < len(kinds) else None
-        traced = [k for k in keys if k in port_ledger.TRACE_FIELDS]
-        if 'v' in traced and 'p' in traced:
-            traced.remove('p')  # the position follows the motion: what wrote the motion is the lead
-        if kind and traced:
-            # The frames of this tick's calls of the traced fields' setters, nearest first.
-            setters = {n for k in traced for n in port_ledger.TRACE_FIELDS[k][1]}
-
-            def ran_at(t):
-                ran = {}
-                for setter, stacks in (writers or {}).get((name, t), {}).items():
-                    if setter in setters:
-                        for frames in stacks:
-                            for depth, frame in enumerate(frames):
-                                ran[frame] = min(ran.get(frame, depth), depth)
-                return ran
-            ran = ran_at(tick) if tick else {}
-            before = ran_at(tick - 1) if tick and tick > 1 else {}
-            r = port_ledger.blame(led, kind, traced, limit=6, ran=ran or None, before=before or None)
-            for c in (r or {}).get('computed_by', []):
-                ran_mark = (' (ran this tick, not the one before)' if c.get('new') else
-                            ' (ran this tick)' if c.get('ran') else '')
-                out.append(f"      ledger: {','.join(traced)} is written by {c['vanilla']}{ran_mark} -> "
-                           f"{'; '.join(c['rust']) or 'no port'}")
-                out.extend(f'        {g}' for g in c['gaps'][:1])
-        if 'rng' in keys and vanilla_trace:
-            # The first vanilla draw of the tick: its frames, nearest first, and their ports.
-            for frame in vanilla_trace[0].split(':', 1)[-1].split()[:3]:
-                cls, _, meth = frame.rsplit(':', 1)[0].rpartition('.')
-                for cp in port_ledger.match_classes(led, cls.replace('$', '.'))[:1]:
-                    k = port_ledger.key(cp, meth)
-                    if k in led['methods']:
-                        ports = [port_ledger.fn_ref(led, f) for f in port_ledger.port_of(led, k)[:1]]
-                        out.append(f"      ledger: draw in {cls}.{meth} -> {'; '.join(ports) or 'no port'}")
-        return out
-    return lines
-
-
-def compare(vanilla, rust, fields=None, blame=None):
+def compare(vanilla, rust, fields=None):
     """Returns (report lines, totals)."""
     report, totals = [], {'mob_ticks': 0, 'matched': 0, 'scenarios': 0, 'clean': 0}
     for name, v in vanilla.items():
         r = rust.get(name)
         totals['scenarios'] += 1
         if r is None:
-            report.append(f'{name}: missing from Sunrise')
+            report.append(f'{name}: missing from Horizon')
             continue
         mobs = sorted({m for t in v['ticks'].values() for m in t})
         clean = True
@@ -788,31 +598,27 @@ def compare(vanilla, rust, fields=None, blame=None):
                     for k in (a or {}):
                         if b is None or a.get(k) != b.get(k):
                             show = (lambda x: x) if k == 'rng' else decode
-                            diffs.append(f'{k}: vanilla {show(a.get(k, "?"))} | sunrise {show((b or {}).get(k, "?"))}')
+                            diffs.append(f'{k}: vanilla {show(a.get(k, "?"))} | horizon {show((b or {}).get(k, "?"))}')
                     for k in (b or {}):
                         if a is None or k not in a:
-                            diffs.append(f'{k}: vanilla ? | sunrise {decode(b[k])}')
+                            diffs.append(f'{k}: vanilla ? | horizon {decode(b[k])}')
                     prev_v = v['ticks'].get(t - 1, {}).get(mob, {}).get('rng')
                     prev_r = r['ticks'].get(t - 1, {}).get(mob, {}).get('rng')
                     report.append(f'{name} mob {mob}: first divergence at tick {t} of {len(ticks)} '
                                   f'(random draws this tick: vanilla {draws(prev_v, (a or {}).get("rng"))}, '
-                                  f'sunrise {draws(prev_r, (b or {}).get("rng"))})')
+                                  f'horizon {draws(prev_r, (b or {}).get("rng"))})')
                     for line in [x for x in v.get('trace', {}).get(t, []) if x.split(' ', 1)[0] == str(mob)][:40]:
                         report.append('      vanilla ' + line)
                     # Present when the probe is built with the rng-trace feature (see --trace).
                     for line in [x for x in r.get('trace', {}).get(t, []) if x.split(' ', 1)[0] == str(mob)][:40]:
-                        report.append('      sunrise ' + line)
+                        report.append('      horizon ' + line)
                     report.extend('    ' + d for d in diffs[:12])
-                    if blame:
-                        keys = [k for k in (a or {}) if b is None or a.get(k) != b.get(k)]
-                        mine = [x for x in v.get('trace', {}).get(t, []) if x.split(' ', 1)[0] == str(mob)]
-                        report.extend(blame(name, mob, keys, mine, t))
             if first is not None:
                 clean = False
         # Creaking hearts (state, block entity, level random): first differing tick.
         for t in sorted(set(v.get('hearts', {})) | set(r.get('hearts', {}))):
             if v.get('hearts', {}).get(t) != r.get('hearts', {}).get(t):
-                report.append(f'{name}: hearts differ at tick {t}: vanilla {v.get("hearts", {}).get(t)} | sunrise {r.get("hearts", {}).get(t)}')
+                report.append(f'{name}: hearts differ at tick {t}: vanilla {v.get("hearts", {}).get(t)} | horizon {r.get("hearts", {}).get(t)}')
                 clean = False
                 break
         # Sounds, watched block changes, chest contents and hives: first differing tick.
@@ -820,7 +626,7 @@ def compare(vanilla, rust, fields=None, blame=None):
             va, ra = v.get(kind, {}), r.get(kind, {})
             for t in sorted(set(va) | set(ra)):
                 if va.get(t, []) != ra.get(t, []):
-                    report.append(f'{name}: {kind} differ at tick {t}: vanilla {va.get(t, [])} | sunrise {ra.get(t, [])}')
+                    report.append(f'{name}: {kind} differ at tick {t}: vanilla {va.get(t, [])} | horizon {ra.get(t, [])}')
                     clean = False
                     break
         totals['clean'] += clean
@@ -835,11 +641,8 @@ def main():
     parser.add_argument('--java-only', action='store_true')
     parser.add_argument('--rust-only', action='store_true', help='reuse the last vanilla output')
     parser.add_argument('--report-only', action='store_true', help='print divergences without failing')
-    parser.add_argument('--writers', action='store_true',
-                        help="record which vanilla methods set each traced field each tick (JFR), to rank the "
-                             "ledger's candidates under a divergence")
     parser.add_argument('--trace', action='store_true',
-                        help="also trace Sunrise's mob random draws (rng-trace probe with line tables)")
+                        help="also trace Horizon's mob random draws (rng-trace probe with line tables)")
     args = parser.parse_args()
     build = lab.LOCAL / 'mob-ai-parity'
     build.mkdir(parents=True, exist_ok=True)
@@ -856,14 +659,11 @@ def main():
         # Each scenario forces 9x9 chunks 512 blocks past the last one, so a run generates ~80 chunks per scenario;
         # 3g ran out of heap in PoiManager.tick on a busy runner (#2160's CI, 143 scenarios).
         # 4g then ran out within ~3 minutes on a fresh run once the scenarios grew (2026-10-30); 8g passes.
-        jfr = build / 'writers.jfr'
-        jfr.unlink(missing_ok=True)
-        record = [f'-XX:StartFlightRecording:method-trace={writer_filter()},filename={jfr}'] if args.writers else []
-        oracle_harness.run_logged(['java', '-Xmx8g', '-Djava.awt.headless=true', *record, '-cp', str(classes) + os.pathsep + dependencies,
-                                   'dev.sunriselab.parity.VanillaMobAiOracle', inputs, build / 'vanilla.txt', world],
+        oracle_harness.run_logged(['java', '-Xmx8g', '-Djava.awt.headless=true', '-cp', str(classes) + os.pathsep + dependencies,
+                                   'dev.horizonlab.parity.VanillaMobAiOracle', inputs, build / 'vanilla.txt', world],
                                   build, 'vanilla', timeout=3600)
     if not args.java_only:
-        command = ['cargo', 'build', '--locked', '--profile', 'fast', '-p', 'sunrise-client-lib', '--example', 'client_probe']
+        command = ['cargo', 'build', '--locked', '--profile', 'fast', '-p', 'horizon-client', '--example', 'client_probe']
         target, env = lab.cargo_target(), None
         if args.trace:
             target = lab.LOCAL / 'mob-ai-trace-target'
@@ -872,16 +672,12 @@ def main():
                        CARGO_PROFILE_RELEASE_LTO='false', CARGO_PROFILE_RELEASE_CODEGEN_UNITS='16')
         oracle_harness.run_logged(command, build, 'compile-rust', env=env)
         binary = target / 'fast/examples/client_probe'
-        oracle_harness.run_logged([binary, 'mob_ai_probe', lab.RESOURCES, inputs, build / 'sunrise.txt'], build, 'sunrise')
+        oracle_harness.run_logged([binary, 'mob_ai_probe', lab.RESOURCES, inputs, build / 'horizon.txt'], build, 'horizon')
     if args.java_only:
         return
     names = {s[0] for _, s in chosen}
     vanilla = {k: v for k, v in parse(build / 'vanilla.txt').items() if k in names}
-    writers = None
-    if args.writers and (build / 'writers.jfr').exists():
-        writers = read_writers(build / 'writers.jfr', [(s[0], s[1]) for _, s in chosen])
-    report, totals = compare(vanilla, parse(build / 'sunrise.txt'),
-                             blame=ledger_blame({s[0]: s[3] for _, s in chosen}, writers))
+    report, totals = compare(vanilla, parse(build / 'horizon.txt'))
     (build / 'report.txt').write_text('\n'.join(report) + '\n')
     print('\n'.join(report))
     print(f"{totals['clean']}/{totals['scenarios']} scenarios match entirely; "

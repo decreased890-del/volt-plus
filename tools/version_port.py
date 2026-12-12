@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Port a new Minecraft release to Sunrise: detect it, prepare it, diff it against the pinned one
+"""Port a new Minecraft release to Horizon: detect it, prepare it, diff it against the pinned one
 (docs/version-ports.md).
 
-    version_port.py detect [--snapshots]          what Mojang released that Sunrise doesn't pin
+    version_port.py detect [--snapshots]          what Mojang released that Horizon doesn't pin
     version_port.py prepare VERSION               download, verify, run the data generator, read its facts,
                                                   index its classes (tools/class_index.py)
     version_port.py diff OLD NEW                  facts, packets, registries, blocks, items, commands,
-                                                  data packs, assets, lang and classes, with the Sunrise
+                                                  data packs, assets, lang and classes, with the Horizon
                                                   code each changed class concerns: diff-OLD-NEW/diff.json
     version_port.py regen NEW [--base REF]        a port/NEW worktree pinned to NEW with every generated table
                                                   regenerated (tools/port_regen.py): diff-OLD-NEW/regen.json
-    version_port.py harnesses NEW [--baseline S]  sunrise-prepare and every harness in the candidate, each pass,
+    version_port.py harnesses NEW [--baseline S]  horizon-prepare and every harness in the candidate, each pass,
                                                   oracle (no longer compiles) or fail, and newly failing against
                                                   a run on the pinned version (tools/port_harness.py)
     version_port.py report OLD NEW [--results S]  the ranked port report: diff-OLD-NEW/report.md and .json
@@ -19,9 +19,9 @@
     version_port.py port NEW [--old OLD]          prepare both, diff, regen, report
     version_port.py gc [--keep VERSION...]        keep the pinned, the newest two others and --keep
 
-The downloads are for development only: they go to the version store (~/code/sunrise-parity/versions,
-SUNRISE_VERSIONS overrides it), never into the repository, and nothing from them is shipped. Candidate
-worktrees go to ~/code/sunrise-parity/ports/NEW (SUNRISE_PORTS overrides it). The pinned
+The downloads are for development only: they go to the version store (~/code/horizon-parity/versions,
+HORIZON_VERSIONS overrides it), never into the repository, and nothing from them is shipped. Candidate
+worktrees go to ~/code/horizon-parity/ports/NEW (HORIZON_PORTS overrides it). The pinned
 version is not downloaded: its files are read where tools/lab.py prepared them (.local/).
 
 detect exits 0 when nothing is new, 10 for a new release and 11 for a new snapshot (with --snapshots).
@@ -40,13 +40,20 @@ import tempfile
 import urllib.request
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from tools import class_index, lab, port_harness, port_publish, port_regen, port_report, vanilla_map
+try:
+    from . import class_index, lab, port_harness, port_publish, port_regen, port_report, vanilla_map
+except ImportError:
+    import class_index
+    import lab
+    import port_harness
+    import port_publish
+    import port_regen
+    import port_report
+    import vanilla_map
 
 MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
-STORE = Path(os.environ.get("SUNRISE_VERSIONS", Path.home() / "code" / "sunrise-parity" / "versions"))
-PORTS = Path(os.environ.get("SUNRISE_PORTS", STORE.parent / "ports"))
+STORE = Path(os.environ.get("HORIZON_VERSIONS", Path.home() / "code" / "horizon-parity" / "versions"))
+PORTS = Path(os.environ.get("HORIZON_PORTS", STORE.parent / "ports"))
 STATES = ["handshake", "status", "login", "configuration", "play"]
 # How many changed JSON paths one changed file keeps in diff.json.
 PATH_LIMIT = 50
@@ -59,7 +66,7 @@ def safe_version(version):
 
 
 def fetch_json(url, sha1=None):
-    request = urllib.request.Request(url, headers={"User-Agent": "sunrise/0.1"})
+    request = urllib.request.Request(url, headers={"User-Agent": "horizon/0.1"})
     with urllib.request.urlopen(request, timeout=60) as response:
         data = response.read()
     if sha1 is not None and hashlib.sha1(data).hexdigest() != sha1:
@@ -92,10 +99,10 @@ def detect(args):
     seen = json.loads(state_path.read_text()) if state_path.exists() else {}
     found = news(manifest, pinned(), seen, args.snapshots)
     if not found:
-        print(f"Nothing new: latest release {manifest['latest']['release']}, Sunrise pins {pinned()}")
+        print(f"Nothing new: latest release {manifest['latest']['release']}, Horizon pins {pinned()}")
         return 0
     for kind, version in found:
-        print(f"New {kind}: {version} (Sunrise pins {pinned()})")
+        print(f"New {kind}: {version} (Horizon pins {pinned()})")
         seen[kind] = version
     if not args.dry_run:
         lab.write_json(state_path, seen)
@@ -189,7 +196,7 @@ def prepare_pinned(version, directory):
     }
     missing = [str(p) for p in found.values() if not p.exists()]
     if missing:
-        raise SystemExit("The pinned version is not prepared in .local (tools/lab.py prepare, sunrise-prepare): "
+        raise SystemExit("The pinned version is not prepared in .local (tools/lab.py prepare, horizon-prepare): "
                          + ", ".join(missing))
     return {key: path.resolve() for key, path in found.items()}
 
@@ -246,23 +253,12 @@ def clip(value, limit=200):
     return value if len(text) <= limit else text[:limit] + "..."
 
 
-def json_equal(a, b):
-    """Compare JSON values without treating booleans as numbers."""
-    if a is b:
-        return True
-    if isinstance(a, dict) and isinstance(b, dict):
-        return a.keys() == b.keys() and all(json_equal(a[key], b[key]) for key in a)
-    if isinstance(a, list) and isinstance(b, list):
-        return len(a) == len(b) and all(json_equal(x, y) for x, y in zip(a, b))
-    return isinstance(a, bool) == isinstance(b, bool) and a == b
-
-
 def json_diff(old, new, path="", limit=PATH_LIMIT):
     """[(path, old, new)] where two JSON values differ; lists of different lengths count as one change."""
     changes = []
 
     def walk(a, b, at):
-        if len(changes) >= limit or json_equal(a, b):
+        if len(changes) >= limit or a == b:
             return
         if isinstance(a, dict) and isinstance(b, dict):
             for key in sorted(a.keys() | b.keys()):
@@ -284,7 +280,7 @@ def keyed_diff(old, new):
 
 def diff_facts(old, new):
     return {key: [old.get(key), new.get(key)] for key in sorted(old.keys() | new.keys())
-            if key != "id" and not json_equal(old.get(key), new.get(key))}
+            if key != "id" and old.get(key) != new.get(key)}
 
 
 def diff_packets(old, new):
@@ -345,13 +341,13 @@ def diff_blocks(old, new):
     for name in common:
         a, b = old[name], new[name]
         change = {}
-        if not json_equal(a.get("properties", {}), b.get("properties", {})):
+        if a.get("properties", {}) != b.get("properties", {}):
             change["properties"] = json_diff(a.get("properties", {}), b.get("properties", {}))
         if len(a["states"]) != len(b["states"]):
             change["states"] = [len(a["states"]), len(b["states"])]
-        if not json_equal(default(a), default(b)):
+        if default(a) != default(b):
             change["default"] = [default(a), default(b)]
-        if "definition" not in format_change and not json_equal(a.get("definition"), b.get("definition")):
+        if a.get("definition") != b.get("definition") and "definition" not in format_change:
             change["definition"] = json_diff(a.get("definition"), b.get("definition"))
         if change:
             changed[name] = change
@@ -369,7 +365,7 @@ def diff_items(old, new):
     for name in common:
         a, b = old[name], new[name]
         components_added, components_removed, shared = keyed_diff(a, b)
-        values = {c: json_diff(a[c], b[c], limit=10) for c in shared if not json_equal(a[c], b[c])}
+        values = {c: json_diff(a[c], b[c], limit=10) for c in shared if a[c] != b[c]}
         if components_added or components_removed or values:
             changed[name] = {"added": components_added, "removed": components_removed, "changed": values}
     components = {}
@@ -399,8 +395,7 @@ def diff_commands(old, new):
     a, b = command_nodes(old), command_nodes(new)
     added, removed, common = keyed_diff(a, b)
     return {"added": added, "removed": removed,
-            "changed": {path: json_diff(a[path], b[path], limit=10) for path in common
-                        if not json_equal(a[path], b[path])}}
+            "changed": {path: json_diff(a[path], b[path], limit=10) for path in common if a[path] != b[path]}}
 
 
 def jar_entries(jar, prefix):
@@ -465,17 +460,17 @@ def class_names(old, new, moved):
 
 
 def diff_classes(result, mapping):
-    """The class diff, each changed or removed class with the Sunrise files and harnesses that concern it."""
-    sunrise = {}
+    """The class diff, each changed or removed class with the Horizon files and harnesses that concern it."""
+    horizon = {}
     for name in result["changed"]:
         entry = vanilla_map.lookup(mapping, name)
         if entry["rust"] or entry["harnesses"]:
-            sunrise[name] = entry
+            horizon[name] = entry
     for name in result["removed"]:
         entry = vanilla_map.lookup(mapping, name)
         if entry["rust"] or entry["harnesses"]:
-            sunrise[name] = entry
-    result["sunrise"] = sunrise
+            horizon[name] = entry
+    result["horizon"] = horizon
     return result
 
 
@@ -534,8 +529,8 @@ def summary(old, new, result):
     if classes:
         methods = sum(class_index.changed_methods(c) for c in classes["changed"].values())
         lines.append(f"  classes: +{len(classes['added'])} -{len(classes['removed'])}, {len(classes['moved'])} moved, "
-                     f"{len(classes['changed'])} changed ({methods} methods); {len(classes['sunrise'])} of the "
-                     f"changed or removed ones are ported or proved by Sunrise")
+                     f"{len(classes['changed'])} changed ({methods} methods); {len(classes['horizon'])} of the "
+                     f"changed or removed ones are ported or proved by Horizon")
     return "\n".join(lines)
 
 
@@ -588,7 +583,7 @@ def harnesses(args):
     lab.write_json(directory / "harnesses.json", result)
     port_harness.keep_logs(result, directory / "harness-logs")
     counts = result["summary"]
-    print(f"sunrise-prepare: {result['prepare']['status']}")
+    print(f"horizon-prepare: {result['prepare']['status']}")
     print(f"harnesses: {counts['pass']} pass, {counts['oracle']} oracle no longer compiles, {counts['fail']} fail; "
           f"{counts['new']} newly failing, {counts['known']} failing on the baseline too")
     print(f"{directory / 'harnesses.json'}")
@@ -697,7 +692,7 @@ def gc(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    command = commands.add_parser("detect", help="what Mojang released that Sunrise doesn't pin")
+    command = commands.add_parser("detect", help="what Mojang released that Horizon doesn't pin")
     command.add_argument("--snapshots", action="store_true")
     command.add_argument("--dry-run", action="store_true", help="don't remember what was found")
     command = commands.add_parser("prepare", help="download, verify and run the data generator")
@@ -711,13 +706,13 @@ def main():
     command = commands.add_parser("regen", help="a candidate worktree pinned to NEW, every table regenerated")
     command.add_argument("new")
     command.add_argument("--base", default="origin/main", help="what port/NEW starts from (default origin/main)")
-    command.add_argument("--worktree", help="where (default: $SUNRISE_PORTS/NEW)")
+    command.add_argument("--worktree", help="where (default: $HORIZON_PORTS/NEW)")
     command.add_argument("--only", nargs="*", help="these generators only (names in tools/port_regen.py)")
-    command = commands.add_parser("harnesses", help="sunrise-prepare and every harness in the candidate")
+    command = commands.add_parser("harnesses", help="horizon-prepare and every harness in the candidate")
     command.add_argument("new")
     command.add_argument("names", nargs="*", help="these harnesses only (default: all)")
     command.add_argument("--old", help="the version the port starts from (default: the pinned one)")
-    command.add_argument("--worktree", help="the candidate (default: $SUNRISE_PORTS/NEW)")
+    command.add_argument("--worktree", help="the candidate (default: $HORIZON_PORTS/NEW)")
     command.add_argument("--baseline", help="tools/parity.py's state.json from a run on the pinned version: what "
                                             "fails there too is not newly failing")
     command.add_argument("--timeout", type=int, help="per harness, seconds (tools/parity.py --timeout)")

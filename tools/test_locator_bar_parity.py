@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The locator bar on a dedicated server, against vanilla's, seen by vanilla clients.
 
-A vanilla dedicated server and Sunrise's (`sunrise-client --dedicated --nogui`) each serve a copy of one flat
+A vanilla dedicated server and Horizon's (`horizon-client --dedicated --nogui`) each serve a copy of one flat
 world vanilla generated first (players appear at its spawn), with the same server.properties (offline,
 creative, view distance 4) and two operators. LocatorBarClient, two
 players made of vanilla's protocol code (any byte vanilla would not read is an error), joins Alice and then
@@ -24,10 +24,13 @@ import shutil
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from tools import lab, test_rust_parity as base
-from tools.test_dedicated_server_parity import Server, free_port, wait_ticks
+try:
+    from . import lab, test_rust_parity as base
+    from .test_dedicated_server_parity import Server, free_port, wait_ticks
+except ImportError:
+    import lab
+    import test_rust_parity as base
+    from test_dedicated_server_parity import Server, free_port, wait_ticks
 
 NAME = 'locator-bar-parity'
 PROPERTIES = {
@@ -80,7 +83,7 @@ SCRIPT = [
 ]
 STEP_TICKS = 40
 # Vanilla's server moves a player who just joined on their own first ticks (a tiny step and back), which tracks
-# them where they spawned; Sunrise does not simulate its guests. These steps compare what the bar shows at
+# them where they spawned; Horizon does not simulate its guests. These steps compare what the bar shows at
 # their end (Bob has moved by then) rather than every packet.
 SETTLING_STEPS = {'alice-joins', 'bob-joins'}
 
@@ -204,7 +207,7 @@ def generate_world(server_command, build):
     return directory / 'world'
 
 
-def run_side(label, server_command, client_command, build, world, *, script=SCRIPT, step_ticks=None):
+def run_side(label, server_command, client_command, build, world):
     directory = build / label
     port = server_dir(directory, world)
     out = build / f'{label}.txt'
@@ -216,7 +219,7 @@ def run_side(label, server_command, client_command, build, world, *, script=SCRI
             client = Client(client_command, port, out, log)
             joined = []
             try:
-                for step, console, actions in script:
+                for step, console, actions in SCRIPT:
                     client.tell(f'step {step}')
                     for command in console:
                         server.console(command)
@@ -229,7 +232,7 @@ def run_side(label, server_command, client_command, build, world, *, script=SCRI
                             joined.append(rest[0])
                         elif verb == 'quit':
                             joined.remove(rest[0])
-                    client.wait(server, joined, (step_ticks or {}).get(step, STEP_TICKS))
+                    client.wait(server, joined, STEP_TICKS)
                 client.end()
             finally:
                 client.kill()
@@ -240,36 +243,31 @@ def run_side(label, server_command, client_command, build, world, *, script=SCRI
     return out.read_text(encoding='utf-8').splitlines()
 
 
-def sides(name, binary=None):
-    """The vanilla and Sunrise dedicated servers and the LocatorBarClient that joins them, built for harness
-    `name`: (lock, build directory, vanilla server, Sunrise server, client) commands."""
+def sides(name):
+    """The vanilla and Horizon dedicated servers and the LocatorBarClient that joins them, built for harness
+    `name`: (lock, build directory, vanilla server, Horizon server, client) commands."""
     lock, jars, libraries = base.verify_artifacts()
     build = lab.LOCAL / name
     build.mkdir(parents=True, exist_ok=True)
     (build / 'report.json').unlink(missing_ok=True)
-    oracle = lab.ROOT / 'mods/sunrise/src/test/java/dev/sunriselab/parity/LocatorBarClient.java'
+    oracle = lab.ROOT / 'mods/horizon/src/test/java/dev/horizonlab/parity/LocatorBarClient.java'
     classes = build / 'classes'
     shutil.rmtree(classes, ignore_errors=True)
     classes.mkdir()
     dependencies = os.pathsep.join(map(str, [jars['server'], *libraries]))
     subprocess.run(['javac', '--release', str(lock['minecraft']['java_major']), '-proc:none', '-nowarn', '-sourcepath',
-                    lab.ROOT / 'mods/sunrise/src/test/java', '-cp', dependencies, '-d', classes, oracle],
+                    lab.ROOT / 'mods/horizon/src/test/java', '-cp', dependencies, '-d', classes, oracle],
                    cwd=lab.ROOT, check=True, capture_output=True)
-    if binary is None:
-        subprocess.run(['cargo', 'build', '--profile', 'fast', '-p', 'sunrise-game', '--bin', 'sunrise-client', *lab.VANILLA_GAME], cwd=lab.ROOT,
-                       check=True, capture_output=True)
-        import json
-        metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--no-deps', '--format-version', '1'],
-                                                      cwd=lab.ROOT, text=True))
-        binary = Path(metadata['target_directory']) / 'fast' / ('sunrise-client.exe' if os.name == 'nt' else 'sunrise-client')
+    subprocess.run(['cargo', 'build', '--profile', 'fast', '-p', 'horizon-client', '--bin', 'horizon-client'], cwd=lab.ROOT,
+                   check=True, capture_output=True)
+    import json
+    metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--no-deps', '--format-version', '1'],
+                                                  cwd=lab.ROOT, text=True))
+    binary = Path(metadata['target_directory']) / 'fast' / ('horizon-client.exe' if os.name == 'nt' else 'horizon-client')
     vanilla_server = ['java', '-Xmx2g', '-Duser.timezone=UTC', '-cp', dependencies, 'net.minecraft.server.Main', 'nogui']
-    sunrise_server = [binary, '--resources', lab.RESOURCES, '--dedicated', '--nogui']
-    client = ['java', '-Xmx1g', '-cp', str(classes) + os.pathsep + dependencies, 'dev.sunriselab.parity.LocatorBarClient']
-    return lock, build, vanilla_server, sunrise_server, client
-
-
-# How many times one_player runs vanilla's side before giving up on a run its `check` rejects.
-VANILLA_ATTEMPTS = 5
+    horizon_server = [binary, '--resources', lab.LOCAL / 'horizon-client/26.3', '--dedicated', '--nogui']
+    client = ['java', '-Xmx1g', '-cp', str(classes) + os.pathsep + dependencies, 'dev.horizonlab.parity.LocatorBarClient']
+    return lock, build, vanilla_server, horizon_server, client
 
 
 def one_player(name, script, shown, check, scope, step_seconds=4.0):
@@ -277,7 +275,7 @@ def one_player(name, script, shown, check, scope, step_seconds=4.0):
     actions) that each last `step_seconds` of the server's time (20 ticks a second). The lines `shown(transcript)` keeps must match vanilla's exactly, and
     `check(vanilla's shown lines, vanilla's transcript)` returns why vanilla's run is no proof (the script did
     not run), or None."""
-    lock, build, vanilla_server, sunrise_server, client = sides(name)
+    lock, build, vanilla_server, horizon_server, client = sides(name)
     ticks = round(step_seconds * 20)
 
     def run(label, server_command, world):
@@ -310,52 +308,44 @@ def one_player(name, script, shown, check, scope, step_seconds=4.0):
         return out.read_text(encoding='utf-8').splitlines()
 
     world = generate_world(vanilla_server, build)
-    # Vanilla's run is the specification only when `check` accepts it. On a loaded machine a real-time step can
-    # miss its moment (a bobber that lands before the armor stand is there), so a run it rejects is made again,
-    # up to VANILLA_ATTEMPTS times, before Sunrise's is compared with it; Sunrise's run is never retried.
-    for attempt in range(1, VANILLA_ATTEMPTS + 1):
-        vanilla_all = run('vanilla', vanilla_server, world)
-        why = check(shown(vanilla_all), vanilla_all)
-        if why is None:
-            break
-        print(f'{name}: vanilla run {attempt} of {VANILLA_ATTEMPTS} is no proof ({why})', flush=True)
-    else:
-        raise AssertionError(f'{why}: the script did not run on vanilla in {VANILLA_ATTEMPTS} runs (see {build})')
-    sunrise_all = run('sunrise', sunrise_server, world)
-    errors = [l for l in vanilla_all + sunrise_all if ' error ' in f' {l} ' or 'disconnected' in l]
-    vanilla, sunrise = shown(vanilla_all), shown(sunrise_all)
-    if errors or vanilla != sunrise:
+    vanilla_all = run('vanilla', vanilla_server, world)
+    horizon_all = run('horizon', horizon_server, world)
+    errors = [l for l in vanilla_all + horizon_all if ' error ' in f' {l} ' or 'disconnected' in l]
+    vanilla, horizon = shown(vanilla_all), shown(horizon_all)
+    if errors or vanilla != horizon:
         import difflib
-        diff = '\n'.join(difflib.unified_diff(vanilla, sunrise, 'vanilla', 'sunrise', n=1, lineterm=''))
-        raise AssertionError(f'{len(errors)} errors, transcripts differ (see {build}/vanilla.txt and sunrise.txt):\n'
+        diff = '\n'.join(difflib.unified_diff(vanilla, horizon, 'vanilla', 'horizon', n=1, lineterm=''))
+        raise AssertionError(f'{len(errors)} errors, transcripts differ (see {build}/vanilla.txt and horizon.txt):\n'
                              + '\n'.join(errors[:10]) + '\n' + diff[:6000])
+    if (why := check(vanilla, vanilla_all)) is not None:
+        raise AssertionError(f'{why}: the script did not run (see {build})')
     lab.write_json(build / 'report.json', dict(
         schema=1, minecraft=lock['minecraft']['version'], platform=platform.platform(),
         java=subprocess.check_output(['java', '--version'], text=True).splitlines()[0],
-        lines=len(vanilla), output_sha256=lab.digest(build / 'sunrise.txt', 'sha256'), scope=scope))
+        lines=len(vanilla), output_sha256=lab.digest(build / 'horizon.txt', 'sha256'), scope=scope))
     return vanilla
 
 
 def main():
-    lock, build, vanilla_server, sunrise_server, client = sides(NAME)
+    lock, build, vanilla_server, horizon_server, client = sides(NAME)
     report = build / 'report.json'
     world = generate_world(vanilla_server, build)
     vanilla = run_side('vanilla', vanilla_server, client, build, world)
-    sunrise = run_side('sunrise', sunrise_server, client, build, world)
-    errors = [l for l in vanilla + sunrise if ' error ' in f' {l} ' or 'disconnected' in l]
-    vanilla, sunrise = shown(vanilla), shown(sunrise)
+    horizon = run_side('horizon', horizon_server, client, build, world)
+    errors = [l for l in vanilla + horizon if ' error ' in f' {l} ' or 'disconnected' in l]
+    vanilla, horizon = shown(vanilla), shown(horizon)
     # Each player's packets in their order; which player's line comes first in a step doesn't matter.
-    if errors or vanilla != sunrise:
+    if errors or vanilla != horizon:
         import difflib
-        diff = '\n'.join(difflib.unified_diff(vanilla, sunrise, 'vanilla', 'sunrise', n=1, lineterm=''))
-        raise AssertionError(f'{len(errors)} errors, transcripts differ (see {build}/vanilla.txt and sunrise.txt):\n'
+        diff = '\n'.join(difflib.unified_diff(vanilla, horizon, 'vanilla', 'horizon', n=1, lineterm=''))
+        raise AssertionError(f'{len(errors)} errors, transcripts differ (see {build}/vanilla.txt and horizon.txt):\n'
                              + '\n'.join(errors[:10]) + '\n' + diff[:6000])
     if len(vanilla) < 20:
         raise AssertionError(f'only {len(vanilla)} waypoint packets: the script did not run (see {build})')
     lab.write_json(report, dict(
         schema=1, minecraft=lock['minecraft']['version'], platform=platform.platform(),
         java=subprocess.check_output(['java', '--version'], text=True).splitlines()[0],
-        packets=len(vanilla), output_sha256=lab.digest(build / 'sunrise.txt', 'sha256'),
+        packets=len(vanilla), output_sha256=lab.digest(build / 'horizon.txt', 'sha256'),
         scope='Locator bar waypoints (ClientboundTrackedWaypointPacket) two vanilla-codec players receive on a '
               'dedicated server: block, chunk and azimuth connections as one moves, invisibility, team colours, '
               'crouching, a carved pumpkin, the locator_bar game rule, spectator mode and leaving.'))

@@ -1,0 +1,639 @@
+//! Direct-play handoff from the Volt Plus launcher to the bundled prebuilt `rust` engine
+//! (`io.github.juanluci.starling.GameActivity` in process `:rust`).
+//!
+//! Volt Plus owns the launcher UI, profiles, settings, account sign-in (Microsoft, Ely.by, or
+//! offline), and wardrobe. Before launching `GameActivity`, this module synchronizes all active
+//! configuration, touch layouts, mods, skin/cape appearance, and session credentials into the
+//! exact file contracts the bundled `rust` engine reads so tapping **Play** enters `rust`
+//! directly without showing a second launcher, onboarding wizard, folder prompt, or update prompt.
+
+use std::path::{Path, PathBuf};
+
+const OPEN_MARKER: &str = "launcher-open";
+const PLAY_MARKER: &str = "launcher-play";
+const FILES_OFFER_DECLINED: &str = "files-offer-declined";
+const SUNRISE_IMPORT_ANSWERED: &str = "sunrise-android-import-answered";
+const RUST_ARGS_FILE: &str = "sunrise-args.txt";
+
+#[derive(Clone, Debug)]
+pub struct RustHandoff {
+    pub private_home: PathBuf,
+    pub game_home: PathBuf,
+    pub profile: u32,
+    pub session_file: Option<PathBuf>,
+    pub offline_name: String,
+    pub server: String,
+    pub world: Option<String>,
+    pub extra_arguments: Vec<String>,
+    pub open_gl: bool,
+    pub gpu_batching: bool,
+}
+
+/// Whether the bundled `rust` engine has prepared its Minecraft 26.3 resources on this device.
+pub fn resources_ready(private_home: &Path) -> bool {
+    private_home
+        .join("resources")
+        .join("sunrise-resources.json")
+        .is_file()
+}
+
+/// Converts Volt Plus's account key (`<uuid>` for Microsoft, `ely-<uuid>` for Ely.by) to the
+/// profile key `rust` expects (`<uuid>` for Microsoft, `ely<uuid>` for Ely.by).
+pub fn rust_account_key(volt_key: &str) -> String {
+    match volt_key.strip_prefix("ely-") {
+        Some(uuid) => format!("ely{uuid}"),
+        None => volt_key.to_owned(),
+    }
+}
+
+/// Synchronizes Volt Plus's `horizon-*` settings, touch controls, and mod lists in `dir` to
+/// the `sunrise-*` filenames read by the bundled `rust` engine so edits in Volt Plus always
+/// take effect immediately on the next launch.
+fn sync_horizon_files_to_rust(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(rest) = name
+            .strip_prefix("horizon")
+            .filter(|rest| rest.starts_with(['-', '_']))
+        else {
+            continue;
+        };
+        if rest.contains(".before-") || rest.contains(".test-") || rest == "-launcher.json" {
+            continue;
+        }
+        let from = entry.path();
+        let to = dir.join(format!("sunrise{rest}"));
+        if from.is_file() {
+            let _ = std::fs::copy(&from, &to);
+        } else if matches!(rest, "-mods" | "-native-mods") {
+            if std::fs::create_dir_all(&to).is_ok()
+                && let Ok(files) = std::fs::read_dir(&from)
+            {
+                for file in files.flatten().filter(|f| f.path().is_file()) {
+                    let mut target = to.join(file.file_name());
+                    if target.extension().is_some_and(|e| e == "hmod") {
+                        target.set_extension("smod");
+                    }
+                    let _ = std::fs::copy(file.path(), &target);
+                }
+            }
+        }
+    }
+}
+
+/// Synchronizes Volt Plus's prepared `horizon-appearance.json` and local wardrobe into `rust`'s
+/// per-profile `sunrise-skins.json`, `skins/`, and `game-wardrobe/` directories so both local
+/// skins/capes and cloud appearances render on the title screen and in worlds.
+fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &str) {
+    let appearance_path = game_home.join("horizon-appearance.json");
+    let Ok(bytes) = std::fs::read(&appearance_path) else {
+        return;
+    };
+    let _ = std::fs::copy(&appearance_path, game_home.join("sunrise-appearance.json"));
+    let Ok(desc) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return;
+    };
+    let slim = desc.get("slim").and_then(|v| v.as_bool()).unwrap_or(false);
+    let hide_cape = desc
+        .get("hide_cape")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let skin_path = desc
+        .get("skin")
+        .and_then(|v| v.as_str())
+        .map(PathBuf::from)
+        .filter(|p| p.is_file());
+    let cape_path = desc
+        .get("cape")
+        .and_then(|v| v.as_str())
+        .map(PathBuf::from)
+        .filter(|p| p.is_file());
+
+    let skin_file = skin_path.and_then(|src| {
+        let skins_dir = game_home.join("skins");
+        std::fs::create_dir_all(&skins_dir).ok()?;
+        let ext = src
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("png");
+        let name = format!("volt-wardrobe.{ext}");
+        std::fs::copy(&src, skins_dir.join(&name)).ok()?;
+        Some(name)
+    });
+
+    let cape_choice = if hide_cape {
+        serde_json::json!("hidden")
+    } else if let Some(src) = cape_path {
+        // `rust` resolves `CapeChoice::Local(id)` from `<player_dir>/game-wardrobe/images/<id>.png`
+        // where `id` is a 64-character lowercase hex SHA-256 digest, and Starling's `skins::read_cape`
+        // expects a standard 64x32 PNG. Normalize online/HD/animated cape sheets to 64x32 PNG first,
+        // and write to both `game_home` and `private_home`.
+        use sha2::{Digest, Sha256};
+        if let Ok(raw_bytes) = std::fs::read(&src) {
+            let mut extra_frames: Vec<Vec<u8>> = Vec::new();
+            let normalized_bytes = crate::skins::read_cape_sheet(&raw_bytes)
+                .ok()
+                .and_then(|(img, frames)| {
+                    let frames = (frames as u32).max(1);
+                    let normalize_frame = |frame: image::RgbaImage| -> Option<Vec<u8>> {
+                        let out_img = if frame.width() == 64 && frame.height() == 32 {
+                            frame
+                        } else if frame.width() <= 64 && frame.height() <= 32 {
+                            let mut canvas = image::RgbaImage::new(64, 32);
+                            image::imageops::overlay(&mut canvas, &frame, 0, 0);
+                            canvas
+                        } else {
+                            image::imageops::resize(
+                                &frame,
+                                64,
+                                32,
+                                image::imageops::FilterType::Nearest,
+                            )
+                        };
+                        let mut out = std::io::Cursor::new(Vec::new());
+                        image::DynamicImage::ImageRgba8(out_img)
+                            .write_to(&mut out, image::ImageFormat::Png)
+                            .ok()?;
+                        Some(out.into_inner())
+                    };
+                    if frames > 1 && img.height() >= frames {
+                        let frame_h = (img.height() / frames).max(1);
+                        let mut first = None;
+                        for fi in 0..frames.min(64) {
+                            let cropped = image::imageops::crop_imm(
+                                &img,
+                                0,
+                                fi * frame_h,
+                                img.width(),
+                                frame_h,
+                            )
+                            .to_image();
+                            if let Some(png) = normalize_frame(cropped) {
+                                if first.is_none() {
+                                    first = Some(png.clone());
+                                }
+                                extra_frames.push(png);
+                            }
+                        }
+                        first
+                    } else {
+                        normalize_frame(img)
+                    }
+                })
+                .unwrap_or(raw_bytes);
+            let id = format!("{:x}", Sha256::digest(&normalized_bytes));
+            let game_images = game_home.join("game-wardrobe").join("images");
+            let priv_images = private_home.join("game-wardrobe").join("images");
+            let _ = std::fs::create_dir_all(&priv_images);
+            let _ = std::fs::write(priv_images.join(format!("{id}.png")), &normalized_bytes);
+            if extra_frames.len() > 1 {
+                let _ = std::fs::write(
+                    priv_images.join(format!("{id}_frames.txt")),
+                    extra_frames.len().to_string(),
+                );
+                for (fi, fbytes) in extra_frames.iter().enumerate() {
+                    let _ = std::fs::write(priv_images.join(format!("{id}_f{fi}.png")), fbytes);
+                }
+            }
+            if std::fs::create_dir_all(&game_images).is_ok()
+                && std::fs::write(game_images.join(format!("{id}.png")), &normalized_bytes).is_ok()
+            {
+                if extra_frames.len() > 1 {
+                    let _ = std::fs::write(
+                        game_images.join(format!("{id}_frames.txt")),
+                        extra_frames.len().to_string(),
+                    );
+                    for (fi, fbytes) in extra_frames.iter().enumerate() {
+                        let _ = std::fs::write(game_images.join(format!("{id}_f{fi}.png")), fbytes);
+                    }
+                }
+                serde_json::json!({ "local": id })
+            } else {
+                serde_json::json!("account")
+            }
+        } else {
+            serde_json::json!("account")
+        }
+    } else {
+        serde_json::json!("account")
+    };
+
+    // Also mirror Volt+'s wardrobe gallery into `game-wardrobe` if present so in-game Skin
+    // Customization sees the player's imported skins and capes.
+    let volt_wardrobe = private_home.join("wardrobe");
+    if volt_wardrobe.join("wardrobe.json").is_file() {
+        let target_wardrobe = game_home.join("game-wardrobe");
+        let _ = std::fs::create_dir_all(target_wardrobe.join("images"));
+        let _ = std::fs::copy(
+            volt_wardrobe.join("wardrobe.json"),
+            target_wardrobe.join("wardrobe.json"),
+        );
+        if let Ok(entries) = std::fs::read_dir(volt_wardrobe.join("images")) {
+            for entry in entries.flatten() {
+                if entry.path().is_file() {
+                    let dst = target_wardrobe.join("images").join(entry.file_name());
+                    if !dst.exists() {
+                        let _ = std::fs::copy(entry.path(), dst);
+                    }
+                }
+            }
+        }
+    }
+
+    let profiles_path = game_home.join("sunrise-skins.json");
+    let mut all = std::fs::read(&profiles_path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&b).ok())
+        .unwrap_or_default();
+    let model = if slim { "slim" } else { "classic" };
+    let entry_obj = serde_json::json!({
+        "skin": skin_file,
+        "model": model,
+        "wardrobe": {
+            "skin": skin_file,
+            "model": model,
+        },
+        "cape": cape_choice,
+    });
+    all.insert(profile_key.to_owned(), entry_obj.clone());
+    all.insert(String::new(), entry_obj);
+    if let Ok(text) = serde_json::to_string_pretty(&all) {
+        let _ = std::fs::write(&profiles_path, format!("{text}\n"));
+        let _ = std::fs::write(private_home.join("sunrise-skins.json"), format!("{text}\n"));
+    }
+}
+
+/// Synchronizes Volt Plus's active account / offline selection into `files/accounts/accounts.json`
+/// (and seals the active online account's secrets via Android Keystore) so `rust`'s in-game
+/// profile metadata, skin/cape cloud state, and background token renewal match Volt Plus.
+fn sync_accounts_to_rust(private_home: &Path, offline_name: &str) -> String {
+    let accounts = crate::account::Accounts::load();
+    let rust_dir = private_home.join("accounts");
+    let _ = std::fs::create_dir_all(&rust_dir);
+
+    let sanitized_offline = {
+        let trimmed = offline_name.trim();
+        let valid: String = trimmed
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .take(16)
+            .collect();
+        if valid.is_empty() {
+            "Player".to_owned()
+        } else {
+            valid
+        }
+    };
+
+    if let Some(selected) = accounts.selected() {
+        let r_key = rust_account_key(&selected.key());
+        // Seal the account's current secrets under `rust`'s keystore alias if available so
+        // `accounts::resume()` in `:rust` keeps the session renewed instead of clearing it.
+        let mut sealed_ok = false;
+        if let Ok(Some(raw_secret)) = crate::account::SecretStore::get(
+            crate::account::store(),
+            &selected.key(),
+        ) {
+            sealed_ok = crate::platform::sync_rust_account_secret(&r_key, &raw_secret);
+        }
+
+        let provider = match selected.provider {
+            crate::account::Provider::Microsoft => "microsoft",
+            crate::account::Provider::Ely => "ely",
+        };
+        let rust_accounts = if sealed_ok {
+            serde_json::json!({
+                "accounts": [{
+                    "provider": provider,
+                    "uuid": selected.uuid,
+                    "name": selected.name,
+                    "skin": selected.skin,
+                    "cape": selected.cape,
+                }],
+                "selected": r_key,
+                "offline": [sanitized_offline],
+                "offline_selected": serde_json::Value::Null,
+            })
+        } else {
+            // Keep `selected: null` if sealing was unavailable so `accounts::resume()` leaves the
+            // `--session-file` auth session intact in memory.
+            serde_json::json!({
+                "accounts": [],
+                "selected": serde_json::Value::Null,
+                "offline": [sanitized_offline],
+                "offline_selected": serde_json::Value::Null,
+            })
+        };
+        if let Ok(text) = serde_json::to_string_pretty(&rust_accounts) {
+            let _ = std::fs::write(rust_dir.join("accounts.json"), format!("{text}\n"));
+        }
+        return r_key;
+    }
+
+    let rust_accounts = serde_json::json!({
+        "accounts": [],
+        "selected": serde_json::Value::Null,
+        "offline": [sanitized_offline],
+        "offline_selected": sanitized_offline,
+    });
+    if let Ok(text) = serde_json::to_string_pretty(&rust_accounts) {
+        let _ = std::fs::write(rust_dir.join("accounts.json"), format!("{text}\n"));
+    }
+    format!("offline:{sanitized_offline}")
+}
+
+/// Ensures `android-launcher.json` in `storage_root` has `"onboarding": "complete"` and
+/// `"open_directly": true` with Volt Plus's active `profile` so `ha_launcher::start()` enters
+/// `Start::Game(instance)` immediately and never triggers Starling's onboarding screen.
+fn ensure_direct_launcher_markers(private_home: &Path, storage_root: &Path, profile: u32, name: &str) -> Result<(), String> {
+    std::fs::create_dir_all(private_home).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(storage_root).map_err(|e| e.to_string())?;
+
+    let launcher_json = storage_root.join("android-launcher.json");
+    let mut obj = std::fs::read(&launcher_json)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&b).ok())
+        .unwrap_or_default();
+    obj.insert("profile".into(), serde_json::json!(profile));
+    obj.insert("onboarding".into(), serde_json::json!("complete"));
+    obj.insert("open_directly".into(), serde_json::json!(true));
+    if !name.trim().is_empty() {
+        obj.insert("name".into(), serde_json::json!(name.trim()));
+    }
+    let text = serde_json::to_string_pretty(&obj).map_err(|e| e.to_string())?;
+    let part = storage_root.join("android-launcher.rust.partial");
+    std::fs::write(&part, format!("{text}\n")).map_err(|e| e.to_string())?;
+    std::fs::rename(&part, &launcher_json).map_err(|e| e.to_string())?;
+
+    // Clear any stale `launcher-open` marker and set direct-play + suppressed-offer markers.
+    let _ = std::fs::remove_file(private_home.join(OPEN_MARKER));
+    std::fs::write(private_home.join(PLAY_MARKER), b"").map_err(|e| e.to_string())?;
+    let _ = std::fs::write(private_home.join(FILES_OFFER_DECLINED), b"");
+    let _ = std::fs::write(private_home.join(SUNRISE_IMPORT_ANSWERED), b"");
+    Ok(())
+}
+
+/// Writes `files/sunrise-args.txt` for the upcoming `:rust` launch: one CLI argument or
+/// `ENV_VAR=value` per line.
+fn write_rust_args(handoff: &RustHandoff) -> Result<(), String> {
+    let mut lines: Vec<String> = Vec::new();
+
+    if handoff.open_gl {
+        lines.push("WGPU_BACKEND=gl".into());
+    }
+    if !handoff.gpu_batching {
+        lines.push("SUNRISE_GPU_CULL=0".into());
+    }
+
+    lines.push("--game-dir".into());
+    lines.push(handoff.game_home.to_string_lossy().into_owned());
+
+    if let Some(session) = &handoff.session_file {
+        lines.push("--session-file".into());
+        lines.push(session.to_string_lossy().into_owned());
+    } else if !handoff.offline_name.trim().is_empty() {
+        lines.push("--name".into());
+        lines.push(handoff.offline_name.trim().to_owned());
+    }
+
+    if let Some(world) = &handoff.world {
+        if !world.trim().is_empty() {
+            lines.push("--quickPlaySingleplayer".into());
+            lines.push(world.trim().to_owned());
+        }
+    } else if !handoff.server.trim().is_empty() {
+        lines.push("--server".into());
+        lines.push(handoff.server.trim().to_owned());
+    }
+
+    for arg in &handoff.extra_arguments {
+        let trimmed = arg.trim();
+        if !trimmed.is_empty() {
+            lines.push(trimmed.to_owned());
+        }
+    }
+
+    let body = if lines.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", lines.join("\n"))
+    };
+    std::fs::write(handoff.private_home.join(RUST_ARGS_FILE), body).map_err(|e| e.to_string())
+}
+
+/// Prepares all configuration, appearance, and session files and launches `GameActivity`
+/// directly into `rust`.
+pub fn launch(handoff: &RustHandoff) -> Result<(), String> {
+    std::fs::create_dir_all(&handoff.game_home).map_err(|e| e.to_string())?;
+    let _ = std::fs::create_dir_all(handoff.game_home.join("screenshots"));
+
+    ensure_direct_launcher_markers(
+        &handoff.private_home,
+        &handoff.private_home,
+        handoff.profile,
+        &handoff.offline_name,
+    )?;
+
+    sync_horizon_files_to_rust(&handoff.private_home);
+    sync_horizon_files_to_rust(&handoff.game_home);
+
+    let profile_key = sync_accounts_to_rust(&handoff.private_home, &handoff.offline_name);
+    sync_appearance_to_rust(&handoff.private_home, &handoff.game_home, &profile_key);
+
+    write_rust_args(handoff)?;
+
+    if !crate::platform::launch_rust(&handoff.private_home) {
+        return Err("Android could not launch rust. Try tapping Play again.".into());
+    }
+    Ok(())
+}
+
+/// Unpacks `assets/prepare-kit.zip` into `kit`, downloads the pinned Mojang files and Android
+/// JRE 25, runs `starling-prepare` with the bundled `libstarling_java.so` / `libstarling_javac.so`,
+/// and activates `<private_home>/resources/sunrise-resources.json` — all from Volt Plus's own
+/// dashboard progress bar so Starling never shows its own setup screen.
+pub fn install_controlled(
+    private_home: &Path,
+    library_dir: &Path,
+    kit_bytes: &[u8],
+    on_progress: impl Fn(horizon_client::official_install::InstallProgress) -> bool + Sync,
+) -> Result<(), String> {
+    use horizon_client::official_install::{InstallProgress, InstallStage};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let cancelled = AtomicBool::new(false);
+    let report = |stage: InstallStage, done: u64, total: u64| {
+        if !on_progress(InstallProgress { stage, done, total }) {
+            cancelled.store(true, Ordering::Relaxed);
+        }
+    };
+
+    report(InstallStage::Metadata, 0, 1);
+
+    // 1. Unpack assets/prepare-kit.zip into <private>/preparer/kit
+    let prep_home = private_home.join("preparer");
+    let kit = prep_home.join("kit");
+    let _ = std::fs::remove_dir_all(&kit);
+    std::fs::create_dir_all(&kit).map_err(|e| format!("prepare-kit dir: {e}"))?;
+    {
+        let cursor = std::io::Cursor::new(kit_bytes);
+        let mut archive =
+            zip::ZipArchive::new(cursor).map_err(|e| format!("prepare-kit.zip: {e}"))?;
+        for i in 0..archive.len() {
+            let mut entry = archive
+                .by_index(i)
+                .map_err(|e| format!("prepare-kit.zip entry: {e}"))?;
+            let Some(rel) = entry.enclosed_name() else {
+                continue;
+            };
+            let dest = kit.join(rel);
+            if entry.is_dir() {
+                std::fs::create_dir_all(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+            } else {
+                if let Some(parent) = dest.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| format!("{}: {e}", parent.display()))?;
+                }
+                let mut out = std::fs::File::create(&dest)
+                    .map_err(|e| format!("{}: {e}", dest.display()))?;
+                std::io::copy(&mut entry, &mut out)
+                    .map_err(|e| format!("{}: {e}", dest.display()))?;
+            }
+        }
+    }
+    if !starling_prepare::exporters::available(&kit) {
+        return Err("The bundled Starling exporter kit is missing or damaged.".into());
+    }
+
+    // 2. Read the pinned Minecraft version from the bundled Starling prepare-kit's research-lock.json
+    let lock_text = std::fs::read_to_string(kit.join("research-lock.json"))
+        .map_err(|e| format!("research-lock.json: {e}"))?;
+    let lock_json: serde_json::Value = serde_json::from_str(&lock_text)
+        .map_err(|e| format!("Invalid research-lock.json: {e}"))?;
+    let pins = starling_prepare::account_files::Pins::read(&lock_json)
+        .ok_or("research-lock.json is missing the pinned Minecraft version.")?;
+    report(InstallStage::Metadata, 1, 1);
+
+    // 3. Download official Minecraft jars & assets from Mojang into <private>/minecraft
+    let minecraft_dir = private_home.join("minecraft");
+    std::fs::create_dir_all(&minecraft_dir).map_err(|e| format!("minecraft dir: {e}"))?;
+    let installed = starling_prepare::account_files::download(
+        &starling_prepare::account_files::Sources::live(),
+        &pins,
+        &minecraft_dir,
+        starling_prepare::account_files::Wanted {
+            server: true,
+            libraries: true,
+            assets: true,
+        },
+        &|p| {
+            let total = p.bytes_total.max(1);
+            report(InstallStage::Download, p.bytes.min(total), total);
+        },
+        &|| cancelled.load(Ordering::Relaxed),
+    )?;
+    if cancelled.load(Ordering::Relaxed) {
+        return Err("Download cancelled.".into());
+    }
+    let server_jar = installed
+        .server_jar
+        .ok_or("The Minecraft server jar was not downloaded.")?;
+
+    // 4. Download & unpack the Android Java 25 runtime
+    let runtime = starling_prepare::account_java::android_runtime(std::env::consts::ARCH)
+        .ok_or("No Android Java 25 runtime is available for this CPU architecture.")?;
+    let jre = prep_home.join("jre25");
+    report(InstallStage::Extract, 0, runtime.size.max(1));
+    starling_prepare::account_java::install(
+        runtime,
+        &jre,
+        &|done, total| {
+            report(InstallStage::Extract, done.min(total.max(1)), total.max(1));
+        },
+        &|| cancelled.load(Ordering::Relaxed),
+    )?;
+    if cancelled.load(Ordering::Relaxed) {
+        return Err("Download cancelled.".into());
+    }
+
+    // 5. Run starling-prepare using the bundled libstarling_java.so / libstarling_javac.so
+    let temp = prep_home.join("tmp");
+    std::fs::create_dir_all(&temp).map_err(|e| format!("preparer tmp: {e}"))?;
+    let env_str = |p: &Path| p.display().to_string();
+    starling_prepare::java::supply(starling_prepare::java::Supplied {
+        java: library_dir.join("libstarling_java.so"),
+        javac: library_dir.join("libstarling_javac.so"),
+        env: vec![
+            ("STARLING_JAVA_HOME".into(), env_str(&jre)),
+            (
+                "LD_LIBRARY_PATH".into(),
+                format!("{}:{}", env_str(&jre.join("lib")), env_str(library_dir)),
+            ),
+            ("JAVA_HOME".into(), env_str(&jre)),
+            ("TMPDIR".into(), env_str(&temp)),
+            (
+                "JAVA_TOOL_OPTIONS".into(),
+                format!(
+                    "-Djava.io.tmpdir={} -XX:ActiveProcessorCount=2 -XX:+UseSerialGC -XX:TieredStopAtLevel=1",
+                    env_str(&temp)
+                ),
+            ),
+        ],
+    });
+
+    let prep_step = std::sync::atomic::AtomicU64::new(0);
+    report(InstallStage::WorldData, 0, 100);
+    let made = starling_prepare::prepare(
+        &starling_prepare::Options {
+            root: kit.clone(),
+            import: true,
+            minecraft_dir: Some(minecraft_dir.clone()),
+            server_jar: Some(server_jar),
+            java_home: None,
+            inputs: Default::default(),
+            output: None,
+        },
+        &|_line| {
+            let n = prep_step.fetch_add(1, Ordering::Relaxed).min(95);
+            report(InstallStage::WorldData, n, 100);
+        },
+    )?;
+    report(InstallStage::WorldData, 100, 100);
+
+    // 6. Copy sounds & activate into <private>/resources
+    report(InstallStage::Finalize, 0, 3);
+    let _ = starling_prepare::sounds::sounds(&kit, Some(&minecraft_dir), &|_| {});
+    let _ = starling_prepare::sounds::panorama(&kit, Some(&minecraft_dir), &|_| {});
+    let _ = starling_prepare::sounds::fonts(&kit, Some(&minecraft_dir), &|_| {});
+    let _ = starling_prepare::sounds::languages(&kit, Some(&minecraft_dir), &|_| {});
+    let _ = starling_prepare::sounds::packs(&kit, Some(&minecraft_dir), &|_| {});
+    report(InstallStage::Finalize, 1, 3);
+
+    let resources = private_home.join("resources");
+    let staging = private_home.join("resources.new");
+    let backup = private_home.join("resources.old");
+    let _ = std::fs::remove_dir_all(&staging);
+    let _ = std::fs::remove_dir_all(&backup);
+    std::fs::rename(&made, &staging).map_err(|e| format!("stage resources: {e}"))?;
+    if resources.exists() {
+        std::fs::rename(&resources, &backup).map_err(|e| format!("backup resources: {e}"))?;
+    }
+    if let Err(e) = std::fs::rename(&staging, &resources) {
+        if backup.exists() {
+            let _ = std::fs::rename(&backup, &resources);
+        }
+        return Err(format!("activate resources: {e}"));
+    }
+    let _ = std::fs::remove_dir_all(&backup);
+    report(InstallStage::Finalize, 2, 3);
+
+    // Clean up temporary runtime & work files
+    for dir in [&jre, &kit.join(".local"), &temp] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    report(InstallStage::Finalize, 3, 3);
+    Ok(())
+}

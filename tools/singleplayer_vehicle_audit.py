@@ -4,7 +4,7 @@
 A fresh world's player file is given a horse with a pig passenger, present only
 in RootVehicle.Entity, as ServerPlayer.saveParentVehicle writes it. Attach names
 the pig rather than the root horse. Both loading this fixture and reopening its
-Sunrise save must retain one horse, one pig, and the correct mounted player.
+Horizon save must retain one horse, one pig, and the correct mounted player.
 Every process uses fresh scratch homes; only the fixture's saves are copied.
 """
 import argparse
@@ -16,12 +16,8 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
-import sys
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from tools import lab, anvil_dump
-from tools.agent_control_e2e import Cli
+import lab, anvil_dump
+from agent_control_e2e import Cli
 def text(v):
  b=v.encode();return struct.pack('>H',len(b))+b
 def tag(t,n,b):return bytes([t])+text(n)+b
@@ -32,11 +28,12 @@ def run(mode, bins, resources):
  with tempfile.TemporaryDirectory(prefix='vehicle-proof-') as tmp:
   work=Path(tmp); previous=None
   for stage in range(3):
-   env=lab.game_env({k:v for k,v in os.environ.items() if k not in ('SUNRISE_HOME','SUNRISE_LAUNCHER_HOME','XDG_DATA_HOME','XDG_CONFIG_HOME')})
-   home=Path(env['SUNRISE_HOME'])
+   env=lab.game_env({k:v for k,v in os.environ.items() if k not in ('HORIZON_HOME','HORIZON_LAUNCHER_HOME','XDG_DATA_HOME','XDG_CONFIG_HOME')})
+   home=Path(env['HORIZON_HOME'])
    if previous:shutil.copytree(previous,home/'saves')
-   sock=work/f'{stage}.sock';cli=Cli(bins/'sunrise-ctl',sock,home,env)
-   args=[str(bins/'sunrise-client'),'--resources',str(resources),'--world','VehicleProof','--creative','--offscreen','--render-distance','2','--control','--control-socket',str(sock)]
+   sock=work/f'{stage}.sock';cli=Cli(bins/'horizon-ctl',sock,home,env)
+   args=[str(bins/'horizon-client'),'--resources',str(resources),'--world','VehicleProof','--creative','--offscreen','--render-distance','2','--control','--control-socket',str(sock)]
+   if mode=='in-frame':args+=['--in-frame']
    with (work/f'{stage}.log').open('w') as out:
     p=subprocess.Popen(args,cwd=home,env=env,stdout=out,stderr=out)
     try:
@@ -70,5 +67,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bin-dir', type=Path, required=True)
     parser.add_argument('--resources', type=Path, default=lab.RESOURCES)
+    parser.add_argument('--mode', choices=['server', 'in-frame', 'both'], default='both')
     args = parser.parse_args()
-    run('server', args.bin_dir.resolve(), args.resources.resolve())
+    for mode in (('server', 'in-frame') if args.mode == 'both' else (args.mode,)):
+        run(mode, args.bin_dir.resolve(), args.resources.resolve())

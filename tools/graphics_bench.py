@@ -25,10 +25,12 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-from tools import lab
+try:
+    from . import lab
+except ImportError:
+    import lab
 
+ROOT = Path(__file__).resolve().parent.parent
 SEED = "1234"
 WORLD = "GraphicsBench"
 # (name, from xyz, to xyz, pitch): straight flights at a constant speed over
@@ -58,6 +60,8 @@ def vscreen_env():
             env[k] = v
     env.pop("DISPLAY", None)
     # lab.game_env: no sound on the machine's speakers, and scratch folders instead of the player's.
+    # Benchmark games do not reach the telemetry server (docs/telemetry.md).
+    env["HORIZON_TELEMETRY_URL"] = "off"
     return env
 
 
@@ -164,9 +168,9 @@ def main():
     if args.compare:
         compare(*args.compare)
         return
-    ctl = Path(args.build).resolve() / "sunrise-ctl"
+    ctl = Path(args.build).resolve() / "horizon-ctl"
     if not ctl.exists():
-        sys.exit(f"{ctl} missing: cargo build --release -p sunrise-game -p sunrise-client-lib --bins")
+        sys.exit(f"{ctl} missing: cargo build --release -p horizon-client --bins")
     cwd = ROOT / ".local/graphics-bench"
     shutil.rmtree(cwd / "saves" / WORLD, ignore_errors=True)
     cwd.mkdir(parents=True, exist_ok=True)
