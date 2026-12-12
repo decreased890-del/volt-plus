@@ -501,8 +501,8 @@ impl crate::game::ClientGame<'_> {
         }
         self.ensure_player_model();
         #[cfg(target_os = "android")]
-        if self.client.settings.file.bool("modelPart_cape") && self.has_animated_cape() {
-            if let Some(cape) = self.wardrobe_cape(None) {
+        if self.client.settings.file.bool("modelPart_cape") {
+            if let Some(cape) = self.tick_animated_cape() {
                 if let Some(m) = self.client.player_model.as_mut() {
                     m.cape = Some(cape);
                 }

@@ -50,8 +50,13 @@ impl Wardrobe {
 }
 
 impl crate::game::ClientGame<'_> {
-    pub(in crate::game) fn has_animated_cape(&self) -> bool {
-        self.client.own_skin.wardrobe.has_animated_cape()
+    pub(in crate::game) fn tick_animated_cape(&mut self) -> Option<String> {
+        self.ensure_wardrobe_profile();
+        if self.client.own_skin.wardrobe.has_animated_cape() {
+            self.wardrobe_cape(None)
+        } else {
+            None
+        }
     }
 
     pub(in crate::game) fn draw_wardrobe_preview(&mut self, batch: &mut HudBatch) {
