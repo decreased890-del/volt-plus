@@ -9377,7 +9377,9 @@ impl Launcher {
             SettingsCategory::Controls => {
                 let studio_offset = 196.0;
                 let zalith_studio_available = crate::native_ime::zalith_studio_available();
-                let count = 26 + usize::from(zalith_studio_available);
+                let count = 25
+                    + usize::from(zalith_studio_available)
+                    + usize::from(horizon_client::touch_ui::INGAME_VOLT_OVERLAY_ENABLED);
                 let max_scroll =
                     (studio_offset + count as f32 * step_y - (list_bottom - list_top)).max(0.0);
                 self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
@@ -9662,6 +9664,12 @@ impl Launcher {
                         },
                     ),
                 ];
+
+                if !horizon_client::touch_ui::INGAME_VOLT_OVERLAY_ENABLED {
+                    // The V+ hub (including its in-game recorder page) is hidden for this
+                    // diagnostic build, so don't show a settings toggle that cannot take effect.
+                    rows.retain(|(title, _, _)| *title != "Show V+ Overlay Button");
+                }
 
                 if zalith_studio_available {
                     rows.insert(4, (

@@ -11,6 +11,10 @@ use std::{
 };
 use winit::{event::TouchPhase, keyboard::KeyCode};
 
+/// Temporarily disable Volt Plus's in-game bubble, control hub, and its recorder controls
+/// while testing crash reports. Flip back on when the overlay is ready to return.
+pub const INGAME_VOLT_OVERLAY_ENABLED: bool = false;
+
 #[path = "replay_hud.rs"]
 mod replay_hud;
 pub use replay_hud::draw_recording_badge;
@@ -2141,6 +2145,11 @@ impl TouchUi {
         in_menu: bool,
         hiding_controls: bool,
     ) -> bool {
+        // The Control Hub contains the custom recorder controls too. Keep both off for this
+        // diagnostic build without changing any saved touch/HUD settings.
+        if !INGAME_VOLT_OVERLAY_ENABLED {
+            return false;
+        }
         if self.floating_menu {
             return true;
         }
@@ -11820,6 +11829,19 @@ pub fn touch_hud_editor(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn temporary_diagnostic_build_hides_volt_hub_and_recorder_controls() {
+        let settings = crate::touch::Settings::default();
+        for menu_open in [false, true] {
+            let ui = TouchUi {
+                floating_menu: menu_open,
+                ..Default::default()
+            };
+            assert!(!ui.overlay_button_visible(&settings, false, false));
+            assert!(!ui.overlay_button_visible(&settings, true, true));
+        }
+    }
+
     #[test]
     fn explicit_mouse_drag_does_not_generate_an_extra_tap_or_hold_click() {
         let mut ui = TouchUi::default();
