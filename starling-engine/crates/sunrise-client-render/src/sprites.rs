@@ -221,6 +221,9 @@ enum Slot {
 pub const SPRITE_SIZE: u32 = 16;
 /// The largest sprite array (all layers of the top mip level) when the settings leave it to
 /// Sunrise: resource packs with bigger textures are sampled down to fit.
+#[cfg(target_os = "android")]
+pub const DEFAULT_TEXTURE_BUDGET: u64 = 16 << 20;
+#[cfg(not(target_os = "android"))]
 pub const DEFAULT_TEXTURE_BUDGET: u64 = 256 << 20;
 /// The budget in bytes the next resource load keeps to (`set_texture_budget`).
 static TEXTURE_BUDGET: std::sync::atomic::AtomicU64 =
