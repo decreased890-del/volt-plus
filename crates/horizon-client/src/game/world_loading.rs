@@ -615,6 +615,14 @@ pub(super) fn level_shapes(
     shapes
 }
 
+fn streaming_worker_count(android: bool, is_client: bool, workers: usize) -> usize {
+    if android && !is_client {
+        workers.div_ceil(2).max(1)
+    } else {
+        workers
+    }
+}
+
 pub(super) fn make_streaming(
     res: &Resources,
     pack: &PackResources,
@@ -697,13 +705,14 @@ pub(super) fn make_streaming(
             }
         }
     });
-    let worker_threads = if cfg!(target_os = "android") && !options.execution_role.is_client() {
-        (res.threads() / 2).max(2)
-    } else if cfg!(target_os = "android") {
-        res.threads().min(4)
-    } else {
-        res.threads()
-    };
+    // Keep integrated-server chunk generation within the same Android pool budget as
+    // the client. The previous `res.threads()` split ignored the configured/low-RAM cap
+    // and could run three server workers beside four client workers during world entry.
+    let worker_threads = streaming_worker_count(
+        cfg!(target_os = "android"),
+        options.execution_role.is_client(),
+        settings.horizon.worker_threads(),
+    );
     let mut streaming = if let Some(inner) = debug {
         Streaming::new(
             Arc::new(Persistent {
@@ -826,6 +835,14 @@ pub(super) fn make_streaming(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn integrated_android_chunk_workers_share_the_client_budget() {
+        assert_eq!(streaming_worker_count(true, false, 2), 1);
+        assert_eq!(streaming_worker_count(true, false, 4), 2);
+        assert_eq!(streaming_worker_count(true, true, 2), 2);
+        assert_eq!(streaming_worker_count(false, false, 6), 6);
+    }
 
     #[test]
     fn polling_does_not_wait_for_world_initialization() {

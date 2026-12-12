@@ -12282,12 +12282,7 @@ impl Launcher {
                 self.catalog.status =
                     "Preparing local diagnostic ZIP. No upload; review before sharing.".into();
                 std::thread::spawn(move || {
-                    let result = crate::diagnostics::export(&home).map(|p| {
-                        p.file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned()
-                    });
+                    let result = crate::diagnostics::export(&home);
                     let _ = sender.send(result);
                 });
             }
@@ -13426,6 +13421,10 @@ impl Launcher {
                     );
                 }
             }
+            crate::catalog::apply_low_memory_gameplay_limits(
+                settings,
+                horizon_client::android_runtime::is_low_ram_android(),
+            );
         });
         self.modify_touch_settings(|touch_cfg| {
             touch_cfg.disable_game_animations = cfg.disable_game_animations;
