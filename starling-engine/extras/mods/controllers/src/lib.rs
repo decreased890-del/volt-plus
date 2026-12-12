@@ -1137,7 +1137,8 @@ impl mod_api::Hooks for Controllers {
         if let Ok(mut actions) = ACTIONS.lock() {
             actions.clear();
         }
-        if event.screen.id == "options" {
+        // Starling: a phone's Controls page has its own Controller Settings row (options_ui).
+        if event.screen.id == "options" && !cfg!(target_os = "android") {
             SettingsUi::mount_controls_button(host, event.screen.rect, event.widgets);
         } else if event.screen.mod_screen == Some(MOD_ID) {
             let Ok(mut sh) = SHARED.lock() else {

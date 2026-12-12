@@ -1397,7 +1397,7 @@ impl Loading {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } if self.menu.options_open => {
-                if state == ElementState::Pressed && self.menu.options.selected_key.is_some() {
+                if state == ElementState::Pressed && self.menu.options.waiting_for_mouse() {
                     self.menu.options.modifiers = glfw_modifiers(self.menu.modifiers);
                     let events = self.menu.options.bind_mouse(&mut self.settings, button);
                     self.menu_option_events(events);

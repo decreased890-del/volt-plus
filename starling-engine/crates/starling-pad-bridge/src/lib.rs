@@ -52,6 +52,19 @@ pub struct Source {
 
 static SOURCE: OnceLock<Source> = OnceLock::new();
 static CLAIMED: AtomicBool = AtomicBool::new(false);
+static RUMBLE: AtomicBool = AtomicBool::new(true);
+
+/// The game's vibration switch (the launcher's "Vibrate", the touch layout's `vibrate`), which
+/// the mod's rumble obeys too: with it off the controller stays still, as it did when the game's
+/// own pad played it (#1356).
+pub fn allow_rumble(on: bool) {
+    RUMBLE.store(on, Ordering::Relaxed);
+}
+
+/// Whether the game lets the controller rumble ([`allow_rumble`]).
+pub fn rumble_allowed() -> bool {
+    RUMBLE.load(Ordering::Relaxed)
+}
 
 /// The game offers the phone's controllers (once; a second offer is ignored).
 pub fn provide(source: Source) {

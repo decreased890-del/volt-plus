@@ -19,7 +19,7 @@ BUILD_ASSETS = {'assets/dexopt/baseline.prof', 'assets/dexopt/baseline.profm'}
 LICENSE_ASSETS = {'assets/LICENSE.txt', 'assets/THIRD_PARTY_NOTICES.md'}
 # Nexora's resource pack, still recursively inspected for private data.
 NEXORA_ASSETS = {'assets/nexora.zip'}
-# Bundled prebuilt `rust` (Starling v0.9.1) on-device preparation kit, setup UI pack,
+# Bundled prebuilt `rust` (Starling v0.9.2) on-device preparation kit, setup UI pack,
 # bundled visuals shader pack, and diagnostic fonts (still recursively inspected for private data).
 RUST_ENGINE_ASSETS = {
     'assets/prepare-kit.zip',

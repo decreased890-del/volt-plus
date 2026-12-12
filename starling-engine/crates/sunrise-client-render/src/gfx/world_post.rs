@@ -481,6 +481,15 @@ impl Post {
         self.target = None;
     }
 
+    /// Drops the scaled world target and TAA history on a low-memory warning. `prepare` makes
+    /// them again before the next frame; the pipelines and settings stay, so nothing visible
+    /// changes except that TAA's history starts fresh.
+    pub fn release_memory(&mut self) {
+        self.target = None;
+        self.taa_this_frame.jitter[2] = 1.0;
+        self.taa_previous = None;
+    }
+
     /// The world's colour and depth targets this frame, or `None` to draw
     /// it straight to the screen.
     /// `always`: a target even at scale 1 without anti-aliasing (a shader pack reads it).

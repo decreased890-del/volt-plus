@@ -56,6 +56,17 @@ impl Readback {
         self.texture.clone()
     }
 
+    /// Gives back the screenshot target and its blitter on a low-memory warning: both are
+    /// remade on the next frame that needs them. A frame still waiting to reach the swapchain
+    /// keeps its textures, so releasing memory never drops a drawn picture.
+    pub fn release(&mut self) {
+        if !self.drawn {
+            self.texture = None;
+            self.finished = None;
+        }
+        self.blitter = None;
+    }
+
     /// The frame `target` gave, finished onto 8 bits of the swapchain image `surface`'s format,
     /// clipped and rounded as an 8-bit frame holds it, for what draws over it from here on
     /// (`Renderer::overlay_format`): `surface` itself, or, for a screenshot it can't be copied

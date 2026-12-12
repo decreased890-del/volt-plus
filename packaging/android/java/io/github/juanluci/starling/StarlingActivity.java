@@ -999,10 +999,57 @@ public class StarlingActivity extends NativeActivity {
         return best;
     }
 
+    /**
+     * The display mode of the screen's size whose refresh rate is the slowest at or above `hz`
+     * (the fastest when `hz` is 0 or none reaches it), asked of the window. ANativeWindow's frame
+     * rate vote alone left a OnePlus (#1346) at 60 Hz with the game drawing 200 frames a second;
+     * the window's preferred mode is what such phones follow.
+     */
+    @SuppressWarnings("deprecation")
+    public void preferRefreshRate(final float hz) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                android.view.Display display = Build.VERSION.SDK_INT >= 30
+                        ? getDisplay()
+                        : getWindowManager().getDefaultDisplay();
+                if (display == null || getWindow() == null) {
+                    return;
+                }
+                android.view.Display.Mode current = display.getMode();
+                android.view.Display.Mode fastest = null;
+                android.view.Display.Mode fitting = null;
+                for (android.view.Display.Mode mode : display.getSupportedModes()) {
+                    if (mode.getPhysicalWidth() != current.getPhysicalWidth()
+                            || mode.getPhysicalHeight() != current.getPhysicalHeight()) {
+                        continue;
+                    }
+                    float rate = mode.getRefreshRate();
+                    if (fastest == null || rate > fastest.getRefreshRate()) {
+                        fastest = mode;
+                    }
+                    if (hz > 0 && rate >= hz - 0.5f
+                            && (fitting == null || rate < fitting.getRefreshRate())) {
+                        fitting = mode;
+                    }
+                }
+                android.view.Display.Mode chosen = fitting != null ? fitting : fastest;
+                if (chosen == null) {
+                    return;
+                }
+                android.view.WindowManager.LayoutParams params = getWindow().getAttributes();
+                if (params.preferredDisplayModeId != chosen.getModeId()) {
+                    params.preferredDisplayModeId = chosen.getModeId();
+                    getWindow().setAttributes(params);
+                }
+            }
+        });
+    }
+
     /** This APK's version (versionName), which the update prompt compares with the latest
      * release's; reports the bundled Starling engine version for native-mod builds. */
     public String versionName() {
-        return "0.9.1";
+        return "0.9.2";
     }
 
     /** Standalone Starling self-updates are disabled inside Volt Plus: Volt Plus owns APK updates. */

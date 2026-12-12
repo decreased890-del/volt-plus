@@ -15,9 +15,20 @@ pub(in super::super) const INTERFACE_WAITS_FOR_SIDE: u32 = 64;
 pub(super) static GPU_TEXTURE_SIDE: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 
-/// The renderer's word on what the GPU takes, which the atlas is packed within.
+/// The renderer's word on what the GPU takes, which the atlas is packed within. A test's
+/// `SUNRISE_GPU_TEXTURE_SIDE` (`sunrise-args.txt` sets it on a phone) takes less: a phone with a
+/// large GPU then packs the atlas as a small one must, a GE8322's 4096 (#1343).
 pub fn set_gpu_texture_side(side: u32) {
-    GPU_TEXTURE_SIDE.store(side, std::sync::atomic::Ordering::Relaxed);
+    let test = std::env::var("SUNRISE_GPU_TEXTURE_SIDE")
+        .ok()
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .filter(|&test| test > 0 && test < side);
+    if let Some(test) = test {
+        log::warn!(
+            "Sunrise: the atlas is packed for a {test}px GPU (SUNRISE_GPU_TEXTURE_SIDE); this one takes {side}px"
+        );
+    }
+    GPU_TEXTURE_SIDE.store(test.unwrap_or(side), std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The most an atlas may measure a side. On a phone the renderer finds the GPU while the atlas

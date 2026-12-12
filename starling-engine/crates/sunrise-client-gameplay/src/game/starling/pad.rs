@@ -138,6 +138,10 @@ impl crate::game::ClientGame<'_> {
         let claimed = starling_pad_bridge::claimed();
         #[cfg(not(target_os = "android"))]
         let claimed = false;
+        // The mod's rumble obeys the launcher's Vibrate switch, as the touch controls' buzz does
+        // (#1356: in 0.9.0 that buzz was the controller's only rumble).
+        #[cfg(target_os = "android")]
+        starling_pad_bridge::allow_rumble(self.client.mobile.controls.settings.vibrate);
         let hardware = if enabled || claimed {
             self.client.pad.read()
         } else {

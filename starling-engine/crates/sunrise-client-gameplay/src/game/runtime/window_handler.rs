@@ -664,6 +664,20 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
         self.exit_after_server_crash();
         self.idle(event_loop);
     }
+    /// `onLowMemory`: Android is short of memory. Give back everything the renderer can remake,
+    /// and the allocator's free pages, so the game survives instead of being killed with no Rust
+    /// panic or tombstone.
+    fn memory_warning(&mut self, _event_loop: &ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        {
+            log::info!("Android is low on memory: releasing rebuildable renderer caches");
+            crate::diagnostics::heartbeat("low_memory", || serde_json::json!({}));
+            if let Some(r) = &mut self.client.renderer.0 {
+                r.release_memory();
+            }
+            sunrise_threads::release_free_memory();
+        }
+    }
     /// Android took the window away (the app went to the background, the screen went off): its
     /// surface goes now, the sound stops, and the world is saved unless losing the focus saved it
     /// already, since the system may end the process at any time from here on. Android's UI
@@ -679,7 +693,11 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
             // may end the process in the background without another word.
             r.save_pipeline_cache();
             r.suspend();
+            #[cfg(target_os = "android")]
+            r.release_memory();
         }
+        #[cfg(target_os = "android")]
+        sunrise_threads::release_free_memory();
         self.client.audio.0.suspend_output();
         self.touch_release_all();
         self.save_for_background();

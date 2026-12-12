@@ -437,11 +437,22 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
         let native_shader = content_files::validate(&staged, request.kind, &name, || {
             CANCEL.load(Ordering::Relaxed)
         })?;
+        // Starling: a package with native code waits in `sunrise-native-mods/` for the game's
+        // Compile, as the in-game import and the catalog put it; in `sunrise-mods/` the game
+        // never found it (Discord, 10/12).
+        let mut dir = dir.clone();
+        let mut native = false;
         let name = if request.kind == Kind::Mods {
-            format!(
-                "{}.smod",
-                sunrise_mod_package::Package::read(&staged)?.manifest.id
-            )
+            let package = sunrise_mod_package::Package::read(&staged)?;
+            if package.is_native() {
+                native = true;
+                dir = request.home.join(sunrise_mod_package::mod_list::NATIVE_DIR);
+                std::fs::create_dir_all(&dir)?;
+                if std::fs::symlink_metadata(&dir)?.file_type().is_symlink() {
+                    return Err("Refusing a redirected content directory".into());
+                }
+            }
+            format!("{}.smod", package.manifest.id)
         } else if native_shader || name.to_ascii_lowercase().ends_with(".sshader") {
             let pack = sunrise_shader_api::Pack::read(&staged)?;
             sunrise_shader_api::check(&pack).map_err(|e| format!("Invalid shader pack: {e:?}"))?;
@@ -470,12 +481,18 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
             );
         } else {
             move_into(&staged, &target)?;
+            let file = target.file_name().unwrap_or_default().to_string_lossy();
             imported(
-                format!(
-                    "Imported {} into {}. Enable it in game settings.",
-                    target.file_name().unwrap_or_default().to_string_lossy(),
-                    request.kind.label()
-                ),
+                if native {
+                    format!(
+                        "Imported the native mod {file}. Compile it in the game's Options > Mods."
+                    )
+                } else {
+                    format!(
+                        "Imported {file} into {}. Enable it in game settings.",
+                        request.kind.label()
+                    )
+                },
                 request.kind,
             );
         }

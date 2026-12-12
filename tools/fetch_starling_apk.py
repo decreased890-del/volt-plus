@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch and unpack the prebuilt Starling APK into Volt+'s Android staging directories.
 
-By default downloads the ABI-matching prebuilt APK from starling-client/starling (`v0.9.1`),
+By default downloads the ABI-matching prebuilt APK from starling-client/starling (`v0.9.2`),
 verifies its SHA-256 digest against the pinned release table, and extracts ALL native libraries
 (`lib/<abi>/*.so`, including `libsunrise_android.so`, `libstarling_java*.so`, `libc++_shared.so`,
 `libadrenotools*.so`, and any `libemutls.so` / Rust dylibs) plus runtime assets into Volt+'s

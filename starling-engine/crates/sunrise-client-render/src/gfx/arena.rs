@@ -1041,6 +1041,14 @@ impl Arena {
         }
         released
     }
+    /// Gives back the buffer kept warm for the next page without touching pages that still
+    /// hold live meshes. Android asks for this on a low-memory warning and when it goes to the
+    /// background; the next allocation simply makes another one.
+    pub fn drop_spares(&mut self) {
+        if let Some(spare) = self.spare.take() {
+            free_later(vec![spare]);
+        }
+    }
 }
 
 /// The bytes past which pages of `page_bytes` stop growing: 32 MiB on 64-bit

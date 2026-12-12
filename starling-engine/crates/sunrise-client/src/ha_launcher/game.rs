@@ -60,6 +60,10 @@ impl Renderer {
         self.boot.suspend();
         self.suspended = true;
     }
+    /// Android is short of memory: give back the boot renderer's rebuildable caches.
+    pub fn release_memory(&mut self) {
+        self.boot.release_memory();
+    }
     /// The GUI atlas the launcher draws with, once it is built.
     pub fn set_loading_ui(&mut self, atlas: &HudAtlas, panorama: &Faces) -> Result<()> {
         atlas.font.reset_cache();

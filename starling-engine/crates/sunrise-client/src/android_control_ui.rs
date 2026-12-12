@@ -175,6 +175,9 @@ pub enum InGameMenuAction {
     OpenControlEditor,
     SetControlStyle(crate::android_controls::ControlStyle),
     SelectPreset(String),
+    /// The system's file picker, for another launcher's layout (Zalith Launcher 2, MojoLauncher):
+    /// the imports make a GoyControl preset of it and the controls take it.
+    ImportPreset,
     /// Delete a user-created preset of the active control system (the protected Default stays).
     DeletePreset(String),
     CopyPreset {
@@ -1178,6 +1181,12 @@ const HUB_LINE_END: f32 = 292.0;
 fn hub_launcher_button(dx: f32, dy: f32, dw: f32) -> Option<[f32; 4]> {
     let r = [dx + dw - 272.0, dy + 10.0, 76.0, 28.0];
     (r[0] >= dx + HUB_TITLE_END).then_some(r)
+}
+
+/// The presets window's Import button, left of its Back (drawn and hit there): another launcher's
+/// layout, picked from the phone's files.
+fn preset_import_button(mdx: f32, mdy: f32, mdw: f32) -> [f32; 4] {
+    [mdx + mdw - 156.0, mdy + 10.0, 70.0, 28.0]
 }
 
 fn button(b: &mut HudBatch, a: &HudAtlas, label: &str, x: f32, y: f32, w: f32) {
@@ -2365,6 +2374,9 @@ impl TouchUi {
             if !inside([mdx, mdy, mdw, mdh]) || inside([mdx + mdw - 78.0, mdy + 10.0, 64.0, 28.0]) {
                 self.presets_modal_open = false;
                 return Some(InGameMenuAction::Close);
+            }
+            if inside(preset_import_button(mdx, mdy, mdw)) {
+                return Some(InGameMenuAction::ImportPreset);
             }
             let list_y = mdy + 48.0;
             let row_h = 46.0;
@@ -4275,6 +4287,24 @@ impl TouchUi {
             ui.rounded(back_r[0], back_r[1], back_r[2], back_r[3], 9.0, card_bg);
             ui.border(back_r[0], back_r[1], back_r[2], back_r[3], 9.0, border_c);
             ui.centered_fit(Face::SemiBold, 10.5, back_r, text_c, "Back");
+            let import_r = preset_import_button(mdx, mdy, mdw);
+            ui.rounded(
+                import_r[0],
+                import_r[1],
+                import_r[2],
+                import_r[3],
+                9.0,
+                card_bg,
+            );
+            ui.border(
+                import_r[0],
+                import_r[1],
+                import_r[2],
+                import_r[3],
+                9.0,
+                accent,
+            );
+            ui.centered_fit(Face::SemiBold, 10.5, import_r, accent, "Import");
 
             let list_y = mdy + 48.0;
             let row_h = 46.0;

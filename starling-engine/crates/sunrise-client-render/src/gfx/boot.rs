@@ -186,6 +186,14 @@ impl BootRenderer {
         self.detached = true;
     }
 
+    /// Android is short of memory: give back the title panorama's cube, remade the next time the
+    /// loading screen draws it. The HUD's small textures and the depth target stay: a frame can
+    /// ask for them at any moment.
+    pub fn release_memory(&mut self) {
+        self.panorama.release();
+        let _ = self.device.poll(wgpu::PollType::Poll);
+    }
+
     /// The window is back, maybe at another size: a new surface on it.
     pub fn resume(&mut self, width: u32, height: u32) -> Result<()> {
         let max = self.device.limits().max_texture_dimension_2d;

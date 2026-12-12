@@ -111,7 +111,7 @@ def main():
     parser.add_argument('--gradle', type=Path, help='Gradle 8.14 executable (otherwise discover the cached distribution)')
     parser.add_argument('--check', action='store_true', help='Only type-check the Android target')
     parser.add_argument('--clippy', action='store_true', help='Run Android Clippy with warnings denied')
-    parser.add_argument('--starling-apk', type=Path, help='Local prebuilt Starling v0.9.1 APK override for offline packaging')
+    parser.add_argument('--starling-apk', type=Path, help='Local prebuilt Starling v0.9.2 APK override for offline packaging')
     parser.add_argument('--bootstrap', type=Path, help=argparse.SUPPRESS)  # Old scripts: no longer used.
     args = parser.parse_args()
     if args.debug_apk and (args.public or args.release_candidate or args.release_version_code is not None):

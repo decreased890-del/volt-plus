@@ -29,7 +29,7 @@ ANDROID_DISCORD_PRESENCE = "packaging/android/java/dev/horizon/android/DiscordPr
 ANDROID_WALLPAPER_BRIDGE = "packaging/android/java/dev/horizon/android/WallpaperPlayer.java"
 ANDROID_MUSIC_PLAYER = "packaging/android/java/dev/horizon/android/MusicPlayer.java"
 ANDROID_APK_UPDATE_PROVIDER = "packaging/android/java/dev/horizon/android/ApkUpdateProvider.java"
-# Bundled Starling Android runtime host classes (MIT, starling-client/starling v0.9.1).
+# Bundled Starling Android runtime host classes (MIT, starling-client/starling v0.9.2).
 STARLING_ANDROID_JAVA = frozenset({
     "packaging/android/java/io/github/juanluci/starling/DiagnosticsActivity.java",
     "packaging/android/java/io/github/juanluci/starling/DisplayPreferences.java",

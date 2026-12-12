@@ -1343,6 +1343,37 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
+    /// Another launcher's layout the imports just made the GoyControl preset `preset` of: the
+    /// controls take it as the presets window does, switching from MCPE's first.
+    pub(super) fn touch_layout_imported(&mut self, preset: &std::path::Path) {
+        use sunrise_client::android_controls::ControlStyle;
+        let Some(id) = preset.file_stem().map(|s| s.to_string_lossy().into_owned()) else {
+            return;
+        };
+        let home = std::path::Path::new(".");
+        self.android_release_touch_keys(true);
+        self.client.mobile.controls.clear();
+        if self.client.mobile.controls.settings.control_style != ControlStyle::GoyControl {
+            self.client.mobile.ui.goy_in_game_mouse = false;
+            self.client
+                .mobile
+                .controls
+                .settings
+                .switch_control_system(home, ControlStyle::GoyControl);
+        }
+        self.client
+            .mobile
+            .controls
+            .settings
+            .select_preset(home, ControlStyle::GoyControl, &id);
+        self.client.mobile.ui.goy_mode = true;
+        self.client
+            .mobile
+            .ui
+            .refresh_presets_cache(ControlStyle::GoyControl);
+        self.android_sync_pointer();
+    }
+
     /// State-driven Virtual Mouse visibility synchronization across MCPE and GoyControl.
     pub(super) fn android_sync_pointer(&mut self) {
         self.client.mobile.ui.pointer_off =
@@ -1375,7 +1406,7 @@ impl crate::game::ClientGame<'_> {
                 self.client.drag_button = None;
             }
         }
-        if self.client.screen == Screen::Options && self.options_waiting_for_key() {
+        if self.client.screen == Screen::Options && self.options_waiting_for_mouse() {
             if down {
                 return self.options_bind_mouse(button);
             }
@@ -1634,6 +1665,14 @@ impl crate::game::ClientGame<'_> {
                         &preset_id,
                     );
                     self.client.mobile.ui.refresh_presets_cache(cur_style);
+                }
+                // The file comes through the inbox (`touch_layout_imported`).
+                InGameMenuAction::ImportPreset => {
+                    if !sunrise_client::platform::pick_file() {
+                        self.client
+                            .imports
+                            .say_failed("No file picker opened".into());
+                    }
                 }
                 InGameMenuAction::DeletePreset(preset_id) => {
                     let cur_style = self.client.mobile.controls.settings.control_style;

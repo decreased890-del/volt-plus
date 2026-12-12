@@ -84,7 +84,22 @@ impl Loading {
         if let Some(boot) = &mut self.boot_renderer {
             boot.suspend();
         }
+        self.release_memory();
         sunrise_client::logging::flush();
+    }
+
+    /// Give back the rebuildable caches of whichever renderer the loading screen owns. Android
+    /// asks on a low-memory warning and while the window is away; the next frame remakes them.
+    pub(super) fn release_memory(&mut self) {
+        if let Some(r) = &mut self.renderer {
+            r.release_memory();
+        }
+        if let Some(boot) = &mut self.boot_renderer {
+            boot.release_memory();
+        }
+        if let Some(WorldRenderer::Built(r)) = &mut self.world_renderer {
+            r.release_memory();
+        }
     }
 
     /// Load the resources again (they were imported after a failure): a fresh loader, as at start.

@@ -95,6 +95,7 @@ mod hdr_config;
 #[cfg(test)]
 mod inter_stage_tests;
 pub(crate) mod map_pages;
+mod memory_pressure;
 mod renderer_construction;
 mod section_fade;
 mod section_upload;

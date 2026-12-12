@@ -956,6 +956,17 @@ impl ApplicationHandler for App {
             App::Ready(game) => game.resumed(event_loop),
         }
     }
+    /// Android's `onLowMemory`: release the loading/world renderer's rebuildable caches and
+    /// hand the allocator's free pages back before the system kills the process.
+    fn memory_warning(&mut self, event_loop: &ActiveEventLoop) {
+        match self {
+            App::Loading(loading) => {
+                loading.release_memory();
+                sunrise_threads::release_free_memory();
+            }
+            App::Ready(game) => game.memory_warning(event_loop),
+        }
+    }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         match self {
             App::Loading(loading) => loading.window_event(event_loop, id, event),
@@ -1005,7 +1016,13 @@ impl ApplicationHandler for App {
         };
         match step {
             Step::Waiting => {}
-            Step::Ready(game) => *self = App::Ready(game),
+            Step::Ready(game) => {
+                *self = App::Ready(game);
+                // `App::Loading` held the boot renderer, its atlases and the worker's temporary
+                // tables. Dropping it is not enough on mimalloc: return its free pages before
+                // the first world frames ask for section memory.
+                sunrise_threads::release_free_memory();
+            }
             Step::Done => event_loop.exit(),
             Step::Failed(e) => {
                 if let App::Loading(loading) = self {

@@ -203,6 +203,8 @@ pub struct Imports {
     banner: Option<Banner>,
     /// A skin the inbox just put in `skins/`, for the game to put on.
     skin: Option<PathBuf>,
+    /// A touch layout the inbox just made a GoyControl preset of, for the controls to take.
+    controls: Option<PathBuf>,
     /// Sounds for the caller to play (`take_sounds`).
     sounds: Vec<Chime>,
     /// The last sound of each kind, so a burst of imports does not ring over itself.
@@ -244,8 +246,10 @@ impl Imports {
             Event::Done(installed) => {
                 log::info!("Sunrise: import: {}", installed.message);
                 finished = Some(installed.kind);
-                if installed.kind == Kind::Skin {
-                    self.skin = installed.path.clone();
+                match installed.kind {
+                    Kind::Skin => self.skin = installed.path.clone(),
+                    Kind::Controls => self.controls = installed.path.clone(),
+                    _ => {}
                 }
                 self.show(
                     now,
@@ -456,6 +460,7 @@ fn done_title(kind: Kind) -> &'static str {
         Kind::Mod | Kind::NativeMod => "Mod imported",
         Kind::GpuDriver => "GPU driver imported",
         Kind::Skin => "Skin imported",
+        Kind::Controls => "Touch controls imported",
         Kind::Resources => "Minecraft resources imported",
         Kind::Bedrock | Kind::Unknown => "Imported",
     }
@@ -599,7 +604,7 @@ fn icon(kind: Kind) -> &'static [&'static str] {
     match kind {
         Kind::World => WORLD,
         Kind::ResourcePack | Kind::DataPack | Kind::ShaderPack => PACK,
-        Kind::Mod | Kind::NativeMod | Kind::GpuDriver => GEAR,
+        Kind::Mod | Kind::NativeMod | Kind::GpuDriver | Kind::Controls => GEAR,
         Kind::Skin => FACE,
         Kind::Resources | Kind::Bedrock | Kind::Unknown => BOX,
     }
@@ -667,6 +672,15 @@ impl crate::game::ClientGame<'_> {
                 Some(Kind::Skin) => {
                     if let Some(path) = self.client.imports.skin.take() {
                         self.own_skin_imported(&path);
+                    }
+                }
+                // Another launcher's layout is played with at once (the presets keep the others).
+                Some(Kind::Controls) => {
+                    if let Some(path) = self.client.imports.controls.take() {
+                        #[cfg(target_os = "android")]
+                        self.touch_layout_imported(&path);
+                        #[cfg(not(target_os = "android"))]
+                        let _ = path;
                     }
                 }
                 _ => {}

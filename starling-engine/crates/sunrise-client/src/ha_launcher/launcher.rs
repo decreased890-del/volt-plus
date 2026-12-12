@@ -525,7 +525,18 @@ impl ApplicationHandler for Launcher {
         self.drag = None;
         if let Some(renderer) = &mut self.renderer {
             renderer.suspend_surface();
+            // Another app is in front: hand back every cache the launcher remakes on return.
+            renderer.release_memory();
         }
+        sunrise_threads::release_free_memory();
+    }
+    /// `onLowMemory`: give the renderer's rebuildable caches back before Android kills us.
+    fn memory_warning(&mut self, _events: &ActiveEventLoop) {
+        crate::ha_launcher::diagnostics::heartbeat("low_memory", || serde_json::json!({}));
+        if let Some(renderer) = &mut self.renderer {
+            renderer.release_memory();
+        }
+        sunrise_threads::release_free_memory();
     }
     fn window_event(&mut self, events: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         if crate::ha_launcher::documents::handle_event(&event) {

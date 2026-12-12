@@ -33,6 +33,9 @@ pub enum Kind {
     Bedrock,
     /// A PNG: a player skin for `skins/` (`own_skin`).
     Skin,
+    /// Another launcher's touch layout (Zalith Launcher 2, MojoLauncher and PojavLauncher): a
+    /// GoyControl preset in `controls/goycontrol/` (`android_controls::foreign`).
+    Controls,
     Unknown,
 }
 
@@ -55,6 +58,9 @@ pub fn classify(path: &Path) -> (Kind, String) {
         && crate::own_skin::is_png(&head)
     {
         return (Kind::Skin, String::new());
+    }
+    if crate::android_controls::foreign::holds(path) {
+        return (Kind::Controls, String::new());
     }
     let Some(names) = File::open(path)
         .ok()
@@ -275,6 +281,22 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
             made = Some(to);
             format!("Skin \"{title}\" added and put on")
         }
+        Kind::Controls => {
+            let bytes = fs::read(path).map_err(fail)?;
+            let layout = crate::android_controls::foreign::convert(&bytes, &stem)
+                .map_err(|e| format!("{name} can't be added: {e}"))?;
+            let (to, preset) = layout.save(&places.game).map_err(fail)?;
+            made = Some(to);
+            let left = match layout.left_out {
+                0 => String::new(),
+                1 => " (1 button the game has no match for was left out)".into(),
+                n => format!(" ({n} buttons the game has no match for were left out)"),
+            };
+            format!(
+                "{} layout \"{preset}\" is in use{left}: the touch controls' presets keep the others",
+                layout.source.name()
+            )
+        }
         Kind::Bedrock => {
             return Err(format!(
                 "{name} is Bedrock Edition content: this game plays Java Edition packs, worlds and mods"
@@ -283,7 +305,8 @@ pub fn install(path: &Path, name: &str, places: &Places) -> Result<Installed, St
         Kind::Unknown => {
             return Err(format!(
                 "the game does not know what {name} is: it takes resource packs, shader packs, \
-                 worlds, mods and GPU drivers as .zip or .starling, and skins as .png"
+                 worlds, mods and GPU drivers as .zip or .starling, skins as .png, and Zalith \
+                 Launcher 2 or MojoLauncher touch layouts as .json"
             ));
         }
     };
@@ -762,6 +785,50 @@ mod tests {
         let error = install(&photo, "photo.png", &places).unwrap_err();
         assert!(error.contains("not a skin"), "{error}");
         assert!(!places.game.join("skins/photo.png").exists());
+    }
+
+    #[test]
+    fn another_launchers_touch_layout_becomes_a_goycontrol_preset() {
+        let dir = scratch("controls");
+        let places = Places {
+            game: dir.join("game"),
+            resources: dir.join("resources"),
+        };
+        let layout = dir.join("pvp.json");
+        fs::write(
+            &layout,
+            r#"{"info": {"name": {"default": "PvP"}}, "editorVersion": 12,
+                "layers": [{"name": "main", "uuid": "a1", "normalButtons": [
+                  {"text": {"default": "Jump"}, "position": {"x": 9500, "y": 9000},
+                   "buttonSize": {"type": "dp", "widthDp": 50, "heightDp": 50},
+                   "clickEvents": [{"type": "key", "key": "GLFW_KEY_SPACE"}]},
+                  {"text": {"default": "Hi"}, "position": {"x": 0, "y": 0},
+                   "buttonSize": {"type": "dp", "widthDp": 50, "heightDp": 50},
+                   "clickEvents": [{"type": "send_text", "key": "hi"}]}]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(classify(&layout).0, Kind::Controls);
+        let done = install(&layout, "pvp.json", &places).unwrap();
+        assert_eq!(done.kind, Kind::Controls);
+        assert!(
+            done.message
+                .contains("Zalith Launcher 2 layout \"PvP\" is in use")
+        );
+        assert!(done.message.contains("1 button"), "{}", done.message);
+        let preset = done.path.unwrap();
+        assert!(
+            preset.starts_with(places.game.join("controls")),
+            "{preset:?}"
+        );
+        let style = crate::android_controls::ControlStyle::GoyControl;
+        let id = preset.file_stem().unwrap().to_string_lossy().into_owned();
+        let loaded = crate::android_controls::Settings::load_preset(&places.game, style, &id);
+        assert_eq!(loaded.custom_buttons.len(), 1);
+        assert_eq!(loaded.custom_buttons[0].key, "key.keyboard.space");
+        // Any other JSON is not a layout.
+        let other = dir.join("other.json");
+        fs::write(&other, br#"{"name": "x"}"#).unwrap();
+        assert_eq!(classify(&other).0, Kind::Unknown);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-"""Tests for bundling prebuilt Starling v0.9.1 into Volt Plus as `rust` and direct-play handoff."""
+"""Tests for bundling prebuilt Starling v0.9.2 into Volt Plus as `rust` and direct-play handoff."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def _make_fixture_starling_apk(apk_path: Path, abi: str) -> None:
         for inner_zip in ("assets/prepare-kit.zip", "assets/lowbudget.zip", "assets/StarlingVisuals.zip"):
             buf_path = apk_path.parent / Path(inner_zip).name
             with zipfile.ZipFile(buf_path, "w") as nested:
-                nested.writestr("manifest.json", '{"version": "0.9.1"}')
+                nested.writestr("manifest.json", '{"version": "0.9.2"}')
             zf.write(buf_path, inner_zip)
             buf_path.unlink()
         zf.writestr("assets/diagnostic-fonts/Geist-Regular.ttf", b"\x00\x01\x00\x00font")
@@ -70,7 +70,7 @@ class AndroidRustBundleTests(unittest.TestCase):
     def test_fixture_apk_unpacks_all_native_libs_including_dylibs_and_passes_release_audit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
-            fixture_apk = tmp / "starling-0.9.1-arm64-v8a.apk"
+            fixture_apk = tmp / "starling-0.9.2-arm64-v8a.apk"
             _make_fixture_starling_apk(fixture_apk, "arm64-v8a")
 
             jni_dir = tmp / "jni" / "arm64-v8a"
