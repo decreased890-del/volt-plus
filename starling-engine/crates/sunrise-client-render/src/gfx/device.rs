@@ -332,12 +332,13 @@ pub(super) async fn open_device(
         && cfg!(target_os = "android")
         && let Some(gpu) = vulkan_gpu_name(window)
             .await
-            .filter(|name| rogue_vulkan_crashes(name))
+            .filter(|name| rogue_vulkan_crashes(name) || mali_g57_vulkan_crashes(name))
     {
         log::warn!(
             "Sunrise renderer: {gpu}'s Vulkan driver crashes in its first frame (GE8320 drivers \
-             1.15 and 24.2) or draws terrain in pieces (#326); Auto uses OpenGL ES here, and \
-             Video Settings can still choose Vulkan"
+             1.15 and 24.2), draws terrain in pieces (#326), or dies in a world's compute \
+             pipelines on Mali-G57 (#1229); Auto uses OpenGL ES here, and Video Settings can \
+             still choose Vulkan"
         );
         api = GraphicsApi::OpenGl;
     }

@@ -5,7 +5,7 @@
 #[allow(unused_imports)]
 use super::*;
 // The device's Starling checks live in gfx/device/starling.rs since the move out of Sunrise's files.
-use crate::gfx::device::{renders_depth, rogue_vulkan_crashes};
+use crate::gfx::device::{mali_g57_vulkan_crashes, renders_depth, rogue_vulkan_crashes};
 
 #[test]
 pub(super) fn a_clamped_shadow_view_keeps_what_lies_toward_the_light() {
@@ -38,15 +38,19 @@ pub(super) fn an_adapter_that_cannot_draw_into_depth32float_is_skipped() {
     )));
 }
 
-/// PowerVR Rogue starts on OpenGL ES with Auto; the B-Series keeps Vulkan (#381).
+/// PowerVR Rogue and Mali-G57 start on OpenGL ES with Auto; other GPUs keep Vulkan
+/// (#381, #1229).
 #[test]
-pub(super) fn auto_leaves_vulkan_on_powervr_rogue_only() {
+pub(super) fn auto_uses_opengl_es_on_crashing_vulkan_drivers() {
     assert!(rogue_vulkan_crashes("PowerVR Rogue GE8320"));
     assert!(rogue_vulkan_crashes("PowerVR Rogue GE8322"));
     assert!(
         !rogue_vulkan_crashes("PowerVR BXM-8-256"),
         "the B-Series keeps Vulkan"
     );
-    assert!(!rogue_vulkan_crashes("Mali-G57 MC2"));
+    assert!(mali_g57_vulkan_crashes(
+        "Mali-G57 MC2 v1.r32p1-01eac0.153dd559bd98e32a0f9720a723652aba"
+    ));
+    assert!(!mali_g57_vulkan_crashes("Adreno (TM) 610"));
     assert!(!rogue_vulkan_crashes("Adreno (TM) 610"));
 }

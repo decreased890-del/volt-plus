@@ -1,10 +1,11 @@
-"""Regressions for the bundled Starling v0.9.2 runtime and Android low-memory handling.
+"""Regressions for the bundled Starling v0.9.2 runtime and Android world-entry stability.
 
-The crash log ends after the first movement packet with no Rust panic or tombstone. Its
-process RSS is 890 MiB with only 298 MiB of the device left when the pipelines are ready, so
-Android can end the process without letting the game report a crash. These checks keep the
-runtime/engine versions aligned, preserve Volt+'s low-memory sprite cap, and require the
-rebuildable renderer caches to be released on `onLowMemory`, backgrounding and startup handoff.
+The attached logs stop one second after the first movement packet with no Rust panic or
+tombstone. Low memory was one lead (890 MiB RSS, 298 MiB free), but the v0.9.2 build still
+crashed with 270 MiB free. Upstream issue starling-client/starling#1229 matches the GPU and
+failure: a SIGSEGV in the Mali-G57 Vulkan driver's `create_compute_pipeline`. These checks keep
+the runtime aligned, preserve Volt+'s low-memory safeguards, and require the bundled game
+process to start on the OpenGL ES workaround instead of the crashing Vulkan path.
 """
 from pathlib import Path
 import importlib.util
@@ -103,6 +104,24 @@ class StarlingRuntimeAlignmentTests(unittest.TestCase):
         self.assertIn("sunrise_threads::release_free_memory()", ha_launcher)
         ha_game = text("starling-engine/crates/sunrise-client/src/ha_launcher/game.rs")
         self.assertIn("pub fn release_memory(", ha_game)
+
+    def test_mali_g57_world_crash_uses_opengl_es(self):
+        handoff = text("crates/horizon-client/src/android/rust_handoff.rs")
+        self.assertIn('lines.push("SUNRISE_GRAPHICS_API=opengl".into());', handoff)
+        self.assertIn('lines.push("WGPU_BACKEND=gl".into());', handoff)
+        self.assertIn("starling-client/starling#1229", handoff)
+
+        blacklist = text(
+            "starling-engine/crates/sunrise-client-render/src/gfx/device/starling.rs"
+        )
+        self.assertIn("pub(crate) fn mali_g57_vulkan_crashes(", blacklist)
+        self.assertIn('gpu.contains("Mali-G57")', blacklist)
+        device = text("starling-engine/crates/sunrise-client-render/src/gfx/device.rs")
+        self.assertIn("mali_g57_vulkan_crashes(name)", device)
+        rust_tests = text(
+            "starling-engine/crates/sunrise-client-render/src/gfx/tests/starling.rs"
+        )
+        self.assertIn("v1.r32p1-01eac0", rust_tests)
 
     def test_debug_workflow_builds_this_branch_without_touching_releases(self):
         debug = text(".github/workflows/volt-plus-debug.yml")

@@ -377,13 +377,17 @@ fn ensure_direct_launcher_markers(private_home: &Path, storage_root: &Path, prof
 }
 
 /// Writes `files/sunrise-args.txt` for the upcoming `:rust` launch: one CLI argument or
-/// `ENV_VAR=value` per line.
+/// `ENV_VAR=value` per line. The bundled Starling process starts on OpenGL ES; its Vulkan path
+/// dies in the Mali-G57 driver's compute-pipeline compiler a second after entering a world.
 fn write_rust_args(handoff: &RustHandoff) -> Result<(), String> {
     let mut lines: Vec<String> = Vec::new();
 
-    if handoff.open_gl {
-        lines.push("WGPU_BACKEND=gl".into());
-    }
+    // starling-client/starling#1229: SIGSEGV in libGLES_mali.so's create_compute_pipeline on
+    // Mali-G57. The attached Volt+ log has driver v1.r32p1 and ends one second after the first
+    // movement packet, with no Rust panic. Auto still chooses Vulkan on that GPU, so use the
+    // upstream workaround's OpenGL ES backend. A later `extra_arguments` line can override it.
+    lines.push("SUNRISE_GRAPHICS_API=opengl".into());
+    lines.push("WGPU_BACKEND=gl".into());
     if !handoff.gpu_batching {
         lines.push("SUNRISE_GPU_CULL=0".into());
     }

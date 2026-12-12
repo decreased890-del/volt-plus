@@ -1,6 +1,8 @@
 //! Android memory pressure: give back the renderer's rebuildable caches before the system
-//! ends the process. A low-memory kill has no Rust panic or tombstone, which is what the
-//! attached world-entry log shows: the game reaches its first movement packet and stops.
+//! ends the process. This is a general safeguard, not the proven cause of the reported
+//! world-entry crash: the v0.9.2 log still stops one second after the first movement packet
+//! with 270 MiB free, and upstream tracks a Mali-G57 Vulkan `create_compute_pipeline`
+//! SIGSEGV (starling-client/starling#1229). Volt+ now starts that process on OpenGL ES.
 use super::{Renderer, arena};
 
 impl Renderer {

@@ -54,8 +54,9 @@ pub(crate) fn renders_depth(features: wgpu::TextureFormatFeatures) -> bool {
         .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
 }
 
-/// The name of the GPU Vulkan would give, asked before any device exists: no surface, no
-/// device, so nothing reaches the driver's queue.
+/// The GPU name and driver version Vulkan would give, asked before any device exists: no
+/// surface, no device, so nothing reaches the driver's queue. The driver version lets the
+/// blacklist tell apart the Mali-G57 drivers that die in a world's compute pipelines.
 pub(crate) async fn vulkan_gpu_name(window: &Arc<Window>) -> Option<String> {
     let instance = wgpu::Instance::new(instance_descriptor(
         wgpu::Backends::VULKAN,
@@ -71,7 +72,8 @@ pub(crate) async fn vulkan_gpu_name(window: &Arc<Window>) -> Option<String> {
         })
         .await
         .ok()?;
-    Some(adapter.get_info().name)
+    let info = adapter.get_info();
+    Some(format!("{} {} {}", info.name, info.driver, info.driver_info).trim().to_owned())
 }
 
 /// PowerVR Rogue (GE8320, GE8322, GE8300...) on Vulkan. Diagnostic reports from 0.8.0: the
@@ -81,4 +83,13 @@ pub(crate) async fn vulkan_gpu_name(window: &Arc<Window>) -> Option<String> {
 /// which OpenGL ES doesn't (#326, #327). The B-Series (BXM) is not Rogue and keeps Vulkan.
 pub(crate) fn rogue_vulkan_crashes(gpu: &str) -> bool {
     gpu.contains("PowerVR Rogue")
+}
+
+/// Mali-G57's Vulkan driver dies in `create_compute_pipeline` after a world has loaded
+/// (starling-client/starling#1229). Volt+'s report has `Mali-G57 MC2 v1.r32p1-01eac0` and
+/// stops one second after the first movement packet, with no Rust panic or tombstone. Upstream's
+/// workaround for these driver crashes is OpenGL ES; Auto uses it on this GPU too. A player who
+/// explicitly chooses Vulkan in Video Settings still can.
+pub(crate) fn mali_g57_vulkan_crashes(gpu: &str) -> bool {
+    gpu.contains("Mali-G57")
 }
