@@ -332,12 +332,11 @@ pub(super) async fn open_device(
         && cfg!(target_os = "android")
         && let Some(gpu) = vulkan_gpu_name(window)
             .await
-            .filter(|name| rogue_vulkan_crashes(name))
+            .filter(|name| avoid_android_vulkan(name))
     {
         log::warn!(
-            "Sunrise renderer: {gpu}'s Vulkan driver crashes in its first frame (GE8320 drivers \
-             1.15 and 24.2) or draws terrain in pieces (#326); Auto uses OpenGL ES here, and \
-             Video Settings can still choose Vulkan"
+            "Sunrise renderer: Auto uses OpenGL ES on {gpu} to avoid Vulkan driver crashes; \
+             explicit Vulkan is still available"
         );
         api = GraphicsApi::OpenGl;
     }
@@ -375,8 +374,8 @@ pub(super) async fn open_device(
 /// GPU; and last the chosen backends with a software adapter (WARP, llvmpipe) allowed.
 /// Software rendering takes most of a weak CPU even on the title screen: an Intel HD 2500 has
 /// DirectX 12 only through WARP and its GPU through OpenGL (#5185), and a Fermi GPU has no
-/// Vulkan or DirectX 12 driver but OpenGL (#3978). DirectX 12 never falls back to Vulkan: the
-/// launcher chooses it after Vulkan crashed in the driver (#746), which the game can't catch.
+/// Vulkan or DirectX 12 driver but OpenGL (#3978). Neither DirectX 12 nor Android OpenGL ES
+/// retries Vulkan: they are also recovery paths for driver crashes the game can't catch.
 pub(crate) fn device_search(
     api: GraphicsApi,
     os: &str,
@@ -384,10 +383,11 @@ pub(crate) fn device_search(
     wgpu_backend: bool,
 ) -> Vec<(Vec<wgpu::Backends>, bool)> {
     let chosen = backend_order(api, os, arch, wgpu_backend);
+    let skip_vulkan = api == GraphicsApi::Dx12 || (os == "android" && api == GraphicsApi::OpenGl);
     let others: Vec<_> = backend_order(GraphicsApi::Auto, os, arch, wgpu_backend)
         .into_iter()
         .filter(|b| !chosen.contains(b))
-        .filter(|&b| !(api == GraphicsApi::Dx12 && b == wgpu::Backends::VULKAN))
+        .filter(|&b| !(skip_vulkan && b == wgpu::Backends::VULKAN))
         .collect();
     let mut tries = vec![(chosen.clone(), false)];
     if !others.is_empty() {

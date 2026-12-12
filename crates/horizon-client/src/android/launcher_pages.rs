@@ -13409,23 +13409,7 @@ impl Launcher {
             if !(cfg.render_scale.percent() == 100 && settings.horizon.resolution_scale > 100) {
                 settings.horizon.resolution_scale = cfg.render_scale.percent().clamp(25, 100);
             }
-            match cfg.renderer {
-                crate::catalog::RendererMode::OpenGl => {
-                    settings.horizon.api = horizon_client::graphics::GraphicsApi::OpenGl;
-                    settings.file.set(
-                        "preferredGraphicsBackend",
-                        horizon_client::options_file::V::Str("opengl".into()),
-                    );
-                }
-                crate::catalog::RendererMode::Vulkan
-                | crate::catalog::RendererMode::VulkanCompatibility => {
-                    settings.horizon.api = horizon_client::graphics::GraphicsApi::Vulkan;
-                    settings.file.set(
-                        "preferredGraphicsBackend",
-                        horizon_client::options_file::V::Str("vulkan".into()),
-                    );
-                }
-            }
+            cfg.renderer.apply_to(settings);
         });
         self.modify_touch_settings(|touch_cfg| {
             touch_cfg.disable_game_animations = cfg.disable_game_animations;

@@ -67,6 +67,19 @@ pub(super) fn light_frustum(cull: Mat4, clamped: bool) -> Frustum {
 }
 
 impl Renderer {
+    /// Between frames on Android's memory warning. Don't wait for the GPU or discard
+    /// `section_copies`: the next draw can already refer to those pending uploads.
+    #[cfg(target_os = "android")]
+    pub fn release_idle_memory(&mut self) {
+        self.arena.drop_spare();
+        self.sorted_indices.drop_spare();
+        self.panorama.release();
+        self.menu_blur = None;
+        if self.screenshot.is_none() {
+            self.readback = Default::default();
+        }
+    }
+
     /// Builds pending ray-tracing BLASes and rebuilds the TLAS (Advanced
     /// graphics' Ray Tracing, while a ray-tracing pack runs).
     pub(super) fn rt_sync(&mut self, camera: DVec3) {

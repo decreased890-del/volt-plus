@@ -1005,7 +1005,13 @@ impl ApplicationHandler for App {
         };
         match step {
             Step::Waiting => {}
-            Step::Ready(game) => *self = App::Ready(game),
+            Step::Ready(game) => {
+                *self = App::Ready(game);
+                // The loading screen (including its atlas and startup scratch) has
+                // just dropped. Return free pages before the first terrain burst.
+                #[cfg(target_os = "android")]
+                sunrise_threads::release_free_memory();
+            }
             Step::Done => event_loop.exit(),
             Step::Failed(e) => {
                 if let App::Loading(loading) = self {
@@ -1017,6 +1023,21 @@ impl ApplicationHandler for App {
                     loading.error = Some(e);
                 }
                 event_loop.exit();
+            }
+        }
+    }
+    #[cfg(target_os = "android")]
+    fn memory_warning(&mut self, event_loop: &ActiveEventLoop) {
+        match self {
+            App::Ready(game) => game.memory_warning(event_loop),
+            App::Loading(loading) => {
+                if let Some(renderer) = &mut loading.renderer {
+                    renderer.release_idle_memory();
+                }
+                if let Some(WorldRenderer::Built(renderer)) = &mut loading.world_renderer {
+                    renderer.release_idle_memory();
+                }
+                sunrise_threads::release_free_memory();
             }
         }
     }

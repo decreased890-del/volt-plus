@@ -167,6 +167,24 @@ impl Tier {
     }
 }
 
+/// The game runs in a separate process from the Android launcher. Use the same RAM
+/// threshold as the launcher, and account for a 32-bit game's smaller address space.
+/// Unlike `Tier::here`, this does not need permission to read CPU frequencies.
+pub fn limited_android_memory() -> bool {
+    if !cfg!(target_os = "android") {
+        return false;
+    }
+    static LIMITED: OnceLock<bool> = OnceLock::new();
+    *LIMITED.get_or_init(|| {
+        let info = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+        limited_phone(&info, cfg!(target_pointer_width = "32"))
+    })
+}
+
+fn limited_phone(meminfo: &str, narrow: bool) -> bool {
+    narrow || kib_field(meminfo, "MemTotal:").is_none_or(|kib| kib <= 6_500_000)
+}
+
 /// What this process holds and what the device has left, for the log at the steps of a start and
 /// when the graphics device is lost: a phone that runs out ends the game with no crash of its own
 /// (the system kills it, or the driver loses the device), and a 32-bit game can also run out of
@@ -282,6 +300,17 @@ mod tests {
         assert_eq!(Tier::of(11 * GIB / 2, 2850), Tier::Mid);
         assert_eq!(Tier::of(15 * GIB / 4, 3187), Tier::Low);
         assert_eq!(Tier::of(11 * GIB / 2, 2200), Tier::Low);
+    }
+
+    #[test]
+    fn world_memory_limits_use_total_ram_and_address_space() {
+        let large = "MemTotal: 7800000 kB\nMemAvailable: 312000 kB\n";
+        assert!(!limited_phone(large, false));
+        assert!(limited_phone(large, true));
+        assert!(limited_phone("MemTotal: 3800000 kB", false));
+        assert!(limited_phone("MemTotal: 6500000 kB", false));
+        assert!(limited_phone("", false));
+        assert!(limited_phone("MemTotal: unreadable", false));
     }
 
     #[test]

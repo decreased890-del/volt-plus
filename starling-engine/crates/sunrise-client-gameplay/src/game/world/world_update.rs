@@ -183,9 +183,13 @@ impl crate::game::ClientGame<'_> {
         if let Some(renderer) = self.client.renderer.0.as_mut() {
             let g = &self.client.settings.sunrise;
             let budgeted = g.chunk_updates > 0 || g.upload_budget_kib > 0;
+            // Volt's launcher sets a byte budget even on Auto. On a small phone a
+            // burst of tiny meshes can exhaust the frame long before reaching it.
+            let pace_join = arriving && sunrise_client::system_stats::limited_android_memory();
             let mut raw_flight = self.client.flight.0.as_mut().filter(|flight| flight.raw);
             // The meshes, once copied, are freed by a worker (`MeshStreamer::free`).
             if !budgeted
+                && !pace_join
                 && self.client.pending_uploads.0.is_empty()
                 && uploads.len() <= AUTO_UPLOADS_AT_ONCE
             {
@@ -256,17 +260,15 @@ impl crate::game::ClientGame<'_> {
                     (0, 0)
                 };
                 let (mut count, mut bytes) = (0, 0u64);
-                // Without the player's budgets, uploads stop once they took this
-                // frame's share (`UploadPace::budget`: a quarter of the recent frame
-                // time, more with a backlog, at most 2 ms; at least one goes): a burst
-                // of finished meshes spreads over frames, nearest first.
-                let auto =
-                    (!budgeted).then(|| self.client.upload_pace.budget(pending.len(), arriving));
+                // Keep the player's byte/count limits, but also enforce the arrival
+                // deadline on small phones. Always let at least one mesh through.
+                let deadline = (!budgeted || pace_join)
+                    .then(|| self.client.upload_pace.budget(pending.len(), arriving));
                 let started = Instant::now();
                 let upload_span = sunrise_level::spans::guard("upload_queue");
                 while let Some(upload) = pending.last() {
                     let mesh = &upload.mesh;
-                    if auto.is_some_and(|time| count > 0 && started.elapsed() >= time) {
+                    if deadline.is_some_and(|time| count > 0 && started.elapsed() >= time) {
                         break;
                     }
                     let size = renderer.mesh_upload_bytes(mesh);

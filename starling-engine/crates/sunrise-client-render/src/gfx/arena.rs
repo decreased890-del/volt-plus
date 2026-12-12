@@ -211,7 +211,7 @@ pub struct Arena {
     stride: u64,
     page_limit: u64,
     /// Vertices past which a page stops growing and the arena starts another,
-    /// below `page_limit` (`page_ceiling`: 64-bit Android).
+    /// below `page_limit` on Android.
     growth_limit: Option<u64>,
     /// A video-memory buffer of `initial_capacity` vertices for the next page of
     /// that size: an emptied page kept (`trim`, `clear`) or one made ahead of the
@@ -307,7 +307,14 @@ impl Arena {
         page_bytes: u64,
     ) -> Self {
         let page_limit = Self::page_limit(&device.limits(), stride, usage, page_bytes);
-        let ceiling = page_ceiling(page_bytes);
+        // A grow holds both buffers until the copy completes. Start and stop at
+        // 8 MiB on constrained Android devices, including for translucent pages.
+        // This is a growth ceiling, not the hardware limit for a single large mesh.
+        let ceiling = if crate::system_stats::limited_android_memory() {
+            page_bytes.min(8 << 20)
+        } else {
+            page_ceiling(page_bytes)
+        };
         let growth_limit = (ceiling < page_bytes).then(|| {
             ((ceiling / stride) / GRAIN * GRAIN)
                 .min(page_limit)
@@ -335,6 +342,11 @@ impl Arena {
             #[cfg(test)]
             video_memory_full: false,
         }
+    }
+    /// Drop only the spare, never a page that a live mesh references.
+    #[cfg(target_os = "android")]
+    pub(super) fn drop_spare(&mut self) {
+        self.spare = None;
     }
     /// The arena, with a normal stream beside every page's vertices where `on`
     /// (`pack_atlas::TerrainDraws::Normals`). Before any page is made.

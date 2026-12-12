@@ -4,6 +4,40 @@ mod starling;
 #[allow(unused_imports)]
 pub use self::starling::*;
 
+fn surface_present_mode(
+    modes: &[wgpu::PresentMode],
+    vsync: bool,
+    mode: crate::graphics::PresentMode,
+    mali_vulkan: bool,
+) -> wgpu::PresentMode {
+    use crate::graphics::PresentMode as P;
+    use crate::window::{PresentMode, chosen_present_mode};
+    // The launcher asks for Immediate with VSync off. If it isn't offered,
+    // falling back to Mailbox would undo `first_present_mode`'s protection
+    // exactly when the world takes the surface. Keep a deliberate choice.
+    let allow_mailbox = mode == P::Mailbox || !mali_vulkan;
+    let supported: Vec<PresentMode> = modes
+        .iter()
+        .filter_map(|m| match m {
+            wgpu::PresentMode::Fifo => Some(PresentMode::Fifo),
+            wgpu::PresentMode::Mailbox if allow_mailbox => Some(PresentMode::Mailbox),
+            wgpu::PresentMode::Immediate => Some(PresentMode::Immediate),
+            _ => None,
+        })
+        .collect();
+    let setting = match mode {
+        P::Auto => None,
+        P::Fifo => Some(PresentMode::Fifo),
+        P::Mailbox => Some(PresentMode::Mailbox),
+        P::Immediate => Some(PresentMode::Immediate),
+    };
+    match chosen_present_mode(&supported, vsync, setting) {
+        Some(PresentMode::Mailbox) => wgpu::PresentMode::Mailbox,
+        Some(PresentMode::Immediate) => wgpu::PresentMode::Immediate,
+        _ => wgpu::PresentMode::Fifo,
+    }
+}
+
 impl Renderer {
     /// Hand the window surface over to the renderer that replaces this one on
     /// the same device (it takes `spare_surface`).
@@ -85,29 +119,12 @@ impl Renderer {
     /// window and in fullscreen alike; Sunrise's present-mode setting applies
     /// only with VSync off (`window::chosen_present_mode`).
     pub fn set_present_mode(&mut self, vsync: bool, mode: crate::graphics::PresentMode) {
-        use crate::graphics::PresentMode as P;
-        use crate::window::{PresentMode, chosen_present_mode};
-        let supported: Vec<PresentMode> = self
-            .present_modes
-            .iter()
-            .filter_map(|m| match m {
-                wgpu::PresentMode::Fifo => Some(PresentMode::Fifo),
-                wgpu::PresentMode::Mailbox => Some(PresentMode::Mailbox),
-                wgpu::PresentMode::Immediate => Some(PresentMode::Immediate),
-                _ => None,
-            })
-            .collect();
-        let setting = match mode {
-            P::Auto => None,
-            P::Fifo => Some(PresentMode::Fifo),
-            P::Mailbox => Some(PresentMode::Mailbox),
-            P::Immediate => Some(PresentMode::Immediate),
-        };
-        let mode = match chosen_present_mode(&supported, vsync, setting) {
-            Some(PresentMode::Mailbox) => wgpu::PresentMode::Mailbox,
-            Some(PresentMode::Immediate) => wgpu::PresentMode::Immediate,
-            _ => wgpu::PresentMode::Fifo,
-        };
+        let mode = surface_present_mode(
+            &self.present_modes,
+            vsync,
+            mode,
+            adreno::mali_vulkan(&self.info),
+        );
         if self.config.present_mode != mode && self.surface.is_some() {
             self.config.present_mode = mode;
             self.configure_surface();
@@ -181,4 +198,24 @@ impl Renderer {
             self.frame_gen.refused = true;
         }
     }
+}
+
+#[test]
+fn world_handoff_keeps_mali_off_mailbox_unless_requested() {
+    use crate::graphics::PresentMode as P;
+    use wgpu::PresentMode::{Fifo, Immediate, Mailbox};
+    let modes = &[Mailbox, Fifo];
+    for setting in [P::Immediate, P::Auto] {
+        assert_eq!(surface_present_mode(modes, false, setting, true), Fifo);
+        assert_eq!(surface_present_mode(modes, false, setting, false), Mailbox);
+    }
+    assert_eq!(
+        surface_present_mode(modes, false, P::Mailbox, true),
+        Mailbox
+    );
+    assert_eq!(surface_present_mode(modes, true, P::Mailbox, true), Fifo);
+    assert_eq!(
+        surface_present_mode(&[Mailbox, Fifo, Immediate], false, P::Immediate, true),
+        Immediate
+    );
 }

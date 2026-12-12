@@ -664,6 +664,16 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
         self.exit_after_server_crash();
         self.idle(event_loop);
     }
+    #[cfg(target_os = "android")]
+    fn memory_warning(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(renderer) = &mut self.client.renderer.0 {
+            renderer.release_idle_memory();
+        }
+        self.client.streaming.release_idle_meshes();
+        self.client.audio.0.release_cached_sounds();
+        sunrise_threads::release_free_memory();
+        log::warn!("Sunrise: released idle caches after an Android memory warning");
+    }
     /// Android took the window away (the app went to the background, the screen went off): its
     /// surface goes now, the sound stops, and the world is saved unless losing the focus saved it
     /// already, since the system may end the process at any time from here on. Android's UI

@@ -204,20 +204,20 @@ impl Launcher {
                 "Uses the system GPU driver. Applies on the next game launch.",
                 vec![
                     (
-                        "OpenGL ES / experimental".into(),
+                        RendererMode::OpenGl.label().into(),
                         "Legacy ES 3.0+".into(),
                         Action::ChooseRenderer(RendererMode::OpenGl),
                         c.renderer == RendererMode::OpenGl,
                     ),
                     (
-                        "Vulkan / GPU batching".into(),
-                        "RECOMMENDED".into(),
+                        RendererMode::Vulkan.label().into(),
+                        "Prefer Vulkan".into(),
                         Action::ChooseRenderer(RendererMode::Vulkan),
                         c.renderer == RendererMode::Vulkan,
                     ),
                     (
-                        "Vulkan / compatibility".into(),
-                        "Direct draws".into(),
+                        RendererMode::VulkanCompatibility.label().into(),
+                        "RECOMMENDED".into(),
                         Action::ChooseRenderer(RendererMode::VulkanCompatibility),
                         c.renderer == RendererMode::VulkanCompatibility,
                     ),
@@ -680,7 +680,11 @@ impl Chooser {
 
             let mid_x = cx + cw * 0.5;
             // Brand wordmark + accent swoosh
-            let brand = if i == 0 { "OpenGL" } else { "Vulkan" };
+            let brand = match i {
+                0 => "OpenGL",
+                1 => "Vulkan",
+                _ => "Auto",
+            };
             let brand_y = cy + 20.0;
             ui.rounded(mid_x - 30.0, brand_y - 2.0, 52.0, 3.0, 1.5, 0xFFE6_EEF4);
             ui.text_centered(
@@ -696,7 +700,7 @@ impl Chooser {
             let (line1, line2) = match i {
                 0 => ("OpenGL ES /", "experimental"),
                 1 => ("Vulkan / GPU", "batching"),
-                _ => ("Vulkan / compatibility", ""),
+                _ => (label.as_str(), ""),
             };
             let ty = cy + ch * 0.45;
             if line2.is_empty() {
@@ -715,7 +719,7 @@ impl Chooser {
             }
 
             // Pill badge (RECOMMENDED is glowing teal, others are dark slate capsules)
-            let is_rec = i == 1;
+            let is_rec = i == 2;
             let pill_w = (ui.measure(Face::SemiBold, 10.5, badge) + 22.0).clamp(74.0, cw - 16.0);
             let pill_h = 22.0;
             let pill_x = mid_x - pill_w * 0.5;
@@ -736,7 +740,7 @@ impl Chooser {
                 badge,
             );
 
-            // Bottom subtle glyph on Vulkan cards
+            // Bottom subtle glyph on the batching and compatibility cards
             if i == 1 {
                 // Compact performance gauge arc bars
                 let gx = mid_x - 16.0;

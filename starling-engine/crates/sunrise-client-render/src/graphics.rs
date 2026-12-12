@@ -1486,7 +1486,14 @@ impl Graphics {
         // A phone leaves two, as Starling was measured with: half its cores are small ones, and
         // a hot phone slows every core down.
         let auto = if cfg!(target_os = "android") {
-            sunrise_threads::worker_count().saturating_sub(2).max(1)
+            // World generation, lighting and meshing retain per-worker scratch and
+            // size their queues from this count. Don't start six on a small 8-core phone.
+            let count = sunrise_threads::worker_count().saturating_sub(2).max(1);
+            if crate::system_stats::limited_android_memory() {
+                count.min(3)
+            } else {
+                count
+            }
         } else {
             sunrise_threads::jobs::default_threads()
         };

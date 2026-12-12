@@ -1703,6 +1703,10 @@ impl Launcher {
             }
 
             crate::platform::hide();
+            // Finish any queued slider saves before applying the final profile.
+            // A late save could otherwise restore a stale, forced Vulkan choice
+            // just before we mirror the settings to the game process.
+            self.flush_pending_saves(true);
             self.catalog.config.save(&self.home)?;
             self.catalog.config.apply_experimental_to_game(&self.home);
             let keypad_path = self
@@ -1805,7 +1809,6 @@ impl Launcher {
                 open_gl: self.catalog.config.renderer == crate::catalog::RendererMode::OpenGl,
                 gpu_batching: self.catalog.config.renderer == crate::catalog::RendererMode::Vulkan,
             };
-            self.flush_pending_saves(true);
             crate::native_ime::wallpaper_stop();
             self.wallpaper_has_frame = false;
             crate::rust_handoff::launch(&handoff)?;

@@ -175,15 +175,18 @@ outside the render thread and reports success or failure in game chat.
 
 ## Rendering, sound and vibration
 
-The launcher exposes actual engine paths: **Vulkan / GPU batching**,
-**Vulkan / compatibility** and experimental **OpenGL ES**. Compatibility mode
-uses direct terrain draws for drivers with rendering issues. GLES needs ES 3.0+
-and the texture/shader limits required by the engine; 32-bit builds default to it.
-These modes use the system driver, without bundled ANGLE or Turnip replacements.
+**Auto / compatibility** (formerly **Vulkan / compatibility**) lets the game
+check the system driver before opening a device. It prefers Vulkan but uses
+OpenGL ES on Mali-G57 and PowerVR Rogue. **Vulkan / GPU batching** and
+**OpenGL ES / experimental** are still available as explicit choices. GLES
+requires ES 3.0+ and the texture/shader limits required by the engine.
 
-Resolution, chunks, frame limits, graphics quality and worker budgets remain game
-settings. The launcher does not overwrite them. Its own renderer uses Auto
-(Vulkan then GLES) independently, so a failing game API does not lock out settings.
+On memory-constrained Android devices (including 32-bit builds), the launcher
+moves the old 12/12 render and simulation distance defaults to 6/6 once per
+profile. Other distance pairs and subsequent edits are kept. The game limits
+automatic world workers, queued meshes and GPU page growth on these devices.
+Terrain still streams nearest first, with a time budget during world entry
+even when the launcher sets an upload byte limit.
 
 AAudio plays the downloaded official sounds and respects game/category volumes.
 The controller Vibration setting controls the phone vibrator for supported game

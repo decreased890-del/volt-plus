@@ -2775,6 +2775,15 @@ impl Audio {
         self.stop_instance(id);
         self.release(id);
     }
+    /// Playing sounds retain their samples by Arc. Never wait for the decoder here.
+    #[cfg(target_os = "android")]
+    pub fn release_cached_sounds(&self) {
+        if let Ok(mut cache) = self.backend.cache.try_lock() {
+            let decoded = std::mem::take(&mut *cache);
+            drop(cache);
+            drop(decoded);
+        }
+    }
     /// `SoundBufferLibrary.enumerate`: the decoded buffers kept and their bytes.
     pub fn cache_stats(&self) -> (usize, usize) {
         self.backend

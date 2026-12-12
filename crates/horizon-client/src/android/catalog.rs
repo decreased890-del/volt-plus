@@ -38,7 +38,7 @@ pub fn truncate_player_name(name: &str) -> String {
     out
 }
 
-/// Real Vulkan rendering paths; these do not select a different driver or API.
+/// The saved name `vulkan-compatibility` predates the game's automatic driver checks.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RendererMode {
@@ -52,8 +52,21 @@ impl RendererMode {
         match self {
             Self::Vulkan => "Vulkan / GPU batching",
             Self::OpenGl => "OpenGL ES / experimental",
-            Self::VulkanCompatibility => "Vulkan / compatibility",
+            Self::VulkanCompatibility => "Auto / compatibility",
         }
+    }
+
+    /// Play mirrors horizon-graphics.txt to sunrise-graphics.txt. Forcing Vulkan in the
+    /// default mode would bypass the game's check for unsafe Android drivers.
+    pub fn apply_to(self, settings: &mut horizon_client::settings::Settings) {
+        use horizon_client::graphics::GraphicsApi;
+        let (api, backend) = match self {
+            Self::VulkanCompatibility => (GraphicsApi::Auto, "default"),
+            Self::Vulkan => (GraphicsApi::Vulkan, "vulkan"),
+            Self::OpenGl => (GraphicsApi::OpenGl, "opengl"),
+        };
+        settings.horizon.api = api;
+        settings.file.set_name("preferredGraphicsBackend", backend);
     }
 }
 
@@ -389,10 +402,24 @@ impl Config {
         }
     }
     pub fn apply_experimental_to_game(&self, home: &Path) {
+        let limited = cfg!(target_pointer_width = "32")
+            || horizon_client::android_runtime::is_low_ram_android();
+        self.apply_game_settings(home, limited);
+    }
+    fn apply_game_settings(&self, home: &Path, limited: bool) {
         let game = self.game_home(home);
         let _ = std::fs::create_dir_all(&game);
         let options_path = game.join("options.txt");
         let mut settings = horizon_client::settings::Settings::load(&options_path);
+        // Play creates options.txt before Starling can apply its first-run phone defaults.
+        // Migrate only the old desktop distance pair, once per constrained profile. Mark
+        // custom pairs too, so a later deliberate choice of 12/12 will stick.
+        let distances_set = game.join(".volt-mobile-distances-v1");
+        let setup_distances = limited && (!options_path.exists() || !distances_set.exists());
+        if setup_distances && (settings.render_distance, settings.simulation_distance) == (12, 12) {
+            settings.render_distance = 6;
+            settings.simulation_distance = 6;
+        }
         horizon_client::ui_theme::motion::set_game_animations_disabled(
             self.disable_game_animations,
         );
@@ -474,17 +501,11 @@ impl Config {
         if !(self.render_scale.percent() == 100 && settings.horizon.resolution_scale > 100) {
             settings.horizon.resolution_scale = self.render_scale.percent().clamp(25, 100);
         }
-        match self.renderer {
-            RendererMode::OpenGl => {
-                settings.horizon.api = horizon_client::graphics::GraphicsApi::OpenGl;
-                settings.file.set("preferredGraphicsBackend", horizon_client::options_file::V::Str("opengl".into()));
-            }
-            RendererMode::Vulkan | RendererMode::VulkanCompatibility => {
-                settings.horizon.api = horizon_client::graphics::GraphicsApi::Vulkan;
-                settings.file.set("preferredGraphicsBackend", horizon_client::options_file::V::Str("vulkan".into()));
-            }
-        }
+        self.renderer.apply_to(&mut settings);
         settings.save(&options_path);
+        if setup_distances && options_path.is_file() {
+            let _ = std::fs::write(distances_set, b"");
+        }
         let _ = std::fs::copy(
             game.join("horizon-graphics.txt"),
             game.join("sunrise-graphics.txt"),
@@ -4829,6 +4850,54 @@ pub fn build_world_inspection(
 #[cfg(test)]
 mod world_tests {
     use super::*;
+
+    #[test]
+    fn play_mirrors_auto_without_overriding_an_explicit_renderer() {
+        use horizon_client::{graphics::GraphicsApi, settings::Settings};
+        let mut settings = Settings::default();
+        for (choice, api, name) in [
+            (RendererMode::Vulkan, GraphicsApi::Vulkan, "vulkan"),
+            (RendererMode::default(), GraphicsApi::Auto, "default"),
+            (RendererMode::OpenGl, GraphicsApi::OpenGl, "opengl"),
+        ] {
+            choice.apply_to(&mut settings);
+            assert_eq!(settings.horizon.api, api);
+            assert_eq!(settings.file.name("preferredGraphicsBackend"), name);
+        }
+    }
+
+    #[test]
+    fn mobile_distances_migrate_once_per_profile_and_keep_custom_settings() {
+        use horizon_client::settings::Settings;
+        let home = std::env::temp_dir().join(format!("volt-distances-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let mut config = Config::default();
+        let read = |config: &Config| {
+            let s = Settings::load(&config.game_home(&home).join("options.txt"));
+            (s.render_distance, s.simulation_distance)
+        };
+        config.apply_game_settings(&home, false);
+        assert_eq!(read(&config), (12, 12));
+        config.apply_game_settings(&home, true);
+        assert_eq!(read(&config), (6, 6));
+        let graphics = std::fs::read_to_string(home.join("sunrise-graphics.txt")).unwrap();
+        assert!(graphics.lines().any(|line| line == "graphicsApi:auto"));
+        Settings::default().save(&home.join("options.txt"));
+        config.apply_game_settings(&home, true);
+        assert_eq!(read(&config), (12, 12));
+        config.profile = 1;
+        config.apply_game_settings(&home, true);
+        assert_eq!(read(&config), (6, 6));
+        config.profile = 2;
+        let profile = config.game_home(&home);
+        std::fs::create_dir_all(&profile).unwrap();
+        let mut custom = Settings::default();
+        custom.render_distance = 4;
+        custom.save(&profile.join("options.txt"));
+        config.apply_game_settings(&home, true);
+        assert_eq!(read(&config), (4, 12));
+        std::fs::remove_dir_all(home).unwrap();
+    }
 
     #[test]
     fn formats_item_and_play_time_cleanly() {

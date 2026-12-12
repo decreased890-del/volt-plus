@@ -385,6 +385,18 @@ pub use viewed_meshing::{
     ViewedLevel, ViewedMeshing,
 };
 
+/// Available section jobs. On a small phone keep at most two ordinary 24-section
+/// columns queued. `MeshDrain` already removed this turn's finished meshes from
+/// `meshing`, but the renderer hasn't had a chance to add them to its backlog yet.
+fn mesh_room(workers: usize, busy: usize, ready: usize, limited: bool) -> usize {
+    let room = workers * 32;
+    if limited {
+        room.min(48).saturating_sub(busy).saturating_sub(ready)
+    } else {
+        room.saturating_sub(busy)
+    }
+}
+
 impl MeshStreamer {
     pub fn new<G: ChunkGenerator>(
         generator: Arc<G>,
@@ -534,6 +546,15 @@ impl MeshStreamer {
             }
         }
         Some(Arc::new(region))
+    }
+    /// Release recycled buffers without waiting for a worker or touching queued uploads.
+    #[cfg(target_os = "android")]
+    pub fn release_idle_meshes(&self) {
+        if let Ok(mut pool) = self.mesh_shared.meshes.try_lock() {
+            let cached = std::mem::take(&mut *pool);
+            drop(pool);
+            drop(cached);
+        }
     }
     /// Revalidate at publication: the accepted sequence identifies the section's lifetime
     /// (unload removes it) and policy/resource generation (reload clears it). A newer compile,
@@ -828,8 +849,12 @@ impl MeshStreamer {
         // times the room. Columns are chosen nearest first, then the budget
         // is spent section by section, lowest first; a column it runs out in
         // keeps the rest of its sections dirty.
-        let room =
-            (self.chunks.workers() * 32).saturating_sub(self.meshing.len() + self.upload_backlog);
+        let room = mesh_room(
+            self.chunks.workers(),
+            self.meshing.len() + self.upload_backlog,
+            uploads.len(),
+            crate::system_stats::limited_android_memory(),
+        );
         nearest_first(&mut candidates, room);
         let mut budget = room;
         // An all-air section meshes to nothing (`Mesher::mesh_reusing`) unless
@@ -1050,6 +1075,16 @@ mod tests {
         assert!(!world.dirty_sections.contains(&(400, 0, 0)));
         assert!(streaming.waiting.contains(&(400, 0, 0)));
         assert!(!streaming.waiting.contains(&(300, 0, 0)));
+    }
+
+    #[test]
+    fn limited_mesh_window_counts_finished_and_pending_uploads_without_starving_work() {
+        assert_eq!(mesh_room(6, 0, 0, true), 48);
+        assert_eq!(mesh_room(1, 0, 0, true), 32);
+        assert_eq!(mesh_room(3, 20, 28, true), 0);
+        assert_eq!(mesh_room(3, 20, 27, true), 1);
+        assert_eq!(mesh_room(3, 60, 12, true), 0);
+        assert_eq!(mesh_room(6, 20, 28, false), 6 * 32 - 20);
     }
 
     #[test]

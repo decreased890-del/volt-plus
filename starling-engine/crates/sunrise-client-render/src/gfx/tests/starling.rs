@@ -5,7 +5,7 @@
 #[allow(unused_imports)]
 use super::*;
 // The device's Starling checks live in gfx/device/starling.rs since the move out of Sunrise's files.
-use crate::gfx::device::{renders_depth, rogue_vulkan_crashes};
+use crate::gfx::device::{avoid_android_vulkan, renders_depth};
 
 #[test]
 pub(super) fn a_clamped_shadow_view_keeps_what_lies_toward_the_light() {
@@ -38,15 +38,39 @@ pub(super) fn an_adapter_that_cannot_draw_into_depth32float_is_skipped() {
     )));
 }
 
-/// PowerVR Rogue starts on OpenGL ES with Auto; the B-Series keeps Vulkan (#381).
 #[test]
-pub(super) fn auto_leaves_vulkan_on_powervr_rogue_only() {
-    assert!(rogue_vulkan_crashes("PowerVR Rogue GE8320"));
-    assert!(rogue_vulkan_crashes("PowerVR Rogue GE8322"));
-    assert!(
-        !rogue_vulkan_crashes("PowerVR BXM-8-256"),
-        "the B-Series keeps Vulkan"
+fn android_auto_avoids_only_the_affected_gpu_models() {
+    for gpu in [
+        "PowerVR Rogue GE8320",
+        "PowerVR Rogue GE8322",
+        "Mali-G57",
+        "Mali-G57 MC2",
+        "ARM Mali-G57 (MC3)",
+        "mali-g57 mc1",
+    ] {
+        assert!(avoid_android_vulkan(gpu), "{gpu}");
+    }
+    for gpu in [
+        "PowerVR BXM-8-256",
+        "Mali-G570",
+        "Mali-G77 MC9",
+        "Adreno (TM) 610",
+        "",
+    ] {
+        assert!(!avoid_android_vulkan(gpu), "{gpu}");
+    }
+}
+
+#[test]
+fn android_recovery_never_retries_the_crashing_driver() {
+    use crate::graphics::GraphicsApi;
+    use wgpu::Backends;
+    let search = |api| super::super::device_search(api, "android", "aarch64", false);
+    assert_eq!(
+        search(GraphicsApi::OpenGl),
+        [(vec![Backends::GL], false), (vec![Backends::GL], true)]
     );
-    assert!(!rogue_vulkan_crashes("Mali-G57 MC2"));
-    assert!(!rogue_vulkan_crashes("Adreno (TM) 610"));
+    for api in [GraphicsApi::Auto, GraphicsApi::Vulkan] {
+        assert_eq!(search(api)[0].0[0], Backends::VULKAN);
+    }
 }

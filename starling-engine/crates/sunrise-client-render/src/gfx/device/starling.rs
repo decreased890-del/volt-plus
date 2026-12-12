@@ -79,6 +79,13 @@ pub(crate) async fn vulkan_gpu_name(window: &Arc<Window>) -> Option<String> {
 /// inside `vkQueueSubmit` on the very first submission, `clear_surface`'s black frame, every
 /// start; 1.13 (a vivo 1901) gets past it but draws terrain in patches with broken water,
 /// which OpenGL ES doesn't (#326, #327). The B-Series (BXM) is not Rogue and keeps Vulkan.
-pub(crate) fn rogue_vulkan_crashes(gpu: &str) -> bool {
+///
+/// Mali-G57 can show the menu and then crash inside the Vulkan shader compiler in a
+/// world (Starling #1229). The boot renderer's first present already removed the crash
+/// marker by then. Match the model, not the whole Mali family, with or without MC suffixes.
+pub(crate) fn avoid_android_vulkan(gpu: &str) -> bool {
     gpu.contains("PowerVR Rogue")
+        || gpu
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+            .any(|model| model.eq_ignore_ascii_case("Mali-G57"))
 }
