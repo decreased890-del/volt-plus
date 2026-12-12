@@ -43,6 +43,12 @@ pub(super) struct Wardrobe {
     saving_skin: bool,
 }
 
+impl Wardrobe {
+    pub(in crate::game) fn has_animated_cape(&self) -> bool {
+        self.cape_frames.len() > 1
+    }
+}
+
 impl crate::game::ClientGame<'_> {
     pub(in crate::game) fn draw_wardrobe_preview(&mut self, batch: &mut HudBatch) {
         let Some([left, top, right, bottom]) = self
