@@ -50,6 +50,10 @@ impl Wardrobe {
 }
 
 impl crate::game::ClientGame<'_> {
+    pub(in crate::game) fn has_animated_cape(&self) -> bool {
+        self.client.own_skin.wardrobe.has_animated_cape()
+    }
+
     pub(in crate::game) fn draw_wardrobe_preview(&mut self, batch: &mut HudBatch) {
         let Some([left, top, right, bottom]) = self
             .client
