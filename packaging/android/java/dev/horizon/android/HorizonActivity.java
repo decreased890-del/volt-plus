@@ -781,16 +781,14 @@ public final class HorizonActivity extends android.app.NativeActivity {
     }
 
     /**
-     * Launch the bundled `rust` game engine (`io.github.juanluci.starling.GameActivity` in
-     * process `:rust`), handing focus directly to the game.
+     * Launch the official Starling 0.9.2 GameActivity bundled in process `:rust`.
+     * Its release Java host selects Starling's standard game folder itself.
      */
-    public boolean launchRust(final String storageFolder) {
+    public boolean launchRust(final String ignoredStorageFolder) {
         try {
             final android.content.Intent intent =
                     new android.content.Intent(
                             this, io.github.juanluci.starling.GameActivity.class);
-            intent.putExtra(io.github.juanluci.starling.StarlingActivity.GAME_FOLDER_EXTRA,
-                    storageFolder);
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
@@ -821,7 +819,6 @@ public final class HorizonActivity extends android.app.NativeActivity {
     }
 
     public boolean syncRustAccountSecret(String key, String secretJson) {
-        return io.github.juanluci.starling.StarlingActivity.writeSealedAccountSecret(
-                this, key, secretJson);
+        return StarlingAccountBridge.writeSealedAccountSecret(this, key, secretJson);
     }
 }

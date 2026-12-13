@@ -250,38 +250,8 @@ def main():
         f"{len(starling_result['assets'])} assets",
         flush=True,
     )
-    # Build our customized Starling engine (`libsunrise_android.so`) from `starling-engine/`
-    # and replace the prebuilt `libsunrise_android.so` while keeping Starling's Java 25 runtime,
-    # prepare-kit, and DEX classes intact.
-    starling_dir = ROOT / 'starling-engine'
-    if not args.skip_rust and (starling_dir / 'Cargo.toml').is_file():
-        starling_env = dict(environment)
-        starling_target_dir = ROOT / '.local/ci-target-starling'
-        starling_env['CARGO_TARGET_DIR'] = str(starling_target_dir)
-        starling_profile = 'release' if args.profile == 'release' else 'fast'
-        if args.debug_apk:
-            # Line tables and function names let a later Android tombstone be symbolized without
-            # shipping DWARF in the APK. The matching sidecar is attached to the CI artifact below.
-            starling_env['CARGO_PROFILE_FAST_DEBUG'] = '1'
-        run(
-            ['cargo', 'build', '-p', 'sunrise-android', '--target', target, '--profile', starling_profile],
-            cwd=starling_dir,
-            env=starling_env,
-        )
-        custom_so = starling_target_dir / target / starling_profile / 'libsunrise_android.so'
-        if not custom_so.is_file():
-            raise FileNotFoundError(custom_so)
-        shutil.copyfile(custom_so, staging / 'libsunrise_android.so')
-        run([ndk / 'bin' / ('llvm-strip' + suffix), '--strip-unneeded', staging / 'libsunrise_android.so'])
-        if args.debug_apk:
-            save_sunrise_crash_symbols(
-                custom_so,
-                staging / 'libsunrise_android.so',
-                args.abi,
-                ndk / 'bin' / ('llvm-objcopy' + suffix),
-                environment.get('HORIZON_ANDROID_BUILD_COMMIT', 'unknown'),
-            )
-        print(f"Replaced libsunrise_android.so with custom source build ({args.abi})", flush=True)
+    # Use the ABI-matched, SHA-256-pinned `libsunrise_android.so` from the official Starling
+    # v0.9.2 APK exactly as released. Do not rebuild or replace Starling's native engine here.
     shutil.copyfile(ROOT / 'LICENSE', assets / 'LICENSE.txt')
     shutil.copyfile(ROOT / 'THIRD_PARTY_NOTICES.md', assets / 'THIRD_PARTY_NOTICES.md')
     shutil.copyfile(engine_data(public_tables), assets / 'engine-data.zip')

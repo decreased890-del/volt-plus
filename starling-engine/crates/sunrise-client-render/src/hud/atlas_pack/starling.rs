@@ -44,6 +44,23 @@ fn half_ui((name, w, h, pixels): &PackedImage) -> PackedImage {
     (name.clone(), width, height, reduced)
 }
 
+/// The texels `pad_sprite_borders` adds to a sprite's width and height before the atlas is laid
+/// out (its call passes no limit): one a side for a sprite with pixels that is blurred or
+/// clamp-padded, which is every one but the fonts, and none for a run-time slot (no pixels yet).
+/// What measures the atlas ahead of the padding counts these, or what it finds to fit no longer
+/// does once they are added.
+#[cfg(any(target_os = "android", test))]
+fn padded_border((name, w, h, rgba): &PackedImage, flags: &HashMap<String, TextureFlags>) -> u32 {
+    if rgba.is_empty() || *w == 0 || *h == 0 {
+        return 0;
+    }
+    if flags.get(name).is_some_and(|flag| flag.blur) || should_clamp_pad(name) {
+        2
+    } else {
+        0
+    }
+}
+
 impl HudAtlas {
     /// Pack against a skyline so space below shorter neighbours stays usable.
     /// Pixel UI must not be reduced merely because tall shelves leave gaps.
@@ -131,15 +148,14 @@ impl HudAtlas {
         }
         let mut sizes: Vec<PackedImage> = images
             .iter()
-            .map(|(name, w, h, _)| {
-                // The border `pad_sprite_borders` gives the sprite.
-                let border =
-                    if flags.get(name).is_some_and(|flag| flag.blur) || should_clamp_pad(name) {
-                        2
-                    } else {
-                        0
-                    };
-                (String::new(), w + border, h + border, Vec::new())
+            .map(|image| {
+                let border = padded_border(image, flags);
+                (
+                    String::new(),
+                    image.1 + border,
+                    image.2 + border,
+                    Vec::new(),
+                )
             })
             .collect();
         sizes.sort_by_key(|(_, w, h, _)| std::cmp::Reverse((*h, *w)));
@@ -229,15 +245,12 @@ impl HudAtlas {
             sorted.sort_by(|a, b| b.2.cmp(&a.2).then(b.1.cmp(&a.1)));
             Self::layout(&sorted, limit)
         };
+        // The border every sprite but the fonts gets once this has fit them, not only the blurred
+        // ones': counting the blurred alone, the default resources fit a GE8322's 4096 here by a
+        // few rows and then needed 4098 with their borders, and the menus never loaded (#1343).
         let borders: Vec<_> = images
             .iter()
-            .map(|(name, ..)| {
-                if flags.get(name).is_some_and(|f| f.blur) {
-                    2
-                } else {
-                    0
-                }
-            })
+            .map(|image| padded_border(image, flags))
             .collect();
         let mut dimensions: Vec<PackedImage> = images
             .iter()

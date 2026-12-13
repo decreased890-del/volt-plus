@@ -22,30 +22,21 @@ use winit::event::{Touch, TouchPhase};
 
 const SHELVES: [(Shelf, &str); 3] = [
     (Shelf::Mods, "Mods"),
-    (Shelf::ResourcePacks, "Resource Packs"),
-    (Shelf::ShaderPacks, "Shader Packs"),
+    (Shelf::ResourcePacks, "Resource packs"),
+    (Shelf::ShaderPacks, "Shader packs"),
 ];
 // In UI units: a landscape phone's short side is 700 of them (`density`), about 0.1 mm each. The
 // system's smallest finger target, 48 dp, is about 78 of them.
-const MARGIN: f32 = 20.0;
+const MARGIN: f32 = 16.0;
 /// What's above and below the list.
-const HEAD_H: f32 = 96.0;
+const HEAD_H: f32 = 158.0;
 const FOOT_H: f32 = 78.0;
-/// A row and the gap under it.
-const ROW_H: f32 = 152.0;
-const ROW_GAP: f32 = 14.0;
-const COL_GAP: f32 = 16.0;
+/// A row and the gap under it: three and a half rows show on a phone.
+const ROW_H: f32 = 132.0;
+const ROW_GAP: f32 = 12.0;
 /// A row's button.
-const ROW_BUTTON_W: f32 = 148.0;
-const ROW_BUTTON_H: f32 = 64.0;
-/// Volt+ Browse palette matching the obsidian/violet design.
-const VOLT_CARD_BG: u32 = color::hex(0x12131A, 245);
-const VOLT_CARD_BORDER: u32 = color::hex(0x2C2F40, 255);
-const VOLT_PILL_BG: u32 = color::hex(0x0E0F16, 255);
-const VOLT_ACCENT: u32 = color::hex(0x7C5CFF, 255);
-const VOLT_BADGE_BG: u32 = color::hex(0x221C3E, 255);
-const VOLT_BADGE_BORDER: u32 = color::hex(0x6E56DC, 220);
-const VOLT_BADGE_TEXT: u32 = color::hex(0xBEB2FF, 255);
+const ROW_BUTTON_W: f32 = 190.0;
+const ROW_BUTTON_H: f32 = 80.0;
 /// The line at the end of the list.
 const END_H: f32 = 96.0;
 const CLEAR_W: f32 = 96.0;
@@ -361,115 +352,83 @@ fn draw_list(
 ) {
     let (top, bottom) = (HEAD_H, ui.h - FOOT_H);
     let row_w = edge - MARGIN;
-    let cols: usize = if row_w >= 860.0 { 2 } else { 1 };
-    let card_w = if cols == 2 {
-        (row_w - COL_GAP) * 0.5
-    } else {
-        row_w
-    };
+    let text_w = row_w - ROW_BUTTON_W - 44.0;
     let rows = shared.feed.rows();
-    let total_grid_rows = rows.len().div_ceil(cols);
     let scrolled = card.list.offset;
-    for grid_r in list::rows_shown(scrolled, bottom - top, ROW_H, total_grid_rows) {
-        let y = top + grid_r as f32 * ROW_H - scrolled;
-        let card_h = ROW_H - ROW_GAP;
-        for c in 0..cols {
-            let i = grid_r * cols + c;
-            let Some(project) = rows.get(i) else {
-                break;
-            };
-            let cx = MARGIN + c as f32 * (card_w + COL_GAP);
-            // Obsidian card with subtle 1px border
-            ui.rounded(cx, y, card_w, card_h, 16.0, VOLT_CARD_BG);
-            ui.border(cx, y, card_w, card_h, 16.0, VOLT_CARD_BORDER);
-
-            let btn_w = ROW_BUTTON_W.min(card_w * 0.32);
-            let text_x = cx + 18.0;
-            let text_w = (card_w - btn_w - 48.0).max(120.0);
-
-            let title = fitted(ui, Face::Semibold, TITLE_TEXT, text_w, &project.title);
+    for i in list::rows_shown(scrolled, bottom - top, ROW_H, rows.len()) {
+        let project = &rows[i];
+        let y = top + i as f32 * ROW_H - scrolled;
+        let row = ROW_H - ROW_GAP;
+        ui.rounded(MARGIN, y, row_w, row, 12.0, color::raised());
+        let title = if starling_catalog::is_native_mod(project) {
+            format!("{} (native mod)", project.title)
+        } else {
+            project.title.clone()
+        };
+        let title = fitted(ui, Face::Semibold, TITLE_TEXT, text_w, &title);
+        ui.text(
+            Face::Semibold,
+            TITLE_TEXT,
+            MARGIN + 14.0,
+            y + 8.0,
+            color::text(),
+            &title,
+        );
+        let about = starling_catalog::caution(project).unwrap_or_else(|| project.summary.clone());
+        let mut line_y = y + 46.0;
+        for line in fitted_lines(ui, Face::Regular, BODY_TEXT, text_w, 2, &about) {
             ui.text(
-                Face::Semibold,
-                TITLE_TEXT,
-                text_x,
-                y + 14.0,
-                color::text(),
-                &title,
+                Face::Regular,
+                BODY_TEXT,
+                MARGIN + 14.0,
+                line_y,
+                color::MUTED,
+                &line,
             );
-
-            let mut desc_y = y + 52.0;
-            if starling_catalog::is_native_mod(project) {
-                let badge = "Native Mod";
-                let bw = ui.measure(Face::Semibold, 16.0, badge) + 20.0;
-                let bh = 26.0;
-                ui.rounded(text_x, y + 48.0, bw, bh, 13.0, VOLT_BADGE_BG);
-                ui.border(text_x, y + 48.0, bw, bh, 13.0, VOLT_BADGE_BORDER);
-                ui.text_line(
-                    Face::Semibold,
-                    16.0,
-                    bh,
-                    text_x + 10.0,
-                    y + 48.0,
-                    VOLT_BADGE_TEXT,
-                    badge,
-                );
-                desc_y = y + 80.0;
-            }
-
-            let about =
-                starling_catalog::caution(project).unwrap_or_else(|| project.summary.clone());
-            let mut line_y = desc_y;
-            for line in fitted_lines(ui, Face::Regular, 19.0, text_w, 2, &about) {
-                ui.text(Face::Regular, 19.0, text_x, line_y, color::MUTED, &line);
-                line_y += 26.0;
-            }
-
-            let rect = [
-                cx + card_w - btn_w - 16.0,
-                y + (card_h - ROW_BUTTON_H) * 0.5,
-                btn_w,
-                ROW_BUTTON_H,
-            ];
-            if shared.installing.as_deref() == Some(project.title.as_str()) {
-                label(ui, rect, color::MUTED, "Installing");
-            } else if card.installed.contains(&project.id) {
-                let (state, remove) = installed_parts(rect);
-                if shared.updates.contains(&project.id) {
-                    ui.rounded(state[0], state[1], state[2], state[3], 12.0, VOLT_ACCENT);
-                    label(ui, state, color::text(), "Update");
-                    if let Some(part) = list::shown_part(state, top, bottom) {
-                        drawn.push((part, Act::Update(i)));
-                    }
-                } else {
-                    label(ui, state, color::MUTED, "Installed");
-                }
-                ui.rounded(
-                    remove[0],
-                    remove[1],
-                    remove[2],
-                    remove[3],
-                    10.0,
-                    color::hover(),
-                );
-                label(ui, remove, color::text(), "Remove");
-                if let Some(part) = list::shown_part(remove, top, bottom) {
-                    drawn.push((part, Act::Remove(i)));
+            line_y += BODY_LINE;
+        }
+        let rect = [
+            MARGIN + row_w - ROW_BUTTON_W - 16.0,
+            y + (row - ROW_BUTTON_H) / 2.0,
+            ROW_BUTTON_W,
+            ROW_BUTTON_H,
+        ];
+        if shared.installing.as_deref() == Some(project.title.as_str()) {
+            label(ui, rect, color::MUTED, "Installing");
+        } else if card.installed.contains(&project.id) {
+            let (state, remove) = installed_parts(rect);
+            if shared.updates.contains(&project.id) {
+                plate(ui, state, "Update", true);
+                if let Some(part) = list::shown_part(state, top, bottom) {
+                    drawn.push((part, Act::Update(i)));
                 }
             } else {
-                ui.rounded(rect[0], rect[1], rect[2], rect[3], 12.0, VOLT_ACCENT);
-                label(ui, rect, color::text(), "Install");
-                if let Some(part) = list::shown_part(rect, top, bottom) {
-                    drawn.push((part, Act::Install(i)));
-                }
+                label(ui, state, color::MUTED, "Installed");
+            }
+            ui.rounded(
+                remove[0],
+                remove[1],
+                remove[2],
+                remove[3],
+                10.0,
+                color::hover(),
+            );
+            label(ui, remove, color::text(), "Remove");
+            if let Some(part) = list::shown_part(remove, top, bottom) {
+                drawn.push((part, Act::Remove(i)));
+            }
+        } else {
+            plate(ui, rect, "Install", true);
+            if let Some(part) = list::shown_part(rect, top, bottom) {
+                drawn.push((part, Act::Install(i)));
             }
         }
     }
 
-    let y = top + content_h(total_grid_rows) - END_H - scrolled;
+    let y = top + content_h(rows.len()) - END_H - scrolled;
     if y >= bottom {
         return;
     }
-    let text_w = row_w - ROW_BUTTON_W - 44.0;
     let (line, ink) = match shared.feed.tail() {
         Tail::Loading => (loading_line(card.shelf, rows.is_empty()), color::MUTED),
         Tail::More => (loading_line(card.shelf, false), color::MUTED),
@@ -497,126 +456,84 @@ fn draw_list(
     }
 }
 
-/// The title, segmented shelves, search box and Close button in a single Volt+ top bar.
+/// The title, Close, the three shelves and the search box.
 fn draw_head(ui: &mut Ui<'_>, card: &Catalog, edge: f32, drawn: &mut Vec<([f32; 4], Act)>) {
-    const BAR_Y: f32 = 16.0;
-    const BAR_H: f32 = 62.0;
-
-    // Violet accent bar + "Browse" title
-    ui.rounded(MARGIN, BAR_Y + 14.0, 6.0, 34.0, 3.0, VOLT_ACCENT);
-    let title = "Browse";
     ui.text_line(
         Face::Semibold,
-        32.0,
-        BAR_H,
-        MARGIN + 18.0,
-        BAR_Y,
+        TITLE_TEXT,
+        62.0,
+        MARGIN,
+        8.0,
         color::text(),
-        title,
+        "Catalog",
     );
-    let title_end = MARGIN + 18.0 + ui.measure(Face::Semibold, 32.0, title) + 28.0;
-
-    // Close button on the far right
-    let close_w = 122.0;
-    let close_rect = [edge - close_w, BAR_Y, close_w, BAR_H];
-    ui.rounded(
-        close_rect[0],
-        close_rect[1],
-        close_rect[2],
-        close_rect[3],
-        12.0,
-        VOLT_PILL_BG,
+    button(
+        ui,
+        [edge - 130.0, 8.0, 130.0, 62.0],
+        "Close",
+        false,
+        Act::Close,
+        drawn,
     );
-    ui.border(
-        close_rect[0],
-        close_rect[1],
-        close_rect[2],
-        close_rect[3],
-        12.0,
-        VOLT_CARD_BORDER,
-    );
-    label(ui, close_rect, color::text(), "Close");
-    drawn.push((close_rect, Act::Close));
 
-    // Segmented pill tabs: Mods | Resource Packs | Shader Packs
-    let mut tab_widths = [0.0f32; 3];
-    let mut tabs_total = 12.0;
-    for (idx, (_, name)) in SHELVES.iter().enumerate() {
-        let w = ui.measure(Face::Semibold, 20.0, name) + 34.0;
-        tab_widths[idx] = w;
-        tabs_total += w + 4.0;
-    }
-    let tabs_x = title_end;
-    ui.rounded(tabs_x, BAR_Y, tabs_total, BAR_H, 14.0, VOLT_PILL_BG);
-    ui.border(tabs_x, BAR_Y, tabs_total, BAR_H, 14.0, VOLT_CARD_BORDER);
-
-    let mut tx = tabs_x + 6.0;
-    for (idx, &(shelf, name)) in SHELVES.iter().enumerate() {
-        let w = tab_widths[idx];
-        let rect = [tx, BAR_Y + 6.0, w, BAR_H - 12.0];
-        if card.shelf == shelf {
-            ui.rounded(rect[0], rect[1], rect[2], rect[3], 10.0, VOLT_ACCENT);
-        }
-        label(
+    const SHELF_Y: f32 = 78.0;
+    const SHELF_H: f32 = 72.0;
+    let mut x = MARGIN;
+    for (shelf, name) in SHELVES {
+        let width = ui.measure(Face::Semibold, BUTTON_TEXT, name) + 44.0;
+        button(
             ui,
-            rect,
-            if card.shelf == shelf {
-                color::text()
-            } else {
-                color::MUTED
-            },
+            [x, SHELF_Y, width, SHELF_H],
             name,
+            card.shelf == shelf,
+            Act::Shelf(shelf),
+            drawn,
         );
-        drawn.push((rect, Act::Shelf(shelf)));
-        tx += w + 4.0;
+        x += width + 8.0;
     }
-
-    // Rounded search bar between tabs and Close button
-    let search_x = tabs_x + tabs_total + 16.0;
-    let search_w = (close_rect[0] - search_x - 16.0).max(140.0);
-    let search = [search_x, BAR_Y, search_w, BAR_H];
-    ui.rounded(search[0], search[1], search[2], search[3], 14.0, VOLT_PILL_BG);
-    ui.border(
+    let search = [x + 4.0, SHELF_Y, (edge - x - 4.0).max(120.0), SHELF_H];
+    ui.rounded(
         search[0],
         search[1],
         search[2],
         search[3],
-        14.0,
-        if card.typing {
-            VOLT_ACCENT
-        } else {
-            VOLT_CARD_BORDER
-        },
+        10.0,
+        color::raised(),
     );
-    let placeholder = match card.shelf {
-        Shelf::Mods => "Search mods...",
-        Shelf::ResourcePacks => "Search resource packs...",
-        Shelf::ShaderPacks => "Search shader packs...",
-    };
+    if card.typing {
+        ui.border(
+            search[0],
+            search[1],
+            search[2],
+            search[3],
+            10.0,
+            color::ACCENT,
+        );
+    }
     let (typed, ink) = if card.query.is_empty() && !card.typing {
-        (placeholder, color::MUTED)
+        ("Search...", color::MUTED)
     } else {
         (card.query.as_str(), color::text())
     };
     let typed = fitted(
         ui,
         Face::Regular,
-        20.0,
+        BODY_TEXT,
         search[2] - 32.0 - CLEAR_W,
         typed,
     );
     ui.text_line(
         Face::Regular,
-        20.0,
+        BODY_TEXT,
         search[3],
-        search[0] + 18.0,
+        search[0] + 16.0,
         search[1],
         ink,
         &typed,
     );
     if card.typing {
-        let end = search[0] + 18.0 + ui.measure(Face::Regular, 20.0, &typed);
-        ui.fill(end + 1.0, search[1] + 14.0, 2.0, 34.0, VOLT_ACCENT);
+        let end = search[0] + 16.0 + ui.measure(Face::Regular, BODY_TEXT, &typed);
+        ui.fill(end + 1.0, search[1] + 18.0, 2.0, 36.0, color::ACCENT);
     }
     if !card.query.is_empty() {
         let clear = [
@@ -644,9 +561,9 @@ fn draw_foot(
     if card.shelf == Shelf::Mods {
         let on = auto_updates_on(&card.home);
         let name = if on {
-            "Auto-update mods: On"
+            "Update mods automatically: On"
         } else {
-            "Auto-update mods: Off"
+            "Update mods automatically: Off"
         };
         let width = ui.measure(Face::Semibold, BUTTON_TEXT, name) + 44.0;
         right -= width;

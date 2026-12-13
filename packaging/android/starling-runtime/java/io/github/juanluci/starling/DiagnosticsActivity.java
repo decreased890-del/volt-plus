@@ -18,7 +18,6 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import dev.horizon.android.R;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
@@ -197,7 +196,7 @@ public final class DiagnosticsActivity extends Activity {
         for (Button button : actions) button.setEnabled(!value);
     }
     private File gameFolder() {
-        return GameFolderMigration.root(this);
+        return GameFolder.choose(getFilesDir(), StarlingActivity.sharedFolder(this)).root();
     }
     /**
      * The instance the game plays in, where its settings and renderer marker are: the game folder
@@ -321,8 +320,8 @@ public final class DiagnosticsActivity extends Activity {
         busy(true);
         status.setText(R.string.diagnostics_working);
         final String privateFolder = getFilesDir().getAbsolutePath();
-        String gameFolder = StarlingActivity.gameFolderPath(this);
-        final String game = gameFolder == null ? privateFolder : gameFolder;
+        String shared = StarlingActivity.sharedFolder(this);
+        final String game = shared == null ? privateFolder : shared;
         NATIVE.execute(new Runnable() {
             @Override public void run() {
                 try {

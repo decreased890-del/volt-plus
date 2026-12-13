@@ -13,10 +13,6 @@ use std::{
 };
 use winit::{event::TouchPhase, keyboard::KeyCode};
 
-/// Keep Volt Plus's extra in-game overlays out of the diagnostic build. This is deliberately
-/// separate from Minecraft's normal touch controls, which remain available.
-pub const VOLT_CUSTOM_OVERLAYS_ENABLED: bool = false;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PresetDialogState {
     pub is_copy: bool,
@@ -105,9 +101,6 @@ pub struct TouchUi {
     pub slider_slop: f32,
     held_keys: BTreeMap<u64, KeyCode>,
     pub f3_latched: bool,
-    pub volt_extras: crate::volt_extras_cfg::VoltExtras,
-    pub volt_extras_cat: u8,
-    pub volt_extras_filter: u8,
 }
 
 impl Default for TouchUi {
@@ -166,9 +159,6 @@ impl Default for TouchUi {
             slider_slop: 4.0,
             held_keys: BTreeMap::new(),
             f3_latched: false,
-            volt_extras: crate::volt_extras_cfg::VoltExtras::default(),
-            volt_extras_cat: 0,
-            volt_extras_filter: 0,
         }
     }
 }
@@ -179,6 +169,9 @@ pub enum InGameMenuAction {
     OpenControlEditor,
     SetControlStyle(crate::android_controls::ControlStyle),
     SelectPreset(String),
+    /// The system's file picker, for another launcher's layout (Zalith Launcher 2, MojoLauncher):
+    /// the imports make a GoyControl preset of it and the controls take it.
+    ImportPreset,
     /// Delete a user-created preset of the active control system (the protected Default stays).
     DeletePreset(String),
     CopyPreset {
@@ -1006,10 +999,7 @@ impl TouchUi {
             p[0] + if self.hub_visible { 0. } else { 36. },
             p[1] - self.utility_offset_y,
         ];
-        if VOLT_CUSTOM_OVERLAYS_ENABLED
-            && (self.expanded || !self.goy_mode)
-            && (3.0..23.0).contains(&p[1])
-        {
+        if (self.expanded || !self.goy_mode) && (3.0..23.0).contains(&p[1]) {
             if (39.0..72.0).contains(&p[0]) {
                 return Some(Action::More);
             }
@@ -1027,18 +1017,10 @@ impl TouchUi {
             }
         }
         let p = [p[0] - if self.hub_visible { 0. } else { 36. }, p[1]];
-        if VOLT_CUSTOM_OVERLAYS_ENABLED
-            && self.expanded
-            && (3.0..51.0).contains(&p[0])
-            && (195.0..215.0).contains(&p[1])
-        {
+        if self.expanded && (3.0..51.0).contains(&p[0]) && (195.0..215.0).contains(&p[1]) {
             return Some(Action::LatchF3);
         }
-        if VOLT_CUSTOM_OVERLAYS_ENABLED
-            && self.expanded
-            && (3.0..203.0).contains(&p[0])
-            && (27.0..195.0).contains(&p[1])
-        {
+        if self.expanded && (3.0..203.0).contains(&p[0]) && (27.0..195.0).contains(&p[1]) {
             let (x, y) = (p[0] - 3.0, p[1] - 27.0);
             if x % 50.0 >= 48.0 || y % 24.0 >= 20.0 {
                 return None;
@@ -1083,9 +1065,6 @@ impl TouchUi {
                 button(b, a, "LMB", lmb.0[0], lmb.0[1], lmb.0[2]);
                 button(b, a, "RMB", rmb.0[0], rmb.0[1], rmb.0[2]);
             }
-        }
-        if !VOLT_CUSTOM_OVERLAYS_ENABLED {
-            return;
         }
         if !self.expanded {
             if !self.goy_mode && crate::android_controls::current_hud_opacity_scale() > 0.01 {
@@ -1196,6 +1175,12 @@ const HUB_LINE_END: f32 = 292.0;
 fn hub_launcher_button(dx: f32, dy: f32, dw: f32) -> Option<[f32; 4]> {
     let r = [dx + dw - 272.0, dy + 10.0, 76.0, 28.0];
     (r[0] >= dx + HUB_TITLE_END).then_some(r)
+}
+
+/// The presets window's Import button, left of its Back (drawn and hit there): another launcher's
+/// layout, picked from the phone's files.
+fn preset_import_button(mdx: f32, mdy: f32, mdw: f32) -> [f32; 4] {
+    [mdx + mdw - 156.0, mdy + 10.0, 70.0, 28.0]
 }
 
 fn button(b: &mut HudBatch, a: &HudAtlas, label: &str, x: f32, y: f32, w: f32) {
@@ -1876,12 +1861,6 @@ impl TouchUi {
         p_gui: [f32; 2],
         settings: &mut crate::android_controls::Settings,
     ) -> Option<InGameMenuAction> {
-        if !VOLT_CUSTOM_OVERLAYS_ENABLED {
-            self.floating_menu = false;
-            self.floating_drag = None;
-            self.expanded = false;
-            return None;
-        }
         use crate::android_controls::ControlStyle;
         self.goy_mode = settings.control_style == ControlStyle::GoyControl;
         if !settings.show_control_hub {
@@ -2390,6 +2369,9 @@ impl TouchUi {
                 self.presets_modal_open = false;
                 return Some(InGameMenuAction::Close);
             }
+            if inside(preset_import_button(mdx, mdy, mdw)) {
+                return Some(InGameMenuAction::ImportPreset);
+            }
             let list_y = mdy + 48.0;
             let row_h = 46.0;
             let max_rows = ((mdh - 60.0) / (row_h + 6.0)).floor().max(1.0) as usize;
@@ -2454,11 +2436,11 @@ impl TouchUi {
                 return Some(InGameMenuAction::Close);
             }
 
-            // Left Sidebar Category Tabs (Recommended, Controls, Aiming, Buttons, Advanced, Volt+ Extras)
+            // Left Sidebar Category Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
             let tab_start_y = dy + 54.0;
-            for ti in 0..6u8 {
-                let ty = tab_start_y + ti as f32 * 36.0;
-                if inside([dx + 10.0, ty, side_w - 16.0, 32.0]) {
+            for ti in 0..5u8 {
+                let ty = tab_start_y + ti as f32 * 39.0;
+                if inside([dx + 10.0, ty, side_w - 16.0, 35.0]) {
                     if self.hub_tab != ti {
                         self.hub_tab = ti;
                         self.hub_scroll = 0.0;
@@ -2795,64 +2777,6 @@ impl TouchUi {
                     return Some(InGameMenuAction::ToggleInventoryControls);
                 }
             }
-            5 => {
-                use crate::volt_extras_cfg::{
-                    VOLT_MODS, VoltModCategory, set_volt_mod_enabled, volt_mod_enabled,
-                };
-                // Category filter chips: All, PvP, HUD, Camera, World, Utility
-                let cat_y = body_y + 18.0;
-                let cat_gap = 5.0;
-                let cat_w = (cw - cat_gap * 5.0) / 6.0;
-                for ci in 0..6u8 {
-                    let rx = cx + ci as f32 * (cat_w + cat_gap);
-                    if inside([rx, cat_y, cat_w, 24.0]) {
-                        self.volt_extras_cat = ci;
-                        self.hub_scroll = 0.0;
-                        return Some(InGameMenuAction::Close);
-                    }
-                }
-                // Status filter chips: All, On, Off
-                let flt_y = cat_y + 30.0;
-                let flt_gap = 6.0;
-                let flt_w = (cw - flt_gap * 2.0) / 3.0;
-                for fi in 0..3u8 {
-                    let rx = cx + fi as f32 * (flt_w + flt_gap);
-                    if inside([rx, flt_y, flt_w, 22.0]) {
-                        self.volt_extras_filter = fi;
-                        self.hub_scroll = 0.0;
-                        return Some(InGameMenuAction::Close);
-                    }
-                }
-                let mut row_y = flt_y + 30.0;
-                for meta in VOLT_MODS.iter() {
-                    let cat_ok = match self.volt_extras_cat {
-                        0 => true,
-                        1 => meta.category == VoltModCategory::Pvp,
-                        2 => meta.category == VoltModCategory::Hud,
-                        3 => meta.category == VoltModCategory::Camera,
-                        4 => meta.category == VoltModCategory::World,
-                        5 => meta.category == VoltModCategory::Utility,
-                        _ => true,
-                    };
-                    if !cat_ok {
-                        continue;
-                    }
-                    let on = volt_mod_enabled(&self.volt_extras, meta.id);
-                    let flt_ok = match self.volt_extras_filter {
-                        1 => on,
-                        2 => !on,
-                        _ => true,
-                    };
-                    if !flt_ok {
-                        continue;
-                    }
-                    if inside([cx, row_y, cw, 46.0]) {
-                        set_volt_mod_enabled(&mut self.volt_extras, meta.id, !on);
-                        return Some(InGameMenuAction::Close);
-                    }
-                    row_y += 52.0;
-                }
-            }
             _ => {
                 // Tab 3: Advanced & Quick Actions
                 let row_h = 46.0;
@@ -2921,9 +2845,6 @@ impl TouchUi {
         a: &HudAtlas,
         settings: &crate::android_controls::Settings,
     ) {
-        if !VOLT_CUSTOM_OVERLAYS_ENABLED {
-            return;
-        }
         use crate::android_control_theme::{Face, Icon, Ui, color};
         use crate::android_controls::ControlStyle;
         if !settings.show_control_hub {
@@ -2939,18 +2860,18 @@ impl TouchUi {
         let open_ease = 1.0 - (1.0 - open_t).powi(3);
         let tab_ease = 1.0 - (1.0 - tab_t).powi(3);
 
-        // Full monochrome Black & White theme matching Volt+'s V+ overlay & Control Hub:
-        let surface_bg = rgba(0, 0, 0, 246);
-        let sidebar_bg = rgba(8, 8, 10, 248);
-        let card_bg = rgba(18, 18, 22, 238);
-        let card_sel = rgba(38, 38, 44, 246);
-        let border_c = rgba(255, 255, 255, 68);
-        let accent = rgba(255, 255, 255, 255);
-        let accent_hi = rgba(255, 255, 255, 255);
-        let accent_fg = rgba(0, 0, 0, 255);
-        let text_c = rgba(255, 255, 255, 255);
-        let muted_c = rgba(190, 190, 196, 255);
-        let danger_c = rgba(242, 242, 246, 245);
+        let theme = crate::android_control_theme::active_theme();
+        let surface_bg = theme.bg_solid;
+        let sidebar_bg = theme.sidebar_bg;
+        let card_bg = theme.surface;
+        let card_sel = theme.surface_selected;
+        let border_c = theme.border;
+        let accent = theme.accent;
+        let accent_hi = theme.accent;
+        let accent_fg = theme.accent_text;
+        let text_c = theme.text_primary;
+        let muted_c = theme.text_muted;
+        let danger_c = theme.danger;
 
         let bubble_alpha = if self.floating_menu {
             1.0
@@ -2977,33 +2898,19 @@ impl TouchUi {
                 )
             };
             if settings.control_style == ControlStyle::Mcpe {
-                ui.rounded(
+                ui.fill(
                     bx,
                     by,
                     bw,
                     bh,
-                    8.0,
-                    color::with_alpha(
-                        if self.floating_menu { accent } else { rgba(16, 18, 24, 210) },
-                        bubble_alpha,
-                    ),
+                    color::with_alpha(rgba(16, 18, 24, 180), bubble_alpha),
                 );
-                ui.stroke_rounded(
-                    bx,
-                    by,
-                    bw,
-                    bh,
-                    8.0,
-                    1.2,
-                    color::with_alpha(accent, bubble_alpha),
-                );
-                ui.text_centered(
-                    Face::SemiBold,
-                    (bh * 0.56).clamp(11.0, 20.0),
-                    bx + bw * 0.5,
-                    by + bh * 0.20,
+                ui.icon(
+                    Icon::SunriseLogo,
+                    bx + bw * 0.25,
+                    by + bh * 0.1,
+                    bh * 0.8,
                     color::with_alpha(text_c, bubble_alpha),
-                    "V+",
                 );
             } else {
                 ui.rounded(
@@ -3034,20 +2941,19 @@ impl TouchUi {
                     1.6,
                     color::with_alpha(accent, bubble_alpha),
                 );
-                ui.text_centered(
-                    Face::SemiBold,
-                    (bh * 0.42).clamp(11.0, 22.0),
-                    bx + bw * 0.5,
-                    by + bh * 0.28,
+                ui.icon(
+                    Icon::MenuEquals,
+                    bx + (bw - 22.0) * 0.5,
+                    by + (bh - 22.0) * 0.5,
+                    22.0,
                     color::with_alpha(
                         if self.floating_menu {
                             accent_fg
                         } else {
-                            text_c
+                            accent_hi
                         },
                         bubble_alpha,
                     ),
-                    "V+",
                 );
             }
         }
@@ -3094,7 +3000,7 @@ impl TouchUi {
             dx + 52.0,
             dy + 8.0,
             text_c,
-            "Volt+ Control Hub",
+            "Starling Control Hub",
         );
         // The line under the title gives way to the Launcher button on a narrow hub.
         if hub_launcher_button(dx, dy, dw).is_none_or(|r| r[0] >= dx + HUB_LINE_END) {
@@ -3138,31 +3044,30 @@ impl TouchUi {
         ui.border(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, border_c);
         ui.centered_fit(Face::SemiBold, 11.0, done_r, text_c, "Done");
 
-        // Left Sidebar Navigation Tabs (Recommended, Controls, Aiming, Buttons, Advanced, Volt+ Extras)
-        let tabs: [(Icon, &str); 6] = [
+        // Left Sidebar Navigation Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
+        let tabs: [(Icon, &str); 5] = [
             (Icon::SunriseLogo, "Recommended"),
             (Icon::Gamepad, "Controls"),
             (Icon::Crosshair, "Aiming"),
             (Icon::MicrosoftGrid, "Buttons"),
             (Icon::Flask, "Advanced"),
-            (Icon::Settings, "Volt+ Extras"),
         ];
         let tab_start_y = dy + 54.0;
         for (ti, (ic, lbl)) in tabs.into_iter().enumerate() {
-            let ty = tab_start_y + ti as f32 * 36.0;
+            let ty = tab_start_y + ti as f32 * 39.0;
             let active = self.hub_tab == ti as u8;
-            let tr = [dx + 10.0, ty, side_w - 18.0, 32.0];
+            let tr = [dx + 10.0, ty, side_w - 18.0, 34.0];
             if active {
                 ui.rounded(tr[0], tr[1], tr[2], tr[3], 10.0, accent);
-                ui.rounded(tr[0] - 4.0, tr[1] + 6.0, 3.0, 20.0, 1.5, accent_hi);
+                ui.rounded(tr[0] - 4.0, tr[1] + 7.0, 3.0, 20.0, 1.5, accent_hi);
             }
-            let fg = if active { accent_fg } else { muted_c };
-            ui.icon(ic, tr[0] + 9.0, tr[1] + 8.0, 15.0, fg);
+            let fg = if active { text_c } else { muted_c };
+            ui.icon(ic, tr[0] + 9.0, tr[1] + 9.0, 15.0, fg);
             ui.text(
                 if active { Face::SemiBold } else { Face::Medium },
-                10.4,
+                10.6,
                 tr[0] + 29.0,
-                tr[1] + 7.5,
+                tr[1] + 8.0,
                 fg,
                 lbl,
             );
@@ -3175,33 +3080,6 @@ impl TouchUi {
             1 => 430.0,
             2 => 470.0,
             3 => 350.0,
-            5 => {
-                use crate::volt_extras_cfg::{VOLT_MODS, VoltModCategory, volt_mod_enabled};
-                let count = VOLT_MODS
-                    .iter()
-                    .filter(|meta| {
-                        let cat_ok = match self.volt_extras_cat {
-                            0 => true,
-                            1 => meta.category == VoltModCategory::Pvp,
-                            2 => meta.category == VoltModCategory::Hud,
-                            3 => meta.category == VoltModCategory::Camera,
-                            4 => meta.category == VoltModCategory::World,
-                            5 => meta.category == VoltModCategory::Utility,
-                            _ => true,
-                        };
-                        if !cat_ok {
-                            return false;
-                        }
-                        let on = volt_mod_enabled(&self.volt_extras, meta.id);
-                        match self.volt_extras_filter {
-                            1 => on,
-                            2 => !on,
-                            _ => true,
-                        }
-                    })
-                    .count();
-                96.0 + count as f32 * 52.0
-            }
             _ => 340.0,
         };
         let max_scroll = (content_height - body_h).max(0.0);
@@ -4029,86 +3907,6 @@ impl TouchUi {
                     None,
                 );
             }
-            5 => {
-                use crate::volt_extras_cfg::{VOLT_MODS, VoltModCategory, volt_mod_enabled};
-                ui.text(
-                    Face::SemiBold,
-                    10.2,
-                    cx,
-                    body_y,
-                    muted_c,
-                    "VOLT+ EXTRAS (BUILT-IN CLIENT MODS)",
-                );
-                let cat_y = body_y + 18.0;
-                let cat_gap = 5.0;
-                let cat_w = (cw - cat_gap * 5.0) / 6.0;
-                let cats = ["All", "PvP", "HUD", "Cam", "World", "Util"];
-                for (ci, lbl) in cats.into_iter().enumerate() {
-                    let rx = cx + ci as f32 * (cat_w + cat_gap);
-                    let active = self.volt_extras_cat == ci as u8;
-                    ui.rounded(rx, cat_y, cat_w, 24.0, 7.0, if active { accent } else { card_bg });
-                    ui.border(rx, cat_y, cat_w, 24.0, 7.0, if active { accent_hi } else { border_c });
-                    ui.centered_fit(
-                        if active { Face::SemiBold } else { Face::Medium },
-                        9.4,
-                        [rx, cat_y, cat_w, 24.0],
-                        if active { accent_fg } else { muted_c },
-                        lbl,
-                    );
-                }
-                let flt_y = cat_y + 30.0;
-                let flt_gap = 6.0;
-                let flt_w = (cw - flt_gap * 2.0) / 3.0;
-                let flts = ["All Mods", "Enabled", "Disabled"];
-                for (fi, lbl) in flts.into_iter().enumerate() {
-                    let rx = cx + fi as f32 * (flt_w + flt_gap);
-                    let active = self.volt_extras_filter == fi as u8;
-                    ui.rounded(rx, flt_y, flt_w, 22.0, 6.0, if active { card_sel } else { card_bg });
-                    ui.border(rx, flt_y, flt_w, 22.0, 6.0, if active { accent } else { border_c });
-                    ui.centered_fit(
-                        if active { Face::SemiBold } else { Face::Medium },
-                        9.2,
-                        [rx, flt_y, flt_w, 22.0],
-                        if active { accent_hi } else { muted_c },
-                        lbl,
-                    );
-                }
-                let mut row_y = flt_y + 30.0;
-                for meta in VOLT_MODS.iter() {
-                    let cat_ok = match self.volt_extras_cat {
-                        0 => true,
-                        1 => meta.category == VoltModCategory::Pvp,
-                        2 => meta.category == VoltModCategory::Hud,
-                        3 => meta.category == VoltModCategory::Camera,
-                        4 => meta.category == VoltModCategory::World,
-                        5 => meta.category == VoltModCategory::Utility,
-                        _ => true,
-                    };
-                    if !cat_ok {
-                        continue;
-                    }
-                    let on = volt_mod_enabled(&self.volt_extras, meta.id);
-                    let flt_ok = match self.volt_extras_filter {
-                        1 => on,
-                        2 => !on,
-                        _ => true,
-                    };
-                    if !flt_ok {
-                        continue;
-                    }
-                    if row_y + 46.0 >= body_top && row_y <= body_top + body_h {
-                        draw_toggle_row(
-                            &mut ui,
-                            row_y,
-                            meta.title,
-                            meta.summary,
-                            Some(on),
-                            None,
-                        );
-                    }
-                    row_y += 52.0;
-                }
-            }
             _ => {
                 // Tab 3: Advanced & Quick Actions
                 ui.text(
@@ -4302,6 +4100,24 @@ impl TouchUi {
             ui.rounded(back_r[0], back_r[1], back_r[2], back_r[3], 9.0, card_bg);
             ui.border(back_r[0], back_r[1], back_r[2], back_r[3], 9.0, border_c);
             ui.centered_fit(Face::SemiBold, 10.5, back_r, text_c, "Back");
+            let import_r = preset_import_button(mdx, mdy, mdw);
+            ui.rounded(
+                import_r[0],
+                import_r[1],
+                import_r[2],
+                import_r[3],
+                9.0,
+                card_bg,
+            );
+            ui.border(
+                import_r[0],
+                import_r[1],
+                import_r[2],
+                import_r[3],
+                9.0,
+                accent,
+            );
+            ui.centered_fit(Face::SemiBold, 10.5, import_r, accent, "Import");
 
             let list_y = mdy + 48.0;
             let row_h = 46.0;
@@ -8627,64 +8443,146 @@ mod tests {
         assert!(hub_launcher_button(dx, 20.0, 352.0).is_none());
     }
 
+    /// The hub's "..." and its "H" button drawn between a camera cutout's strips (as
+    /// the layout draws them: narrowed, then moved in from the left) are where a
+    /// touch on them lands, whatever the inset (#166).
     #[test]
-    fn diagnostic_build_hides_custom_overlays_but_keeps_normal_menu_controls() {
+    fn the_hub_buttons_are_hit_where_they_are_drawn_beside_a_cutout() {
         let atlas = HudAtlas::boot();
         crate::android_controls::set_current_hud_opacity_scale(1.0);
         let mut settings = crate::android_controls::Settings {
             show_control_hub: true,
             ..Default::default()
         };
-        let mut ui = TouchUi::default();
-        let mut batch = HudBatch::new(
-            [3200, 1440],
-            crate::hud::GuiScale {
-                requested: 0,
-                unicode: false,
-            },
-        );
-
-        ui.draw(&mut batch, &atlas, false);
-        assert!(batch.vertices.is_empty(), "the ellipsis utility is hidden");
-        ui.draw_floating_menu(&mut batch, &atlas, &settings);
-        assert!(batch.vertices.is_empty(), "the V+ hub is hidden");
-        assert!(ui.action(400.0, 240.0, [50.0, 10.0], false).is_none());
-        assert!(
-            ui.floating_menu_touch(
-                &mut batch,
-                &atlas,
-                1,
-                TouchPhase::Started,
-                [10.0, 10.0],
-                &mut settings,
-            )
-            .is_none()
-        );
-
-        // Back remains a normal menu action and is not part of the Volt overlay.
-        assert!(matches!(
-            ui.action(400.0, 240.0, [375.0, 10.0], true),
-            Some(Action::Key(KeyCode::Escape))
-        ));
+        for inset in [0.0_f32, 104.0, 190.0] {
+            let mut batch = HudBatch::new(
+                [3200, 1440],
+                crate::hud::GuiScale {
+                    requested: 0,
+                    unicode: false,
+                },
+            );
+            let scale = batch.scale;
+            let left = (inset / scale).ceil();
+            let right = (inset / 2.0 / scale).ceil();
+            let bounds = |batch: &HudBatch, from: usize| {
+                batch.vertices[from..].iter().fold(
+                    [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
+                    |[x0, y0, x1, y1], v| {
+                        [
+                            x0.min(v.pos[0]),
+                            y0.min(v.pos[1]),
+                            x1.max(v.pos[0]),
+                            y1.max(v.pos[1]),
+                        ]
+                    },
+                )
+            };
+            // As the game has it with the hub shown: the "H" first, the "..." beside it.
+            let mut ui = TouchUi {
+                hub_visible: true,
+                ..Default::default()
+            };
+            // The "...": drawn clear of the strips and hit as `Game::android_aux_touch` tests a
+            // touch: its window pixels at the hub's scale, the strip taken off the point and the
+            // width once (a second time hit the keys at the left a strip's width off).
+            draw_between_strips(&mut batch, left, right, |b| ui.draw(b, &atlas, false));
+            let [x0, y0, x1, y1] = bounds(&batch, 0);
+            assert!(
+                x0 >= left,
+                "inset {inset}: the key keeps out of the left strip"
+            );
+            let hit_at = |x: f32| {
+                let p = point_between_strips([x * scale, (y0 + y1) / 2.0 * scale], scale, left);
+                ui.action(batch.width - left - right, batch.height, p, false)
+            };
+            for x in [x0 + 2.0, (x0 + x1) / 2.0, x1 - 2.0] {
+                assert!(
+                    matches!(hit_at(x), Some(Action::More)),
+                    "inset {inset}: a touch at {x} on the \"...\" drawn from {x0} to {x1} misses it"
+                );
+            }
+            assert!(
+                hit_at(x1 + 4.0).is_none(),
+                "inset {inset}: a touch right of the drawn \"...\" still hits it"
+            );
+            // The "H": the floating menu's button, tapped where it is drawn.
+            let mut batch = HudBatch::new(
+                [3200, 1440],
+                crate::hud::GuiScale {
+                    requested: 0,
+                    unicode: false,
+                },
+            );
+            draw_between_strips(&mut batch, left, right, |b| {
+                ui.draw_floating_menu(b, &atlas, &settings)
+            });
+            let [x0, y0, x1, y1] = bounds(&batch, 0);
+            let centre = [(x0 + x1) / 2.0 * scale, (y0 + y1) / 2.0 * scale];
+            let p = point_between_strips(centre, scale, left);
+            let mut hit = HudBatch::new(
+                [3200, 1440],
+                crate::hud::GuiScale {
+                    requested: 0,
+                    unicode: false,
+                },
+            );
+            hit.width = (hit.width - left - right).max(0.0);
+            for phase in [TouchPhase::Started, TouchPhase::Ended] {
+                ui.floating_menu_touch(&mut hit, &atlas, 1, phase, p, &mut settings);
+            }
+            assert!(
+                ui.floating_menu,
+                "inset {inset}: a tap on the drawn \"H\" misses it"
+            );
+            ui.floating_menu = false;
+        }
     }
 
     use super::*;
     #[test]
-    fn title_utility_and_extra_keys_are_hidden_but_back_remains_available() {
-        let mut ui = TouchUi {
+    fn title_utility_offset_moves_more_hit_target_but_keeps_back_in_place() {
+        let ui = TouchUi {
             utility_offset_y: 24.,
-            expanded: true,
             ..Default::default()
         };
         assert!(ui.action(400., 240., [50., 10.], true).is_none());
-        assert!(ui.action(400., 240., [50., 34.], true).is_none());
-        assert!(ui.action(400., 240., [80., 10.], false).is_none());
-        assert!(ui.action(400., 240., [160., 30.], false).is_none());
-        assert!(ui.action(400., 240., [10., 200.], false).is_none());
+        assert!(matches!(
+            ui.action(400., 240., [50., 34.], true),
+            Some(Action::More)
+        ));
         assert!(matches!(
             ui.action(400., 240., [375., 10.], true),
             Some(Action::Key(KeyCode::Escape))
         ));
+    }
+    #[test]
+    fn mcpe_extra_keys_leave_a_separate_slot_for_the_control_hub() {
+        let mut ui = TouchUi::default();
+        assert!(matches!(
+            ui.action(400.0, 240.0, [50.0, 10.0], false),
+            Some(Action::More)
+        ));
+        assert!(ui.action(400.0, 240.0, [10.0, 10.0], false).is_none());
+        ui.expanded = true;
+        assert!(matches!(
+            ui.action(400.0, 240.0, [80.0, 10.0], false),
+            Some(Action::Key(KeyCode::F3))
+        ));
+        assert!(matches!(
+            ui.action(400.0, 240.0, [160.0, 30.0], false),
+            Some(Action::Key(KeyCode::F4))
+        ));
+        assert!(ui.action(400., 240., [52., 30.], false).is_none());
+        assert!(ui.action(400., 240., [10., 48.], false).is_none());
+        assert!(ui.action(400., 240., [70., 200.], false).is_none());
+        assert!(matches!(
+            ui.action(400., 240., [10., 200.], false),
+            Some(Action::LatchF3)
+        ));
+        ui.expanded = false;
+        ui.goy_mode = true;
+        assert!(ui.action(400.0, 240.0, [10.0, 10.0], false).is_none());
     }
 
     #[test]
@@ -8788,14 +8686,21 @@ mod tests {
         assert!(ui.action(427.0, 267.0, [399.0, 226.0], true).is_none());
     }
     #[test]
-    fn diagnostic_build_never_hits_hidden_custom_utility_controls() {
+    fn more_moves_into_hidden_hub_space() {
         let mut ui = TouchUi {
             hub_visible: false,
-            expanded: true,
             ..Default::default()
         };
-        assert!(ui.action(427., 267., [18., 13.], false).is_none());
+        assert!(matches!(
+            ui.action(427., 267., [18., 13.], false),
+            Some(Action::More)
+        ));
         assert!(ui.action(427., 267., [55., 13.], false).is_none());
+        ui.expanded = true;
+        assert!(matches!(
+            ui.action(427., 267., [55., 13.], false),
+            Some(Action::Key(KeyCode::F3))
+        ));
     }
     #[test]
     fn menu_pointer_can_be_hidden_and_restored_without_disabling_virtual_mouse() {

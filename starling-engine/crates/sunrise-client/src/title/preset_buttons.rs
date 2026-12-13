@@ -196,8 +196,13 @@ impl Title {
         let b = button;
         match &self.mode {
             Mode::Main => {
-                // Account button removed on Volt+ title screen (accounts are managed in the Volt+ launcher).
-                self.main_buttons(w, h)
+                let mut buttons = self.main_buttons(w, h);
+                // Starling's account, where the game signs in itself: in the top left corner,
+                // clear of the logo, so vanilla's buttons stay as they are.
+                if crate::accounts::in_game() {
+                    buttons.push(b(4.0, 4.0, 120.0, &account::main_label(), true, 80));
+                }
+                buttons
             }
             Mode::Select { worlds, selected } => {
                 let world = selected.and_then(|i| worlds.get(i));

@@ -39,9 +39,10 @@ public final class GameFolderProvider extends DocumentsProvider {
         return true;
     }
 
-    /** Resolved on each call so Files always sees the dedicated game-only root. */
+    /** Looked up on each call: the player can allow shared storage while this process lives. */
     private GameFolder folder() {
-        return new GameFolder(GameFolderMigration.root(getContext()), false);
+        Context context = getContext();
+        return GameFolder.choose(context.getFilesDir(), StarlingActivity.sharedFolder(context));
     }
 
     /** The manifest's authority, which follows the package: Starling and its Preview side by side. */
@@ -49,9 +50,10 @@ public final class GameFolderProvider extends DocumentsProvider {
         return getContext().getPackageName() + ".documents";
     }
 
-    /** Distinguish this app's game-only Rust root from the official Starling app's root. */
+    /** The app's name, as the phone lists it: Starling, Starling Preview... */
     private String title() {
-        return GameFolderMigration.title(getContext());
+        Context context = getContext();
+        return context.getApplicationInfo().loadLabel(context.getPackageManager()).toString();
     }
 
     private void changed(String folderId) {

@@ -521,8 +521,12 @@ impl crate::game::ClientGame<'_> {
     }
 
     /// Whether `cursor` is on the title screen's player or its Customize... button.
-    pub(in crate::game) fn title_player_at(&self, _cursor: (f32, f32)) -> bool {
-        false
+    pub(in crate::game) fn title_player_at(&self, cursor: (f32, f32)) -> bool {
+        self.on_title_player(cursor)
+            || self.title_layout_now().is_some_and(|l| {
+                let [x, y, w] = l.button;
+                ui::hovered(cursor, x, y, w, 20.0)
+            })
     }
 
     /// A press on the title screen's player: Customize... opens Skin Customization, the player
@@ -553,12 +557,7 @@ impl crate::game::ClientGame<'_> {
     /// The title screen's player beside the menu, as Bedrock's: turned toward it and turning
     /// under a drag, the arms swaying as a still player's do, the name worlds open with over
     /// the head, and the button that changes skin and name under the feet.
-    pub(in crate::game) fn draw_title_player(&mut self, _batch: &mut HudBatch) {
-        self.client.own_skin.title_visible = false;
-    }
-
-    #[allow(dead_code)]
-    fn draw_title_player_unused(&mut self, batch: &mut HudBatch) {
+    pub(in crate::game) fn draw_title_player(&mut self, batch: &mut HudBatch) {
         self.client.own_skin.title_visible = false;
         if !self.title_main() {
             return;

@@ -351,11 +351,10 @@ impl Config {
         std::fs::rename(part, home.join("android-launcher.json")).map_err(|e| e.to_string())
     }
     pub fn profile_home(&self, home: &Path) -> PathBuf {
-        let rust = home.join("Rust");
         if self.profile == 0 {
-            rust
+            home.into()
         } else {
-            rust.join("profiles")
+            home.join("profiles")
                 .join(format!("profile-{}", self.profile))
         }
     }
@@ -4848,14 +4847,14 @@ mod world_tests {
     use super::*;
 
     #[test]
-    fn player_game_profiles_live_under_the_dedicated_rust_folder() {
+    fn game_profiles_use_the_launcher_private_root() {
         let mut config = Config::default();
         let home = Path::new("/app/private");
-        assert_eq!(config.game_home(home), home.join("Rust"));
+        assert_eq!(config.game_home(home), home);
         config.profile = 2;
         assert_eq!(
             config.game_home(home),
-            home.join("Rust").join("profiles").join("profile-2")
+            home.join("profiles").join("profile-2")
         );
     }
 

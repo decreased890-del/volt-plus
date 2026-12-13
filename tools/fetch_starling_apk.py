@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch and unpack the prebuilt Starling APK into Volt+'s Android staging directories.
 
-By default downloads the ABI-matching prebuilt APK from starling-client/starling (`v0.9.1`),
+By default downloads the ABI-matching prebuilt APK from starling-client/starling (`v0.9.2`),
 verifies its SHA-256 digest against the pinned release table, and extracts ALL native libraries
 (`lib/<abi>/*.so`, including `libsunrise_android.so`, `libstarling_java*.so`, `libc++_shared.so`,
 `libadrenotools*.so`, and any `libemutls.so` / Rust dylibs) plus runtime assets into Volt+'s
@@ -14,6 +14,7 @@ Replacing the bundled Starling APK in the future requires NO engine or bridge re
 """
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -171,6 +172,61 @@ def discover_local_override(abi: str) -> Path | None:
     return None
 
 
+def clean_staged_starling_assets(assets_dir: Path) -> Path:
+    """Remove the previous Starling payload from generated packaging output only.
+
+    The repository's `.local/android/gradle-assets` directory is build output, so it is reset
+    completely except for the Volt-owned files explicitly reserved below. For a caller-supplied
+    assets directory, only files recorded by this stager (and known legacy Starling files) are
+    removed. The user's installed game folder, worlds, settings, and Rust data are never touched.
+    """
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    manifest = assets_dir.parent / f'.{assets_dir.name}.starling-assets.json'
+    reserved = RESERVED_VOLT_ASSETS
+
+    if assets_dir.resolve() == (ROOT / '.local/android/gradle-assets').resolve():
+        for path in sorted(assets_dir.rglob('*'), reverse=True):
+            if path.is_file():
+                relative = 'assets/' + path.relative_to(assets_dir).as_posix()
+                if relative not in reserved and not relative.startswith('assets/dexopt/'):
+                    path.unlink(missing_ok=True)
+            elif path.is_dir():
+                try:
+                    path.rmdir()
+                except OSError:
+                    pass
+    else:
+        tracked: list[str] = []
+        try:
+            payload = json.loads(manifest.read_text(encoding='utf-8'))
+            if payload.get('schema') == 1 and isinstance(payload.get('assets'), list):
+                tracked = [name for name in payload['assets'] if isinstance(name, str)]
+        except (OSError, ValueError, AttributeError):
+            pass
+        # Clean the known Starling files left by pre-manifest builds, without touching unrelated
+        # files in a caller-owned staging directory.
+        tracked.extend(asset.removeprefix('assets/') for asset in REQUIRED_ASSETS)
+        tracked.extend((
+            'diagnostic-fonts/Geist-Regular.ttf',
+            'diagnostic-fonts/Geist-SemiBold.ttf',
+        ))
+        for relative in set(tracked):
+            path = Path(relative)
+            if path.is_absolute() or '..' in path.parts:
+                continue
+            if 'assets/' + path.as_posix() in reserved or path.as_posix().startswith('dexopt/'):
+                continue
+            target = assets_dir / path
+            if target.is_file():
+                target.unlink(missing_ok=True)
+        for directory in sorted((p for p in assets_dir.rglob('*') if p.is_dir()), reverse=True):
+            try:
+                directory.rmdir()
+            except OSError:
+                pass
+    return manifest
+
+
 def stage_from_apk(
     apk_path: Path,
     abi: str,
@@ -190,12 +246,6 @@ def stage_from_apk(
     jni_dir.mkdir(parents=True, exist_ok=True)
     assets_dir.mkdir(parents=True, exist_ok=True)
 
-    # Clean up any previously staged Starling libraries in `jni_dir` while preserving Volt+'s own
-    # `libhorizon_android.so` so switching APKs never leaves stale `.so` files behind.
-    for existing in jni_dir.glob('*.so'):
-        if existing.name not in RESERVED_VOLT_LIBS:
-            existing.unlink(missing_ok=True)
-
     with zipfile.ZipFile(apk_path, 'r') as archive:
         names = set(archive.namelist())
         missing_libs = {
@@ -210,6 +260,15 @@ def stage_from_apk(
             raise ValueError(
                 f"APK {apk_path.name} is missing required assets: {missing_assets}"
             )
+
+        # Do not discard a previously working staged bundle until the candidate APK passes the
+        # required-content checks above.
+        stage_manifest = clean_staged_starling_assets(assets_dir)
+        # Likewise, retain the prior native payload if the candidate APK is incomplete.
+        # `libhorizon_android.so` is Volt Plus's own launcher and is always preserved.
+        for existing in jni_dir.glob('*.so'):
+            if existing.name not in RESERVED_VOLT_LIBS:
+                existing.unlink(missing_ok=True)
 
         # Extract EVERY `.so` library under `lib/<abi>/` from the Starling APK, including
         # `libemutls.so` and all dynamic Rust crates (`libstd-*.so`, `libsunrise_*.so`, etc.).
@@ -245,6 +304,13 @@ def stage_from_apk(
             with archive.open(member) as src, target.open('wb') as dst:
                 shutil.copyfileobj(src, dst, length=1024 * 1024)
             staged_assets.append(rel_asset)
+
+    temporary_manifest = stage_manifest.with_suffix(stage_manifest.suffix + '.tmp')
+    temporary_manifest.write_text(
+        json.dumps({'schema': 1, 'assets': sorted(staged_assets)}, indent=2) + '\n',
+        encoding='utf-8',
+    )
+    temporary_manifest.replace(stage_manifest)
 
     return {
         'abi': abi,

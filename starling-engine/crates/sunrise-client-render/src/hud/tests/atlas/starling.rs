@@ -227,6 +227,33 @@ pub(super) fn a_small_atlas_of_interface_sprites_alone_reduces_them_rather_than_
 }
 
 #[test]
+pub(super) fn what_fits_a_small_atlas_still_fits_once_the_borders_are_added() {
+    // Sixteen 255x127 sprites fill a 1024 atlas's 512 rows above the glyphs exactly, four by
+    // four; each with the one-texel border it gets after this (257x129) takes three a row and
+    // 780 rows. Counting only the blurred sprites' borders, nothing was reduced here and the
+    // layout then failed (a GE8322 at 4096: "GUI atlas needs 4098 rows", #1343).
+    let mut images: Vec<PackedImage> = (0..16)
+        .map(|i| (format!("entity/s{i}"), 255, 127, vec![255; 255 * 127 * 4]))
+        .collect();
+    let mut full_sizes = HashMap::new();
+    HudAtlas::fit_mobile_atlas(
+        &mut images,
+        &mut full_sizes,
+        &HashMap::new(),
+        &HashMap::new(),
+        1024,
+    )
+    .unwrap();
+    assert!(!full_sizes.is_empty());
+    let mut padded: Vec<PackedImage> = images
+        .iter()
+        .map(|(name, w, h, _)| (name.clone(), w + 2, h + 2, Vec::new()))
+        .collect();
+    padded.sort_by(|a, b| b.2.cmp(&a.2).then(b.1.cmp(&a.1)));
+    HudAtlas::layout(&padded, 1024).unwrap();
+}
+
+#[test]
 pub(super) fn mobile_layout_places_varied_rectangles_without_overlap() {
     let mut seed = 0x5a17u32;
     let mut images = Vec::new();

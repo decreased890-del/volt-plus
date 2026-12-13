@@ -31,8 +31,6 @@ pub(super) struct Wardrobe {
     profile: Option<Option<String>>,
     cape: CapeChoice,
     cape_image: Option<Vec<u8>>,
-    cape_frames: Vec<Vec<u8>>,
-    cape_frames_uploaded: bool,
     uploaded: bool,
     account_worker: Option<(Option<String>, Receiver<Result<AccountCapes, String>>)>,
     account_image: Option<Vec<u8>>,
@@ -43,22 +41,7 @@ pub(super) struct Wardrobe {
     saving_skin: bool,
 }
 
-impl Wardrobe {
-    pub(in crate::game) fn has_animated_cape(&self) -> bool {
-        self.cape_frames.len() > 1
-    }
-}
-
 impl crate::game::ClientGame<'_> {
-    pub(in crate::game) fn tick_animated_cape(&mut self) -> Option<String> {
-        self.ensure_wardrobe_profile();
-        if self.client.own_skin.wardrobe.has_animated_cape() {
-            self.wardrobe_cape(None)
-        } else {
-            None
-        }
-    }
-
     pub(in crate::game) fn draw_wardrobe_preview(&mut self, batch: &mut HudBatch) {
         let Some([left, top, right, bottom]) = self
             .client
@@ -436,29 +419,10 @@ impl crate::game::ClientGame<'_> {
         choice: CapeChoice,
         image: Option<Vec<u8>>,
     ) {
-        let mut frames = Vec::new();
-        if let CapeChoice::Local(ref id) = choice {
-            let images_dir = Self::wardrobe_root().join("images");
-            let count_path = images_dir.join(format!("{id}_frames.txt"));
-            if let Ok(s) = std::fs::read_to_string(&count_path) {
-                if let Ok(count) = s.trim().parse::<usize>() {
-                    if count > 1 {
-                        for fi in 0..count.min(64) {
-                            let fpath = images_dir.join(format!("{id}_f{fi}.png"));
-                            if let Ok(decoded) = Self::decode_cape(&fpath) {
-                                frames.push(decoded);
-                            }
-                        }
-                    }
-                }
-            }
-        }
         let wardrobe = &mut self.client.own_skin.wardrobe;
         wardrobe.profile = Some(key);
         wardrobe.cape = choice.clone();
         wardrobe.cape_image = image;
-        wardrobe.cape_frames = frames;
-        wardrobe.cape_frames_uploaded = false;
         wardrobe.uploaded = false;
         self.client.chat_ui.options.wardrobe_cape = choice;
     }
@@ -503,25 +467,6 @@ impl crate::game::ClientGame<'_> {
             CapeChoice::Account => account.or_else(|| self.account_cape_preview()),
             CapeChoice::Hidden => None,
             CapeChoice::Local(_) => {
-                let frame_count = self.client.own_skin.wardrobe.cape_frames.len();
-                if frame_count > 1 {
-                    if !self.client.own_skin.wardrobe.cape_frames_uploaded {
-                        let frames = self.client.own_skin.wardrobe.cape_frames.clone();
-                        for (fi, img) in frames.into_iter().enumerate() {
-                            self.store_skin(format!("__volt_cape_{fi}"), img);
-                        }
-                        self.client.own_skin.wardrobe.cape_frames_uploaded = true;
-                    }
-                    let ms = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis() as usize)
-                        .unwrap_or(0);
-                    let idx = (ms / 120) % frame_count;
-                    let key = format!("__volt_cape_{idx}");
-                    if self.show_skin(&key) {
-                        return Some(key);
-                    }
-                }
                 if !self.client.own_skin.wardrobe.uploaded || !self.show_skin(LOCAL_CAPE) {
                     let image = self.client.own_skin.wardrobe.cape_image.clone()?;
                     self.store_skin(LOCAL_CAPE.into(), image);

@@ -2001,7 +2001,7 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
         accent,
     );
 
-    ui.text_centered(Face::SemiBold, size, cx, top, BOOT_TEXT, "Volt +");
+    ui.text_centered(Face::SemiBold, size, cx, top, BOOT_TEXT, "Starling");
     let sub_y = top + size * 1.45 + small * 0.6;
     ui.text_centered(
         Face::Mono,
@@ -2030,12 +2030,7 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
 
 /// The console's last lines at the bottom left, over any loading screen: long
 /// lines wrap word-wise, the block grows upwards.
-pub fn draw_boot_log(_atlas: &HudAtlas, _batch: &mut HudBatch, _logs: &[String]) {
-    // Startup boot log intentionally hidden on Volt+.
-}
-
-#[allow(dead_code)]
-fn draw_boot_log_unused(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
+pub fn draw_boot_log(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
     if logs.is_empty() {
         return;
     }
