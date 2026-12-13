@@ -1142,7 +1142,7 @@ impl TouchUi {
                 return Some(Action::Key(KeyCode::Escape));
             }
         }
-        if self.expanded && (3.0..23.0).contains(&p[1]) {
+        if INGAME_VOLT_OVERLAY_ENABLED && self.expanded && (3.0..23.0).contains(&p[1]) {
             if (3.0..36.0).contains(&p[0]) {
                 return Some(Action::More);
             }
@@ -1159,7 +1159,11 @@ impl TouchUi {
                 return Some(Action::Keyboard);
             }
         }
-        if self.expanded && (3.0..203.0).contains(&p[0]) && (27.0..219.0).contains(&p[1]) {
+        if INGAME_VOLT_OVERLAY_ENABLED
+            && self.expanded
+            && (3.0..203.0).contains(&p[0])
+            && (27.0..219.0).contains(&p[1])
+        {
             let i = ((p[1] - 27.0) / 24.0) as usize * 4 + ((p[0] - 3.0) / 50.0) as usize;
             if i == 28 {
                 return Some(Action::LatchF3);
@@ -1187,7 +1191,7 @@ impl TouchUi {
                 button(b, a, "RMB", rmb.0[0], rmb.0[1], rmb.0[2]);
             }
         }
-        if !self.expanded {
+        if !INGAME_VOLT_OVERLAY_ENABLED || !self.expanded {
             return;
         }
         // In a menu the keyboard strip (F3, F5, Chat, Keys, the key grid) sits over the screen's
@@ -3936,6 +3940,9 @@ impl TouchUi {
         a: &HudAtlas,
         settings: &crate::touch::Settings,
     ) {
+        if !INGAME_VOLT_OVERLAY_ENABLED {
+            return;
+        }
         use crate::touch::ControlStyle;
         use crate::ui_theme::{Face, Icon, Ui, color};
         if !self.floating_menu && settings.overlay_hidden {
@@ -11840,6 +11847,11 @@ mod tests {
             assert!(!ui.overlay_button_visible(&settings, false, false));
             assert!(!ui.overlay_button_visible(&settings, true, true));
         }
+        let keyboard_overlay = TouchUi {
+            expanded: true,
+            ..Default::default()
+        };
+        assert_eq!(keyboard_overlay.action(400.0, 250.0, [10.0, 10.0], false), None);
     }
 
     #[test]
