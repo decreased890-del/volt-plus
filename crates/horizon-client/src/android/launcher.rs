@@ -140,7 +140,7 @@ pub(super) struct Launcher {
     pub(super) last_run: Option<Vec<String>>,
     pub(super) last_run_open: bool,
     focus: Option<usize>,
-    diagnostic_export: Option<mpsc::Receiver<std::result::Result<String, String>>>,
+    diagnostic_export: Option<mpsc::Receiver<std::result::Result<PathBuf, String>>>,
     pub(super) cached_game_settings: Option<(PathBuf, horizon_client::settings::Settings)>,
     pub(super) cached_touch_settings: Option<(PathBuf, horizon_client::touch::Settings)>,
     pub(super) cached_diagnostics: Option<(Instant, String, String)>,
@@ -2436,12 +2436,15 @@ impl Launcher {
         {
             self.diagnostic_export = None;
             self.catalog.status = match result {
-                Ok(name) => {
-                    let _ = crate::platform::open_documents("reports");
-                    format!(
-                        "Saved {name} in Reports. Review the ZIP before sharing; nothing was uploaded."
-                    )
-                }
+                Ok(path) => match crate::documents::export_file(&self.home, 0, &path) {
+                    Ok(message) => format!(
+                        "{} Review the ZIP before sharing; nothing was uploaded.",
+                        message
+                    ),
+                    Err(error) => format!(
+                        "Diagnostic ZIP created, but could not open save picker: {error}"
+                    ),
+                },
                 Err(error) => format!("Diagnostic export failed: {error}"),
             };
         }

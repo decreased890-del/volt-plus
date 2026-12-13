@@ -494,6 +494,17 @@ public final class HorizonActivity extends android.app.NativeActivity {
                     }
                 }
             }
+            if (resultUri == null && result == -1 && data != null && request == 4103) {
+                // Some Android file pickers return ACTION_CREATE_DOCUMENT's URI only in ClipData.
+                // Without this fallback, the picker can leave a zero-byte placeholder and the native
+                // export callback mistakes the operation for a cancellation.
+                android.content.ClipData clip = data.getClipData();
+                if (clip != null && clip.getItemCount() > 0) {
+                    android.content.ClipData.Item item = clip.getItemAt(0);
+                    android.net.Uri itemUri = (item == null) ? null : item.getUri();
+                    if (itemUri != null) resultUri = itemUri.toString();
+                }
+            }
             if (resultUri == null && uri != null) {
                 resultUri = uri.toString();
             }

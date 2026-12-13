@@ -543,9 +543,14 @@ pub extern "system" fn document_result(
             st.progress = None;
         }
         if request == 4103 {
-            if let Some((_, name)) = pending.export_source_path {
+            if result == -1 && uri.is_null() {
                 notice(
-                    format!("'{name}' is on clipboard — open any folder in File Manager and tap Paste."),
+                    "Android returned no save destination. No file was copied; try another file manager.",
+                    false,
+                );
+            } else if let Some((_, name)) = pending.export_source_path {
+                notice(
+                    format!("Export cancelled. The original '{name}' remains on device."),
                     false,
                 );
             } else {
@@ -617,7 +622,8 @@ pub extern "system" fn document_result(
                             Some(0.75),
                         );
                         output.write_all(&bytes)?;
-                        output.sync_all()?;
+                        output.flush()?;
+                        drop(output);
                         notice(
                             format!("Saved '{suggested_name}' to chosen location."),
                             true,
@@ -625,20 +631,31 @@ pub extern "system" fn document_result(
                     } else if let Some((src_path, suggested_name)) = pending.export_source_path {
                         let mut src_file = std::fs::File::open(&src_path)?;
                         let total = src_file.metadata().map(|m| m.len()).unwrap_or(0);
-                        content_files::copy_bounded(&mut src_file, &mut output, |copied| {
-                            let ratio = if total > 0 {
-                                (copied as f32 / total as f32).clamp(0.1, 0.98)
-                            } else {
-                                0.6
-                            };
-                            set_progress(
-                                format!("Exporting '{suggested_name}'..."),
-                                format!("Written {} KiB...", copied / 1024),
-                                Some(ratio),
-                            );
-                            !CANCEL.load(Ordering::Relaxed)
-                        })?;
-                        output.sync_all()?;
+                        let copied = content_files::copy_bounded(
+                            &mut src_file,
+                            &mut output,
+                            |copied| {
+                                let ratio = if total > 0 {
+                                    (copied as f32 / total as f32).clamp(0.1, 0.98)
+                                } else {
+                                    0.6
+                                };
+                                set_progress(
+                                    format!("Exporting '{suggested_name}'..."),
+                                    format!("Written {} KiB...", copied / 1024),
+                                    Some(ratio),
+                                );
+                                !CANCEL.load(Ordering::Relaxed)
+                            },
+                        )?;
+                        if copied != total {
+                            return Err(format!("Copied {copied} of {total} bytes").into());
+                        }
+                        if total == 0 {
+                            return Err("The source file was empty; nothing was saved".into());
+                        }
+                        output.flush()?;
+                        drop(output);
                         notice(
                             format!("Saved '{suggested_name}' to chosen location."),
                             true,

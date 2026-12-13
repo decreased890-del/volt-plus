@@ -677,11 +677,11 @@ impl Graphics {
         // laptop while a world loaded: a teleport there took ~15% longer.
         let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
         let auto = if cfg!(target_os = "android") {
-            // Mobile big.LITTLE SoCs (e.g. 2x Cortex-A75 + 6x Cortex-A55 on Helio G85)
-            // need cores free for android_main, integrated Server, Audio, and Vulkan driver;
-            // <=6 GB RAM phones cap at 3 worker threads so temporary chunk/proto allocations stay bounded.
+            // Mobile big.LITTLE SoCs need cores free for android_main, integrated Server,
+            // Audio, and the graphics driver. Low-memory phones use only two chunk workers:
+            // temporary chunk/proto allocations otherwise overlap and can trigger LMKD.
             let cap = if crate::android_runtime::is_low_ram_android() {
-                3
+                2
             } else {
                 4
             };

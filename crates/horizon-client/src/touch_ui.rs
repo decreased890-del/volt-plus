@@ -11,6 +11,10 @@ use std::{
 };
 use winit::{event::TouchPhase, keyboard::KeyCode};
 
+/// Temporarily disable Volt Plus's in-game bubble, control hub, and its recorder controls
+/// while testing crash reports. Flip back on when the overlay is ready to return.
+pub const INGAME_VOLT_OVERLAY_ENABLED: bool = false;
+
 #[path = "replay_hud.rs"]
 mod replay_hud;
 pub use replay_hud::draw_recording_badge;
@@ -1138,7 +1142,7 @@ impl TouchUi {
                 return Some(Action::Key(KeyCode::Escape));
             }
         }
-        if self.expanded && (3.0..23.0).contains(&p[1]) {
+        if INGAME_VOLT_OVERLAY_ENABLED && self.expanded && (3.0..23.0).contains(&p[1]) {
             if (3.0..36.0).contains(&p[0]) {
                 return Some(Action::More);
             }
@@ -1155,7 +1159,11 @@ impl TouchUi {
                 return Some(Action::Keyboard);
             }
         }
-        if self.expanded && (3.0..203.0).contains(&p[0]) && (27.0..219.0).contains(&p[1]) {
+        if INGAME_VOLT_OVERLAY_ENABLED
+            && self.expanded
+            && (3.0..203.0).contains(&p[0])
+            && (27.0..219.0).contains(&p[1])
+        {
             let i = ((p[1] - 27.0) / 24.0) as usize * 4 + ((p[0] - 3.0) / 50.0) as usize;
             if i == 28 {
                 return Some(Action::LatchF3);
@@ -1183,7 +1191,7 @@ impl TouchUi {
                 button(b, a, "RMB", rmb.0[0], rmb.0[1], rmb.0[2]);
             }
         }
-        if !self.expanded {
+        if !INGAME_VOLT_OVERLAY_ENABLED || !self.expanded {
             return;
         }
         // In a menu the keyboard strip (F3, F5, Chat, Keys, the key grid) sits over the screen's
@@ -2141,6 +2149,11 @@ impl TouchUi {
         in_menu: bool,
         hiding_controls: bool,
     ) -> bool {
+        // The Control Hub contains the custom recorder controls too. Keep both off for this
+        // diagnostic build without changing any saved touch/HUD settings.
+        if !INGAME_VOLT_OVERLAY_ENABLED {
+            return false;
+        }
         if self.floating_menu {
             return true;
         }
@@ -3927,6 +3940,9 @@ impl TouchUi {
         a: &HudAtlas,
         settings: &crate::touch::Settings,
     ) {
+        if !INGAME_VOLT_OVERLAY_ENABLED {
+            return;
+        }
         use crate::touch::ControlStyle;
         use crate::ui_theme::{Face, Icon, Ui, color};
         if !self.floating_menu && settings.overlay_hidden {
@@ -11820,6 +11836,24 @@ pub fn touch_hud_editor(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn temporary_diagnostic_build_hides_volt_hub_and_recorder_controls() {
+        let settings = crate::touch::Settings::default();
+        for menu_open in [false, true] {
+            let ui = TouchUi {
+                floating_menu: menu_open,
+                ..Default::default()
+            };
+            assert!(!ui.overlay_button_visible(&settings, false, false));
+            assert!(!ui.overlay_button_visible(&settings, true, true));
+        }
+        let keyboard_overlay = TouchUi {
+            expanded: true,
+            ..Default::default()
+        };
+        assert_eq!(keyboard_overlay.action(400.0, 250.0, [10.0, 10.0], false), None);
+    }
+
     #[test]
     fn explicit_mouse_drag_does_not_generate_an_extra_tap_or_hold_click() {
         let mut ui = TouchUi::default();
