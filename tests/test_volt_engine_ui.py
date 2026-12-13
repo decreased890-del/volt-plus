@@ -22,11 +22,13 @@ class VoltUiTests(unittest.TestCase):
             'crates/sunrise-client/src/ui_theme.rs',
             'crates/sunrise-client/src/android_control_theme.rs',
             'crates/sunrise-client-render/src/options_ui/layout.rs',
+            'crates/sunrise-client-render/src/settings_shell.rs',
             'crates/sunrise-client/assets/sunrise/lang/en_us.json',
         })
         self.assertEqual(text.count('+    if cfg!(target_os = "android") || logs.is_empty() {'), 2)
         self.assertIn('"Volt +", "Minecraft on Android, in Rust"', text)
         self.assertIn('Some(Page::Video | Page::Credits)', text)
+        self.assertIn('Text::literal(if cfg!(target_os = "android") { "Volt +" }', text)
         self.assertIn('+  "sunrise.pages.open.sunrise_settings": "Volt Settings...",', text)
         self.assertIn('+  "Sunrise Preset": "Volt + Preset",', text)
 

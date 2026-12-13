@@ -6,12 +6,13 @@ The pinned Starling v0.9.2 APK supplies runtime libraries and preparation assets
 `sunrise-android` with the build's ABI, NDK environment, and Cargo profile. Packaging
 replaces the downloaded game library **after** staging and fails if compilation fails.
 
-The patch changes only four files:
+The patch changes only five files:
 
 - Both loading-screen renderers: Volt + wordmark, no Android on-screen boot log.
   Log files and diagnostics remain enabled; desktop log rendering is unchanged.
 - Options menu: hide Video Settings and Credits & Attribution navigation on Android.
   Keep the underlying screens/data, other buttons, and license notices intact.
+- Settings header: replace the hard-coded Sunrise wordmark with Volt + on Android.
 - English settings labels: Volt Settings button; Volt + settings title, preset and text.
   Internal translation keys, configuration filenames and directories stay unchanged.
 

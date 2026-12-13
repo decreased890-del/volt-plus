@@ -141,3 +141,14 @@
 +  "sunrise.title.playing_offline": "Playing offline",
 +  "Sunrise": "Volt +"
  }
+--- a/crates/sunrise-client-render/src/settings_shell.rs
++++ b/crates/sunrise-client-render/src/settings_shell.rs
+@@ -241,7 +241,7 @@
+ pub(crate) fn mark(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, title: &str) {
+     let (x, y) = (cols.side_x, cols.side_y);
+     style::fill(batch, atlas, [x, y + 2.0, 6.0, 6.0], style::accent());
+-    let sunrise = Text::literal("Sunrise");
++    let sunrise = Text::literal(if cfg!(target_os = "android") { "Volt +" } else { "Sunrise" });
+     batch.text_styled(atlas, &sunrise, x + 10.0, y, style::WHITE, true);
+     let title = Text::literal(title);
+     batch.text_styled(atlas, &title, x, y + 10.0, style::muted(), true);
