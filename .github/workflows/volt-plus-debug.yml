@@ -113,7 +113,8 @@ jobs:
             x86_64) target=x86_64-linux-android ;;
           esac
           rustup target add "$target"
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: native-cache
         with:
           path: |
             ~/.cargo/registry
@@ -216,6 +217,16 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
+      - name: Save native compilation cache even when a later crate fails
+        if: always() && !cancelled() && steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/ci-target
+            .local/android/starling-cache
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Remove signing key
         if: always()
         run: rm -f .local/android/ci.keystore .local/android/debug.keystore

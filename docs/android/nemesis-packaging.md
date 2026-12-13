@@ -43,3 +43,8 @@ Device acceptance still needs title/options/pause/gameplay transitions, Microsof
 and offline sessions, local/cloud skin/cape rendering, imported launcher layouts, multitouch,
 controller input, and mouse/keyboard checks. CI compilation alone cannot establish 100%
 compatibility with every third-party launcher layout.
+
+The exported source also omitted `android_controls/foreign.rs` and its tests despite declaring
+that module. They are restored verbatim from starling-client/starling tag v0.9.2 (MIT),
+matching the engine snapshot. This importer supports Zalith, Mojo and Pojav layouts within
+the engine's limits; unsupported bindings are counted, not silently claimed compatible.
