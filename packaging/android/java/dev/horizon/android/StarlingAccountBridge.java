@@ -5,9 +5,9 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import java.io.File;
 import java.security.Key;
-import java.security.KeyGenerator;
 import java.security.KeyStore;
 import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 
 /** Volt Plus's account handoff into the bundled, unmodified Starling release. */
