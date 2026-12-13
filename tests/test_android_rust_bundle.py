@@ -135,6 +135,47 @@ class AndroidRustBundleTests(unittest.TestCase):
             report = check_android_release.inspect_payload(merged_apk, public=True)
             self.assertEqual(report["findings"], [])
 
+    def test_rejected_apk_does_not_clear_existing_staged_assets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            valid_apk = tmp / "valid.apk"
+            _make_fixture_starling_apk(valid_apk, "arm64-v8a")
+            invalid_apk = tmp / "invalid.apk"
+            with zipfile.ZipFile(valid_apk) as source, zipfile.ZipFile(invalid_apk, "w") as target:
+                for info in source.infolist():
+                    if info.filename != "assets/prepare-kit.zip":
+                        target.writestr(info, source.read(info.filename))
+
+            assets_dir = tmp / "assets"
+            assets_dir.mkdir()
+            existing = assets_dir / "prepare-kit.zip"
+            existing.write_bytes(b"known-good staged asset")
+            with self.assertRaisesRegex(ValueError, "missing required assets"):
+                fetch_starling_apk.stage_from_apk(
+                    invalid_apk, "arm64-v8a", tmp / "jni", assets_dir, verify_hash=False
+                )
+            self.assertEqual(existing.read_bytes(), b"known-good staged asset")
+
+    def test_default_staging_cleanup_preserves_reserved_and_dexopt_assets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            original_root = fetch_starling_apk.ROOT
+            try:
+                fetch_starling_apk.ROOT = Path(tmp_str)
+                assets_dir = Path(tmp_str) / ".local/android/gradle-assets"
+                assets_dir.mkdir(parents=True)
+                (assets_dir / "stale-starling.bin").write_bytes(b"stale")
+                (assets_dir / "engine-data.zip").write_bytes(b"Volt Plus")
+                (assets_dir / "dexopt").mkdir()
+                (assets_dir / "dexopt/baseline.prof").write_bytes(b"profile")
+
+                fetch_starling_apk.clean_staged_starling_assets(assets_dir)
+
+                self.assertFalse((assets_dir / "stale-starling.bin").exists())
+                self.assertEqual((assets_dir / "engine-data.zip").read_bytes(), b"Volt Plus")
+                self.assertEqual((assets_dir / "dexopt/baseline.prof").read_bytes(), b"profile")
+            finally:
+                fetch_starling_apk.ROOT = original_root
+
     def test_replaceable_dropin_override_discovery(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)

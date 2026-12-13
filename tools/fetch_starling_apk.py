@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch and unpack the prebuilt Starling APK into Volt+'s Android staging directories.
 
-By default downloads the ABI-matching prebuilt APK from starling-client/starling (`v0.9.1`),
+By default downloads the ABI-matching prebuilt APK from starling-client/starling (`v0.9.2`),
 verifies its SHA-256 digest against the pinned release table, and extracts ALL native libraries
 (`lib/<abi>/*.so`, including `libsunrise_android.so`, `libstarling_java*.so`, `libc++_shared.so`,
 `libadrenotools*.so`, and any `libemutls.so` / Rust dylibs) plus runtime assets into Volt+'s
@@ -245,7 +245,6 @@ def stage_from_apk(
 
     jni_dir.mkdir(parents=True, exist_ok=True)
     assets_dir.mkdir(parents=True, exist_ok=True)
-    stage_manifest = clean_staged_starling_assets(assets_dir)
 
     # Clean up any previously staged Starling libraries in `jni_dir` while preserving Volt+'s own
     # `libhorizon_android.so` so switching APKs never leaves stale `.so` files behind.
@@ -267,6 +266,10 @@ def stage_from_apk(
             raise ValueError(
                 f"APK {apk_path.name} is missing required assets: {missing_assets}"
             )
+
+        # Do not discard a previously working staged bundle until the candidate APK passes the
+        # required-content checks above.
+        stage_manifest = clean_staged_starling_assets(assets_dir)
 
         # Extract EVERY `.so` library under `lib/<abi>/` from the Starling APK, including
         # `libemutls.so` and all dynamic Rust crates (`libstd-*.so`, `libsunrise_*.so`, etc.).
