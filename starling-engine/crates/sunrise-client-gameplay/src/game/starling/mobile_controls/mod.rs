@@ -298,6 +298,12 @@ impl crate::game::ClientGame<'_> {
             .map_or(0., |at| now.duration_since(at).as_secs_f32().min(0.2));
         let in_menu = self.pad_in_menu();
         self.client.mobile.ui.control_button_visible = in_menu;
+        if !in_menu {
+            // Do not let an already-open hub or its preset picker survive a menu-to-gameplay
+            // transition; the V+ control is intentionally unavailable over gameplay.
+            self.client.mobile.ui.floating_menu = false;
+            self.client.mobile.ui.presets_modal_open = false;
+        }
         // The F3+F4 switcher opens while F3 is held and picks the mode when F3 is let go: going
         // into it lets go of nothing, else the cancelled F3 closed it the next frame (#461).
         if self

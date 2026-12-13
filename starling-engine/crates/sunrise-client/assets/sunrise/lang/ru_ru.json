@@ -290,7 +290,7 @@
   "sunrise.extras.pregen.tooltip": "Включает /pregen в ваших одиночных мирах и мирах по локальной сети. С включёнными читами используйте /pregen start, чтобы создать область до её исследования. Не включает команду на серверах, к которым вы подключаетесь.",
   "sunrise.extras.repro_keys": "Сочетания клавиш записи",
   "sunrise.extras.repro_keys.tooltip": "F3+R запускает или останавливает запись для воспроизведения, F3+E записывает её пакет. По умолчанию выключено: запись копирует мир.",
-  "sunrise.key.category": "Sunrise",
+  "sunrise.key.category": "Nemesis",
   "sunrise.extras.shader_pack_key": "Клавиша шейдер-пака",
   "sunrise.extras.shader_pack_key.tooltip": "Включает и выключает выбранный шейдер-пак. Нажми и нажми клавишу; Escape отвязывает. Выбор помнится между перезапусками.",
   "sunrise.extras.ui_sound_reserve": "Резерв каналов для звуков интерфейса",

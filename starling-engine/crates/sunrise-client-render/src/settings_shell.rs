@@ -241,8 +241,12 @@ pub(crate) fn backdrop(batch: &mut HudBatch, atlas: &HudAtlas, in_world: bool) {
 pub(crate) fn mark(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, title: &str) {
     let (x, y) = (cols.side_x, cols.side_y);
     style::fill(batch, atlas, [x, y + 2.0, 6.0, 6.0], style::accent());
-    let sunrise = Text::literal("Sunrise");
-    batch.text_styled(atlas, &sunrise, x + 10.0, y, style::WHITE, true);
+    let brand = Text::literal(if cfg!(target_os = "android") {
+        "Nemesis"
+    } else {
+        "Sunrise"
+    });
+    batch.text_styled(atlas, &brand, x + 10.0, y, style::WHITE, true);
     let title = Text::literal(title);
     batch.text_styled(atlas, &title, x, y + 10.0, style::muted(), true);
 }
