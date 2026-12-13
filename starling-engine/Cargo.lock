@@ -5619,14 +5619,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sunrise-modding-examples"
-version = "0.0.0"
-dependencies = [
- "log",
- "sunrise-mod-api",
-]
-
-[[package]]
 name = "sunrise-narrator"
 version = "0.1.0"
 dependencies = [
