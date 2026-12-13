@@ -15,6 +15,11 @@ const FILES: [&str; 2] = ["sunrise-mod.toml", "pack.png"];
 const DIRS: [&str; 2] = ["assets", "data"];
 
 fn main() {
+    // Keep a stable identifier in Android tombstones so native crash offsets can be matched to
+    // the exact debug-symbol bundle produced for this shared library.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        println!("cargo:rustc-link-arg=-Wl,--build-id=sha1");
+    }
     let crate_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let extras = crate_dir.join("../../extras/mods");
     let mut out = String::from(

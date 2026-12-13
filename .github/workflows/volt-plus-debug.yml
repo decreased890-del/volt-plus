@@ -6,6 +6,7 @@ on:
     branches: [android, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus, arena/f1f1bff4-volt-plus, arena/db2f6b54-volt-plus, arena/3aa4cc35-volt-plus, arena/1c7e0647-volt-plus, arena/846fde20-volt-plus, arena/89c1bf9f-volt-plus, arena/8aaaef3d-volt-plus, arena/9d28a79d-volt-plus, arena/45187433-volt-plus]
     paths:
       - 'crates/**'
+      - 'starling-engine/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -177,6 +178,14 @@ jobs:
           apk = out / name
           shutil.copyfile(Path('.local/android/apk') / abi / 'volt-plus-debug.apk', apk)
           (out / 'SHA256SUMS.txt').write_text(f'{hashlib.sha256(apk.read_bytes()).hexdigest()}  {name}\n')
+          native_symbols = Path('.local/android/native-symbols/sunrise') / abi
+          if native_symbols.is_dir():
+              shutil.copytree(native_symbols, out / 'native-symbols', dirs_exist_ok=True)
+              checksums = []
+              for symbol in sorted((out / 'native-symbols').iterdir()):
+                  if symbol.is_file():
+                      checksums.append(f'{hashlib.sha256(symbol.read_bytes()).hexdigest()}  native-symbols/{symbol.name}')
+              (out / 'NATIVE-SYMBOLS-SHA256SUMS.txt').write_text('\n'.join(checksums) + '\n')
           for source, dest in [('LICENSE', 'LICENSE.txt'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')]:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({
