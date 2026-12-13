@@ -210,6 +210,13 @@ def main():
                 command += ['--no-deps', '--', '-D', 'warnings']
             run(command, cwd=ROOT, env=environment)
         return
+    engine_env = dict(environment)
+    engine_target = target_dir / 'nemesis'
+    engine_env['CARGO_TARGET_DIR'] = str(engine_target)
+    run(['cargo', 'build', '--locked', '-p', 'sunrise-android', '--target', target,
+         '--profile', args.profile, *(['--no-default-features', '--features', 'audio'] if legacy else [])],
+        cwd=ROOT / 'starling-engine', env=engine_env)
+    engine_library = engine_target / target / ('debug' if args.profile == 'dev' else args.profile) / 'libsunrise_android.so'
     if not args.skip_rust:
         for selection, host_features in manifests:
             run(['cargo', 'build', *selection, '--target', target, '--profile', args.profile, *host_features], cwd=ROOT, env=environment)
@@ -253,13 +260,6 @@ def main():
     # Upstream supplies the Java compiler/runtime dependencies and preparation assets only.
     # Always compile our game: otherwise every UI, account and input fix in starling-engine
     # is silently discarded in favour of the stock engine downloaded above.
-    engine_env = dict(environment)
-    engine_target = target_dir / 'nemesis'
-    engine_env['CARGO_TARGET_DIR'] = str(engine_target)
-    run(['cargo', 'build', '--locked', '-p', 'sunrise-android', '--target', target,
-         '--profile', args.profile, *(['--no-default-features', '--features', 'audio'] if legacy else [])],
-        cwd=ROOT / 'starling-engine', env=engine_env)
-    engine_library = engine_target / target / ('debug' if args.profile == 'dev' else args.profile) / 'libsunrise_android.so'
     shutil.copyfile(engine_library, staging / 'libsunrise_android.so')
     if args.profile != 'dev':
         run([ndk / 'bin' / ('llvm-strip' + suffix), '--strip-unneeded', staging / 'libsunrise_android.so'])

@@ -19,7 +19,6 @@ members = [
     "crates/sunrise-addresses",
     "crates/sunrise-mod-runtime",
     "crates/sunrise-mod-render",
-    "docs/modding/examples",
     "crates/sunrise-dualsense",
     "crates/sunrise-narrator",
     "crates/sunrise-audio-input",
