@@ -26,6 +26,8 @@ pub struct TouchUi {
     /// GUI-space offset below the title screen account button; zero in game.
     pub utility_offset_y: f32,
     pub hub_visible: bool,
+    /// Show the V+ hub entry only when the game is in a menu or other non-gameplay screen.
+    pub control_button_visible: bool,
     /// Options' pauseOnLostFocus, as the game has it: the Recommended tab's "Pause in the
     /// Background" row.
     pub pause_in_background: bool,
@@ -108,6 +110,7 @@ impl Default for TouchUi {
         Self {
             utility_offset_y: 0.,
             hub_visible: true,
+            control_button_visible: true,
             pause_in_background: true,
             expanded: false,
             floating_menu: false,
@@ -381,7 +384,6 @@ pub enum Action {
     Keyboard,
     VirtualMouse,
     MouseButton(bool),
-    More,
 }
 
 const KEYS: [(&str, KeyCode); 28] = [
@@ -1000,9 +1002,6 @@ impl TouchUi {
             p[1] - self.utility_offset_y,
         ];
         if (self.expanded || !self.goy_mode) && (3.0..23.0).contains(&p[1]) {
-            if (39.0..72.0).contains(&p[0]) {
-                return Some(Action::More);
-            }
             if self.expanded && (75.0..108.0).contains(&p[0]) {
                 return Some(Action::Key(KeyCode::F3));
             }
@@ -1067,20 +1066,9 @@ impl TouchUi {
             }
         }
         if !self.expanded {
-            if !self.goy_mode && crate::android_controls::current_hud_opacity_scale() > 0.01 {
-                button(
-                    b,
-                    a,
-                    "...",
-                    if self.hub_visible { 39. } else { 3. },
-                    3.0 + self.utility_offset_y,
-                    33.0,
-                );
-            }
             return;
         }
         for (label, x, width) in [
-            ("...", 39.0, 33.0),
             ("F3", 75.0, 33.0),
             ("F5", 111.0, 33.0),
             ("Chat", 147.0, 33.0),
@@ -1195,12 +1183,7 @@ fn button(b: &mut HudBatch, a: &HudAtlas, label: &str, x: f32, y: f32, w: f32) {
     ) {
         b.fill(a, x, y, w, 20.0, rgba(16, 18, 24, 180));
     }
-    let text_x = if label == "..." {
-        x + (w - HudBatch::text_width(a, label)) * 0.5
-    } else {
-        x + 4.0
-    };
-    b.text(a, label, text_x, y + 6.0, rgba(245, 245, 245, 255), true);
+    b.text(a, label, x + 4.0, y + 6.0, rgba(245, 245, 245, 255), true);
 }
 
 /// Whether a physical left click takes part in the pad's utility buttons
@@ -1880,51 +1863,21 @@ impl TouchUi {
         };
 
         let gui_unit = ui.batch.scale / ui.density;
-        let (btn_x, btn_y, btn_w, btn_h) = if self.goy_mode {
-            let (bw, bh) = (48.0, 42.0);
-            (
-                (settings.floating_menu_pos[0] * w).clamp(6.0, (w - bw - 6.0).max(6.0)),
-                (settings.floating_menu_pos[1] * h).clamp(4.0, (h - bh - 4.0).max(4.0)),
-                bw,
-                bh,
-            )
-        } else {
-            (
-                3.0 * gui_unit,
-                (3.0 + self.utility_offset_y) * gui_unit,
-                33.0 * gui_unit,
-                20.0 * gui_unit,
-            )
-        };
+        let (btn_x, btn_y, btn_w, btn_h) = (
+            3.0 * gui_unit,
+            (3.0 + self.utility_offset_y) * gui_unit,
+            33.0 * gui_unit,
+            20.0 * gui_unit,
+        );
         let btn_rect = [btn_x, btn_y, btn_w, btn_h];
 
-        if let Some((drag_id, offset, mut moved)) = self.floating_drag
+        if let Some((drag_id, _, _)) = self.floating_drag
             && drag_id == id
         {
             match phase {
-                TouchPhase::Moved => {
-                    if !self.goy_mode {
-                        return Some(InGameMenuAction::Close);
-                    }
-                    let nx = (p[0] - offset[0]).clamp(6.0, (w - btn_w - 6.0).max(6.0));
-                    let ny = (p[1] - offset[1]).clamp(4.0, (h - btn_h - 4.0).max(4.0));
-                    if (nx - btn_x).hypot(ny - btn_y) > 5.0 {
-                        moved = true;
-                    }
-                    if moved {
-                        settings.floating_menu_pos = [
-                            (nx / w.max(1.0)).clamp(0.03, 0.93),
-                            (ny / h.max(1.0)).clamp(0.02, 0.90),
-                        ];
-                    }
-                    self.floating_drag = Some((drag_id, offset, moved));
-                    return Some(InGameMenuAction::Close);
-                }
                 TouchPhase::Ended | TouchPhase::Cancelled => {
                     self.floating_drag = None;
-                    if moved {
-                        let _ = settings.save();
-                    } else if phase == TouchPhase::Ended {
+                    if phase == TouchPhase::Ended {
                         self.floating_menu = !self.floating_menu;
                         if self.floating_menu {
                             self.open_anim.set(0.0);
@@ -1947,7 +1900,7 @@ impl TouchUi {
                     }
                     return Some(InGameMenuAction::Close);
                 }
-                _ => {}
+                _ => return Some(InGameMenuAction::Close),
             }
         }
 
@@ -2860,102 +2813,52 @@ impl TouchUi {
         let open_ease = 1.0 - (1.0 - open_t).powi(3);
         let tab_ease = 1.0 - (1.0 - tab_t).powi(3);
 
-        let theme = crate::android_control_theme::active_theme();
-        let surface_bg = theme.bg_solid;
-        let sidebar_bg = theme.sidebar_bg;
-        let card_bg = theme.surface;
-        let card_sel = theme.surface_selected;
-        let border_c = theme.border;
-        let accent = theme.accent;
-        let accent_hi = theme.accent;
-        let accent_fg = theme.accent_text;
-        let text_c = theme.text_primary;
-        let muted_c = theme.text_muted;
-        let danger_c = theme.danger;
+        // Minecraft's in-game Options palette: squared blue-gray panels and controls, dark rules,
+        // and a restrained blue selection, independent of the launcher dashboard theme.
+        let surface_bg = rgba(55, 66, 86, 238);
+        let sidebar_bg = rgba(39, 48, 65, 242);
+        let card_bg = rgba(83, 93, 112, 238);
+        let card_sel = rgba(126, 148, 185, 245);
+        let border_c = rgba(17, 20, 27, 255);
+        let accent = rgba(143, 166, 204, 255);
+        let accent_hi = rgba(235, 241, 250, 255);
+        let accent_fg = rgba(24, 31, 42, 255);
+        let text_c = rgba(250, 250, 250, 255);
+        let muted_c = rgba(208, 215, 226, 255);
+        let danger_c = rgba(213, 88, 82, 255);
 
         let bubble_alpha = if self.floating_menu {
             1.0
-        } else {
+        } else if self.control_button_visible {
             hud_scale.clamp(0.0, 1.0)
+        } else {
+            0.0
         };
 
         if bubble_alpha > 0.001 {
             let gui_unit = ui.batch.scale / ui.density;
-            let (bx, by, bw, bh) = if settings.control_style == ControlStyle::Mcpe {
-                (
-                    3.0 * gui_unit,
-                    (3.0 + self.utility_offset_y) * gui_unit,
-                    33.0 * gui_unit,
-                    20.0 * gui_unit,
-                )
-            } else {
-                let (bw, bh) = (48.0, 42.0);
-                (
-                    (settings.floating_menu_pos[0] * w).clamp(6.0, (w - bw - 6.0).max(6.0)),
-                    (settings.floating_menu_pos[1] * h).clamp(4.0, (h - bh - 4.0).max(4.0)),
-                    bw,
-                    bh,
-                )
-            };
-            if settings.control_style == ControlStyle::Mcpe {
-                ui.fill(
-                    bx,
-                    by,
-                    bw,
-                    bh,
-                    color::with_alpha(rgba(16, 18, 24, 180), bubble_alpha),
-                );
-                ui.icon(
-                    Icon::SunriseLogo,
-                    bx + bw * 0.25,
-                    by + bh * 0.1,
-                    bh * 0.8,
-                    color::with_alpha(text_c, bubble_alpha),
-                );
-            } else {
-                ui.rounded(
-                    bx + 1.5,
-                    by + 3.0,
-                    bw,
-                    bh,
-                    14.0,
-                    color::with_alpha(rgba(0, 0, 0, 135), bubble_alpha),
-                );
-                ui.rounded(
-                    bx,
-                    by,
-                    bw,
-                    bh,
-                    14.0,
-                    color::with_alpha(
-                        if self.floating_menu { accent } else { card_bg },
-                        bubble_alpha,
-                    ),
-                );
-                ui.stroke_rounded(
-                    bx,
-                    by,
-                    bw,
-                    bh,
-                    14.0,
-                    1.6,
-                    color::with_alpha(accent, bubble_alpha),
-                );
-                ui.icon(
-                    Icon::MenuEquals,
-                    bx + (bw - 22.0) * 0.5,
-                    by + (bh - 22.0) * 0.5,
-                    22.0,
-                    color::with_alpha(
-                        if self.floating_menu {
-                            accent_fg
-                        } else {
-                            accent_hi
-                        },
-                        bubble_alpha,
-                    ),
-                );
-            }
+            let (bx, by, bw, bh) = (
+                3.0 * gui_unit,
+                (3.0 + self.utility_offset_y) * gui_unit,
+                33.0 * gui_unit,
+                20.0 * gui_unit,
+            );
+            ui.fill(
+                bx,
+                by,
+                bw,
+                bh,
+                color::with_alpha(rgba(25, 30, 39, 214), bubble_alpha),
+            );
+            ui.border(
+                bx,
+                by,
+                bw,
+                bh,
+                0.0,
+                color::with_alpha(rgba(12, 15, 20, 255), bubble_alpha),
+            );
+            ui.volt_plus_logo(bx + bw * 0.25, by + bh * 0.1, bh * 0.8);
         }
 
         if !self.floating_menu {
@@ -2971,36 +2874,26 @@ impl TouchUi {
         let dy = dy_base + slide_y;
         let body_top = body_top_base + slide_y;
 
-        ui.rounded(dx + 2.0, dy + 6.0, dw, dh, 20.0, rgba(0, 0, 0, 170));
-        ui.rounded(dx, dy, dw, dh, 20.0, surface_bg);
+        ui.fill(dx + 2.0, dy + 6.0, dw, dh, rgba(0, 0, 0, 170));
+        ui.fill(dx, dy, dw, dh, surface_bg);
+        ui.border(dx, dy, dw, dh, 0.0, border_c);
 
-        // Left Sidebar Background & Vertical Divider
-        ui.rounded(dx + 2.0, dy + 48.0, side_w, dh - 50.0, 16.0, sidebar_bg);
+        // Left navigation rail and separators follow the Minecraft settings screen.
+        ui.fill(dx + 2.0, dy + 48.0, side_w, dh - 50.0, sidebar_bg);
         ui.fill(dx + side_w, dy + 48.0, 1.0, dh - 48.0, border_c);
         ui.fill(dx, dy + 47.0, dw, 1.0, border_c);
-        ui.stroke_rounded(dx, dy, dw, dh, 20.0, 1.4, border_c);
 
-        // Top Header Bar with Active Control System Mode Badge
-        ui.rounded(dx + 14.0, dy + 9.0, 30.0, 30.0, 9.0, card_sel);
-        ui.border(dx + 14.0, dy + 9.0, 30.0, 30.0, 9.0, accent);
-        ui.icon(
-            if settings.control_style == ControlStyle::Mcpe {
-                Icon::SunriseLogo
-            } else {
-                Icon::Settings
-            },
-            dx + 20.0,
-            dy + 15.0,
-            18.0,
-            accent_hi,
-        );
+        // Top Header Bar with the supplied V+ mark.
+        ui.fill(dx + 14.0, dy + 9.0, 30.0, 30.0, card_sel);
+        ui.border(dx + 14.0, dy + 9.0, 30.0, 30.0, 0.0, accent);
+        ui.volt_plus_logo(dx + 16.0, dy + 13.0, 22.0);
         ui.text(
             Face::SemiBold,
             13.5,
-            dx + 52.0,
+            dx + 48.0,
             dy + 8.0,
             text_c,
-            "Starling Control Hub",
+            "Nemesis Control Hub",
         );
         // The line under the title gives way to the Launcher button on a narrow hub.
         if hub_launcher_button(dx, dy, dw).is_none_or(|r| r[0] >= dx + HUB_LINE_END) {
@@ -3046,7 +2939,7 @@ impl TouchUi {
 
         // Left Sidebar Navigation Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
         let tabs: [(Icon, &str); 5] = [
-            (Icon::SunriseLogo, "Recommended"),
+            (Icon::VoltPlus, "Recommended"),
             (Icon::Gamepad, "Controls"),
             (Icon::Crosshair, "Aiming"),
             (Icon::MicrosoftGrid, "Buttons"),
@@ -3058,8 +2951,8 @@ impl TouchUi {
             let active = self.hub_tab == ti as u8;
             let tr = [dx + 10.0, ty, side_w - 18.0, 34.0];
             if active {
-                ui.rounded(tr[0], tr[1], tr[2], tr[3], 10.0, accent);
-                ui.rounded(tr[0] - 4.0, tr[1] + 7.0, 3.0, 20.0, 1.5, accent_hi);
+                ui.fill(tr[0], tr[1], tr[2], tr[3], card_sel);
+                ui.fill(tr[0] - 4.0, tr[1] + 7.0, 3.0, 20.0, accent_hi);
             }
             let fg = if active { text_c } else { muted_c };
             ui.icon(ic, tr[0] + 9.0, tr[1] + 9.0, 15.0, fg);
@@ -8443,11 +8336,9 @@ mod tests {
         assert!(hub_launcher_button(dx, 20.0, 352.0).is_none());
     }
 
-    /// The hub's "..." and its "H" button drawn between a camera cutout's strips (as
-    /// the layout draws them: narrowed, then moved in from the left) are where a
-    /// touch on them lands, whatever the inset (#166).
+    /// The left V+ hub button is hit where it is drawn beside a camera cutout.
     #[test]
-    fn the_hub_buttons_are_hit_where_they_are_drawn_beside_a_cutout() {
+    fn left_hub_button_is_hit_where_drawn_beside_a_cutout() {
         let atlas = HudAtlas::boot();
         crate::android_controls::set_current_hud_opacity_scale(1.0);
         let mut settings = crate::android_controls::Settings {
@@ -8465,8 +8356,8 @@ mod tests {
             let scale = batch.scale;
             let left = (inset / scale).ceil();
             let right = (inset / 2.0 / scale).ceil();
-            let bounds = |batch: &HudBatch, from: usize| {
-                batch.vertices[from..].iter().fold(
+            let bounds = |batch: &HudBatch| {
+                batch.vertices.iter().fold(
                     [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
                     |[x0, y0, x1, y1], v| {
                         [
@@ -8478,46 +8369,16 @@ mod tests {
                     },
                 )
             };
-            // As the game has it with the hub shown: the "H" first, the "..." beside it.
             let mut ui = TouchUi {
                 hub_visible: true,
+                control_button_visible: true,
                 ..Default::default()
             };
-            // The "...": drawn clear of the strips and hit as `Game::android_aux_touch` tests a
-            // touch: its window pixels at the hub's scale, the strip taken off the point and the
-            // width once (a second time hit the keys at the left a strip's width off).
-            draw_between_strips(&mut batch, left, right, |b| ui.draw(b, &atlas, false));
-            let [x0, y0, x1, y1] = bounds(&batch, 0);
-            assert!(
-                x0 >= left,
-                "inset {inset}: the key keeps out of the left strip"
-            );
-            let hit_at = |x: f32| {
-                let p = point_between_strips([x * scale, (y0 + y1) / 2.0 * scale], scale, left);
-                ui.action(batch.width - left - right, batch.height, p, false)
-            };
-            for x in [x0 + 2.0, (x0 + x1) / 2.0, x1 - 2.0] {
-                assert!(
-                    matches!(hit_at(x), Some(Action::More)),
-                    "inset {inset}: a touch at {x} on the \"...\" drawn from {x0} to {x1} misses it"
-                );
-            }
-            assert!(
-                hit_at(x1 + 4.0).is_none(),
-                "inset {inset}: a touch right of the drawn \"...\" still hits it"
-            );
-            // The "H": the floating menu's button, tapped where it is drawn.
-            let mut batch = HudBatch::new(
-                [3200, 1440],
-                crate::hud::GuiScale {
-                    requested: 0,
-                    unicode: false,
-                },
-            );
             draw_between_strips(&mut batch, left, right, |b| {
                 ui.draw_floating_menu(b, &atlas, &settings)
             });
-            let [x0, y0, x1, y1] = bounds(&batch, 0);
+            let [x0, y0, x1, y1] = bounds(&batch);
+            assert!(x0 >= left, "inset {inset}: the logo stays clear of the left strip");
             let centre = [(x0 + x1) / 2.0 * scale, (y0 + y1) / 2.0 * scale];
             let p = point_between_strips(centre, scale, left);
             let mut hit = HudBatch::new(
@@ -8531,38 +8392,29 @@ mod tests {
             for phase in [TouchPhase::Started, TouchPhase::Ended] {
                 ui.floating_menu_touch(&mut hit, &atlas, 1, phase, p, &mut settings);
             }
-            assert!(
-                ui.floating_menu,
-                "inset {inset}: a tap on the drawn \"H\" misses it"
-            );
+            assert!(ui.floating_menu, "inset {inset}: tap on the V+ button misses");
             ui.floating_menu = false;
         }
     }
 
     use super::*;
     #[test]
-    fn title_utility_offset_moves_more_hit_target_but_keeps_back_in_place() {
+    fn removed_more_button_leaves_title_utility_space_empty() {
         let ui = TouchUi {
             utility_offset_y: 24.,
             ..Default::default()
         };
         assert!(ui.action(400., 240., [50., 10.], true).is_none());
-        assert!(matches!(
-            ui.action(400., 240., [50., 34.], true),
-            Some(Action::More)
-        ));
+        assert!(ui.action(400., 240., [50., 34.], true).is_none());
         assert!(matches!(
             ui.action(400., 240., [375., 10.], true),
             Some(Action::Key(KeyCode::Escape))
         ));
     }
     #[test]
-    fn mcpe_extra_keys_leave_a_separate_slot_for_the_control_hub() {
+    fn mcpe_extra_keys_remain_available_without_the_removed_button() {
         let mut ui = TouchUi::default();
-        assert!(matches!(
-            ui.action(400.0, 240.0, [50.0, 10.0], false),
-            Some(Action::More)
-        ));
+        assert!(ui.action(400.0, 240.0, [50.0, 10.0], false).is_none());
         assert!(ui.action(400.0, 240.0, [10.0, 10.0], false).is_none());
         ui.expanded = true;
         assert!(matches!(
@@ -8686,15 +8538,12 @@ mod tests {
         assert!(ui.action(427.0, 267.0, [399.0, 226.0], true).is_none());
     }
     #[test]
-    fn more_moves_into_hidden_hub_space() {
+    fn removed_more_button_does_not_capture_hidden_hub_space() {
         let mut ui = TouchUi {
             hub_visible: false,
             ..Default::default()
         };
-        assert!(matches!(
-            ui.action(427., 267., [18., 13.], false),
-            Some(Action::More)
-        ));
+        assert!(ui.action(427., 267., [18., 13.], false).is_none());
         assert!(ui.action(427., 267., [55., 13.], false).is_none());
         ui.expanded = true;
         assert!(matches!(

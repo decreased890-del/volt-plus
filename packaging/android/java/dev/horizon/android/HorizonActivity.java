@@ -780,15 +780,15 @@ public final class HorizonActivity extends android.app.NativeActivity {
         return false;
     }
 
-    /**
-     * Launch the official Starling 0.9.2 GameActivity bundled in process `:rust`.
-     * Its release Java host selects Starling's standard game folder itself.
-     */
-    public boolean launchRust(final String ignoredStorageFolder) {
+    /** Launch Starling in process `:rust` using the launcher-selected profile directory. */
+    public boolean launchRust(final String storageFolder) {
         try {
             final android.content.Intent intent =
                     new android.content.Intent(
                             this, io.github.juanluci.starling.GameActivity.class);
+            intent.putExtra(
+                    io.github.juanluci.starling.StarlingActivity.EXTRA_GAME_FOLDER,
+                    storageFolder);
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {

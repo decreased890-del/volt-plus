@@ -779,7 +779,13 @@ fn game_folder(private: &Path, notes: &mut Vec<String>) -> PathBuf {
         return private.to_path_buf();
     }
     let _ = std::fs::remove_file(&probe);
-    if !shared.join("options.txt").exists() && private.join("options.txt").exists() {
+    // Volt Plus may explicitly select the app-private profile folder for this run. It is a game
+    // directory, not a migration target: never merge the launcher's default profile files into it.
+    let explicit_profile = shared == private || shared.starts_with(private.join("profiles"));
+    if !explicit_profile
+        && !shared.join("options.txt").exists()
+        && private.join("options.txt").exists()
+    {
         match move_player_files(private, shared) {
             Ok(n) => notes.push(format!(
                 "Sunrise: moved {n} files and folders to {} (the old copies are in {})",

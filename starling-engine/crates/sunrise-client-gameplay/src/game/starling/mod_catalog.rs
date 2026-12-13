@@ -359,7 +359,8 @@ fn draw_list(
         let project = &rows[i];
         let y = top + i as f32 * ROW_H - scrolled;
         let row = ROW_H - ROW_GAP;
-        ui.rounded(MARGIN, y, row_w, row, 12.0, color::raised());
+        ui.fill(MARGIN, y, row_w, row, color::hex(0x39465c, 225));
+        ui.border(MARGIN, y, row_w, row, 0.0, color::hex(0x141820, 255));
         let title = if starling_catalog::is_native_mod(project) {
             format!("{} (native mod)", project.title)
         } else {
@@ -465,7 +466,7 @@ fn draw_head(ui: &mut Ui<'_>, card: &Catalog, edge: f32, drawn: &mut Vec<([f32; 
         MARGIN,
         8.0,
         color::text(),
-        "Catalog",
+        "Browse",
     );
     button(
         ui,
@@ -492,13 +493,20 @@ fn draw_head(ui: &mut Ui<'_>, card: &Catalog, edge: f32, drawn: &mut Vec<([f32; 
         x += width + 8.0;
     }
     let search = [x + 4.0, SHELF_Y, (edge - x - 4.0).max(120.0), SHELF_H];
-    ui.rounded(
+    ui.fill(
         search[0],
         search[1],
         search[2],
         search[3],
-        10.0,
-        color::raised(),
+        color::hex(0x252a35, 225),
+    );
+    ui.border(
+        search[0],
+        search[1],
+        search[2],
+        search[3],
+        0.0,
+        color::hex(0x111318, 255),
     );
     if card.typing {
         ui.border(
@@ -506,8 +514,8 @@ fn draw_head(ui: &mut Ui<'_>, card: &Catalog, edge: f32, drawn: &mut Vec<([f32; 
             search[1],
             search[2],
             search[3],
-            10.0,
-            color::ACCENT,
+            0.0,
+            color::hex(0xa6b9d6, 255),
         );
     }
     let (typed, ink) = if card.query.is_empty() && !card.typing {
