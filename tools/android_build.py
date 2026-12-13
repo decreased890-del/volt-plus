@@ -45,6 +45,29 @@ def save_crash_symbols(library, stripped, abi, objcopy, revision):
     print(f'Private crash symbols: {symbols}', flush=True)
 
 
+def save_sunrise_crash_symbols(library, packaged, abi, objcopy, revision):
+    """Keep the debug symbols for the bundled game engine outside the APK."""
+    digest = hashlib.sha256(packaged.read_bytes()).hexdigest()
+    readelf = objcopy.with_name('llvm-readelf' + objcopy.suffix)
+    notes = subprocess.check_output([str(readelf), '--notes', str(packaged)], text=True)
+    build_id = notes.split('Build ID:', 1)[1].split()[0] if 'Build ID:' in notes else None
+    key = build_id or digest
+    output = ROOT / '.local/android/native-symbols/sunrise' / abi
+    output.mkdir(parents=True, exist_ok=True)
+    symbols = output / (key + '.debug')
+    run([objcopy, '--only-keep-debug', library, symbols])
+    (output / (key + '.json')).write_text(json.dumps({
+        'schema': 1,
+        'library': 'libsunrise_android.so',
+        'abi': abi,
+        'source_commit': revision,
+        'build_id': build_id,
+        'packaged_library_sha256': digest,
+        'symbols': symbols.name,
+    }, indent=2) + '\n', encoding='utf-8')
+    print(f'Private Sunrise crash symbols: {symbols}', flush=True)
+
+
 def generated_engine_file(name):
     path = Path(name)
     if len(path.parts) == 1:
@@ -236,6 +259,10 @@ def main():
         starling_target_dir = ROOT / '.local/ci-target-starling'
         starling_env['CARGO_TARGET_DIR'] = str(starling_target_dir)
         starling_profile = 'release' if args.profile == 'release' else 'fast'
+        if args.debug_apk:
+            # Line tables and function names let a later Android tombstone be symbolized without
+            # shipping DWARF in the APK. The matching sidecar is attached to the CI artifact below.
+            starling_env['CARGO_PROFILE_FAST_DEBUG'] = '1'
         run(
             ['cargo', 'build', '-p', 'sunrise-android', '--target', target, '--profile', starling_profile],
             cwd=starling_dir,
@@ -246,6 +273,14 @@ def main():
             raise FileNotFoundError(custom_so)
         shutil.copyfile(custom_so, staging / 'libsunrise_android.so')
         run([ndk / 'bin' / ('llvm-strip' + suffix), '--strip-unneeded', staging / 'libsunrise_android.so'])
+        if args.debug_apk:
+            save_sunrise_crash_symbols(
+                custom_so,
+                staging / 'libsunrise_android.so',
+                args.abi,
+                ndk / 'bin' / ('llvm-objcopy' + suffix),
+                environment.get('HORIZON_ANDROID_BUILD_COMMIT', 'unknown'),
+            )
         print(f"Replaced libsunrise_android.so with custom source build ({args.abi})", flush=True)
     shutil.copyfile(ROOT / 'LICENSE', assets / 'LICENSE.txt')
     shutil.copyfile(ROOT / 'THIRD_PARTY_NOTICES.md', assets / 'THIRD_PARTY_NOTICES.md')

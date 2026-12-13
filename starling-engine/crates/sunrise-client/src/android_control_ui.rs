@@ -13,6 +13,10 @@ use std::{
 };
 use winit::{event::TouchPhase, keyboard::KeyCode};
 
+/// Keep Volt Plus's extra in-game overlays out of the diagnostic build. This is deliberately
+/// separate from Minecraft's normal touch controls, which remain available.
+pub const VOLT_CUSTOM_OVERLAYS_ENABLED: bool = false;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PresetDialogState {
     pub is_copy: bool,
@@ -1002,7 +1006,10 @@ impl TouchUi {
             p[0] + if self.hub_visible { 0. } else { 36. },
             p[1] - self.utility_offset_y,
         ];
-        if (self.expanded || !self.goy_mode) && (3.0..23.0).contains(&p[1]) {
+        if VOLT_CUSTOM_OVERLAYS_ENABLED
+            && (self.expanded || !self.goy_mode)
+            && (3.0..23.0).contains(&p[1])
+        {
             if (39.0..72.0).contains(&p[0]) {
                 return Some(Action::More);
             }
@@ -1020,10 +1027,18 @@ impl TouchUi {
             }
         }
         let p = [p[0] - if self.hub_visible { 0. } else { 36. }, p[1]];
-        if self.expanded && (3.0..51.0).contains(&p[0]) && (195.0..215.0).contains(&p[1]) {
+        if VOLT_CUSTOM_OVERLAYS_ENABLED
+            && self.expanded
+            && (3.0..51.0).contains(&p[0])
+            && (195.0..215.0).contains(&p[1])
+        {
             return Some(Action::LatchF3);
         }
-        if self.expanded && (3.0..203.0).contains(&p[0]) && (27.0..195.0).contains(&p[1]) {
+        if VOLT_CUSTOM_OVERLAYS_ENABLED
+            && self.expanded
+            && (3.0..203.0).contains(&p[0])
+            && (27.0..195.0).contains(&p[1])
+        {
             let (x, y) = (p[0] - 3.0, p[1] - 27.0);
             if x % 50.0 >= 48.0 || y % 24.0 >= 20.0 {
                 return None;
@@ -1068,6 +1083,9 @@ impl TouchUi {
                 button(b, a, "LMB", lmb.0[0], lmb.0[1], lmb.0[2]);
                 button(b, a, "RMB", rmb.0[0], rmb.0[1], rmb.0[2]);
             }
+        }
+        if !VOLT_CUSTOM_OVERLAYS_ENABLED {
+            return;
         }
         if !self.expanded {
             if !self.goy_mode && crate::android_controls::current_hud_opacity_scale() > 0.01 {
@@ -1858,6 +1876,12 @@ impl TouchUi {
         p_gui: [f32; 2],
         settings: &mut crate::android_controls::Settings,
     ) -> Option<InGameMenuAction> {
+        if !VOLT_CUSTOM_OVERLAYS_ENABLED {
+            self.floating_menu = false;
+            self.floating_drag = None;
+            self.expanded = false;
+            return None;
+        }
         use crate::android_controls::ControlStyle;
         self.goy_mode = settings.control_style == ControlStyle::GoyControl;
         if !settings.show_control_hub {
@@ -2897,6 +2921,9 @@ impl TouchUi {
         a: &HudAtlas,
         settings: &crate::android_controls::Settings,
     ) {
+        if !VOLT_CUSTOM_OVERLAYS_ENABLED {
+            return;
+        }
         use crate::android_control_theme::{Face, Icon, Ui, color};
         use crate::android_controls::ControlStyle;
         if !settings.show_control_hub {
@@ -8600,146 +8627,64 @@ mod tests {
         assert!(hub_launcher_button(dx, 20.0, 352.0).is_none());
     }
 
-    /// The hub's "..." and its "H" button drawn between a camera cutout's strips (as
-    /// the layout draws them: narrowed, then moved in from the left) are where a
-    /// touch on them lands, whatever the inset (#166).
     #[test]
-    fn the_hub_buttons_are_hit_where_they_are_drawn_beside_a_cutout() {
+    fn diagnostic_build_hides_custom_overlays_but_keeps_normal_menu_controls() {
         let atlas = HudAtlas::boot();
         crate::android_controls::set_current_hud_opacity_scale(1.0);
         let mut settings = crate::android_controls::Settings {
             show_control_hub: true,
             ..Default::default()
         };
-        for inset in [0.0_f32, 104.0, 190.0] {
-            let mut batch = HudBatch::new(
-                [3200, 1440],
-                crate::hud::GuiScale {
-                    requested: 0,
-                    unicode: false,
-                },
-            );
-            let scale = batch.scale;
-            let left = (inset / scale).ceil();
-            let right = (inset / 2.0 / scale).ceil();
-            let bounds = |batch: &HudBatch, from: usize| {
-                batch.vertices[from..].iter().fold(
-                    [f32::MAX, f32::MAX, f32::MIN, f32::MIN],
-                    |[x0, y0, x1, y1], v| {
-                        [
-                            x0.min(v.pos[0]),
-                            y0.min(v.pos[1]),
-                            x1.max(v.pos[0]),
-                            y1.max(v.pos[1]),
-                        ]
-                    },
-                )
-            };
-            // As the game has it with the hub shown: the "H" first, the "..." beside it.
-            let mut ui = TouchUi {
-                hub_visible: true,
-                ..Default::default()
-            };
-            // The "...": drawn clear of the strips and hit as `Game::android_aux_touch` tests a
-            // touch: its window pixels at the hub's scale, the strip taken off the point and the
-            // width once (a second time hit the keys at the left a strip's width off).
-            draw_between_strips(&mut batch, left, right, |b| ui.draw(b, &atlas, false));
-            let [x0, y0, x1, y1] = bounds(&batch, 0);
-            assert!(
-                x0 >= left,
-                "inset {inset}: the key keeps out of the left strip"
-            );
-            let hit_at = |x: f32| {
-                let p = point_between_strips([x * scale, (y0 + y1) / 2.0 * scale], scale, left);
-                ui.action(batch.width - left - right, batch.height, p, false)
-            };
-            for x in [x0 + 2.0, (x0 + x1) / 2.0, x1 - 2.0] {
-                assert!(
-                    matches!(hit_at(x), Some(Action::More)),
-                    "inset {inset}: a touch at {x} on the \"...\" drawn from {x0} to {x1} misses it"
-                );
-            }
-            assert!(
-                hit_at(x1 + 4.0).is_none(),
-                "inset {inset}: a touch right of the drawn \"...\" still hits it"
-            );
-            // The "H": the floating menu's button, tapped where it is drawn.
-            let mut batch = HudBatch::new(
-                [3200, 1440],
-                crate::hud::GuiScale {
-                    requested: 0,
-                    unicode: false,
-                },
-            );
-            draw_between_strips(&mut batch, left, right, |b| {
-                ui.draw_floating_menu(b, &atlas, &settings)
-            });
-            let [x0, y0, x1, y1] = bounds(&batch, 0);
-            let centre = [(x0 + x1) / 2.0 * scale, (y0 + y1) / 2.0 * scale];
-            let p = point_between_strips(centre, scale, left);
-            let mut hit = HudBatch::new(
-                [3200, 1440],
-                crate::hud::GuiScale {
-                    requested: 0,
-                    unicode: false,
-                },
-            );
-            hit.width = (hit.width - left - right).max(0.0);
-            for phase in [TouchPhase::Started, TouchPhase::Ended] {
-                ui.floating_menu_touch(&mut hit, &atlas, 1, phase, p, &mut settings);
-            }
-            assert!(
-                ui.floating_menu,
-                "inset {inset}: a tap on the drawn \"H\" misses it"
-            );
-            ui.floating_menu = false;
-        }
+        let mut ui = TouchUi::default();
+        let mut batch = HudBatch::new(
+            [3200, 1440],
+            crate::hud::GuiScale {
+                requested: 0,
+                unicode: false,
+            },
+        );
+
+        ui.draw(&mut batch, &atlas, false);
+        assert!(batch.vertices.is_empty(), "the ellipsis utility is hidden");
+        ui.draw_floating_menu(&mut batch, &atlas, &settings);
+        assert!(batch.vertices.is_empty(), "the V+ hub is hidden");
+        assert!(ui.action(400.0, 240.0, [50.0, 10.0], false).is_none());
+        assert!(
+            ui.floating_menu_touch(
+                &mut batch,
+                &atlas,
+                1,
+                TouchPhase::Started,
+                [10.0, 10.0],
+                &mut settings,
+            )
+            .is_none()
+        );
+
+        // Back remains a normal menu action and is not part of the Volt overlay.
+        assert!(matches!(
+            ui.action(400.0, 240.0, [375.0, 10.0], true),
+            Some(Action::Key(KeyCode::Escape))
+        ));
     }
 
     use super::*;
     #[test]
-    fn title_utility_offset_moves_more_hit_target_but_keeps_back_in_place() {
-        let ui = TouchUi {
+    fn title_utility_and_extra_keys_are_hidden_but_back_remains_available() {
+        let mut ui = TouchUi {
             utility_offset_y: 24.,
+            expanded: true,
             ..Default::default()
         };
         assert!(ui.action(400., 240., [50., 10.], true).is_none());
-        assert!(matches!(
-            ui.action(400., 240., [50., 34.], true),
-            Some(Action::More)
-        ));
+        assert!(ui.action(400., 240., [50., 34.], true).is_none());
+        assert!(ui.action(400., 240., [80., 10.], false).is_none());
+        assert!(ui.action(400., 240., [160., 30.], false).is_none());
+        assert!(ui.action(400., 240., [10., 200.], false).is_none());
         assert!(matches!(
             ui.action(400., 240., [375., 10.], true),
             Some(Action::Key(KeyCode::Escape))
         ));
-    }
-    #[test]
-    fn mcpe_extra_keys_leave_a_separate_slot_for_the_control_hub() {
-        let mut ui = TouchUi::default();
-        assert!(matches!(
-            ui.action(400.0, 240.0, [50.0, 10.0], false),
-            Some(Action::More)
-        ));
-        assert!(ui.action(400.0, 240.0, [10.0, 10.0], false).is_none());
-        ui.expanded = true;
-        assert!(matches!(
-            ui.action(400.0, 240.0, [80.0, 10.0], false),
-            Some(Action::Key(KeyCode::F3))
-        ));
-        assert!(matches!(
-            ui.action(400.0, 240.0, [160.0, 30.0], false),
-            Some(Action::Key(KeyCode::F4))
-        ));
-        assert!(ui.action(400., 240., [52., 30.], false).is_none());
-        assert!(ui.action(400., 240., [10., 48.], false).is_none());
-        assert!(ui.action(400., 240., [70., 200.], false).is_none());
-        assert!(matches!(
-            ui.action(400., 240., [10., 200.], false),
-            Some(Action::LatchF3)
-        ));
-        ui.expanded = false;
-        ui.goy_mode = true;
-        assert!(ui.action(400.0, 240.0, [10.0, 10.0], false).is_none());
     }
 
     #[test]
@@ -8843,21 +8788,14 @@ mod tests {
         assert!(ui.action(427.0, 267.0, [399.0, 226.0], true).is_none());
     }
     #[test]
-    fn more_moves_into_hidden_hub_space() {
+    fn diagnostic_build_never_hits_hidden_custom_utility_controls() {
         let mut ui = TouchUi {
             hub_visible: false,
+            expanded: true,
             ..Default::default()
         };
-        assert!(matches!(
-            ui.action(427., 267., [18., 13.], false),
-            Some(Action::More)
-        ));
+        assert!(ui.action(427., 267., [18., 13.], false).is_none());
         assert!(ui.action(427., 267., [55., 13.], false).is_none());
-        ui.expanded = true;
-        assert!(matches!(
-            ui.action(427., 267., [55., 13.], false),
-            Some(Action::Key(KeyCode::F3))
-        ));
     }
     #[test]
     fn menu_pointer_can_be_hidden_and_restored_without_disabling_virtual_mouse() {
