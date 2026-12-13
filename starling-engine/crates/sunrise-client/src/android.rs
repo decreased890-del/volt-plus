@@ -1623,9 +1623,6 @@ pub fn frame_hint(cpu: std::time::Duration, fps_limit: i32) {
                 }
             }
         }
-        let Some(set_frame_rate) = hints.set_frame_rate else {
-            return;
-        };
         let Some(window) = android_app().native_window() else {
             return;
         };
@@ -1633,9 +1630,23 @@ pub fn frame_hint(cpu: std::time::Duration, fps_limit: i32) {
         let rate = cap.map_or_else(max_refresh_rate, |c| c as f32);
         let ptr = window.ptr().as_ptr() as usize;
         if (state.window, state.voted) != (ptr, rate) {
-            // SAFETY: the window is held for the call; 0 is
-            // ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT, and a rate of 0 is no preference.
-            unsafe { set_frame_rate(ptr as *mut std::ffi::c_void, rate, 0) };
+            if let Some(set_frame_rate) = hints.set_frame_rate {
+                // SAFETY: the window is held for the call; 0 is
+                // ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT, and a rate of 0 is no
+                // preference.
+                unsafe { set_frame_rate(ptr as *mut std::ffi::c_void, rate, 0) };
+            }
+            // The window's preferred display mode too: some phones (#1346, a OnePlus) keep a
+            // game at 60 Hz whatever the frame rate vote says.
+            with_activity(|env, activity| {
+                env.call_method(
+                    activity,
+                    "preferRefreshRate",
+                    "(F)V",
+                    &[jni::objects::JValue::Float(rate)],
+                )
+                .map(drop)
+            });
             state.window = ptr;
             state.voted = rate;
         }

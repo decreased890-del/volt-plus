@@ -51,8 +51,28 @@
             <meta-data android:name="android.app.lib_name" android:value="sunrise_android" />
             <meta-data android:name="android.app.func_name" android:value="starling_on_create" />
         </activity>
-        <!-- Relay activity for in-game restarts of the `:rust` process. -->
-        <activity android:name="io.github.juanluci.starling.LauncherActivity" android:exported="false" android:process=":rust_launcher" android:taskAffinity="${applicationId}.rust_launcher" android:excludeFromRecents="true" android:noHistory="true" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- Starling 0.9.2 handoff/restart activity: receives prepared packs and imported touch
+             layouts, then starts the in-app game process. -->
+        <activity android:name="io.github.juanluci.starling.LauncherActivity" android:exported="true" android:process=":rust_launcher" android:taskAffinity="${applicationId}.rust_launcher" android:excludeFromRecents="true" android:noHistory="true" android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
+        </activity>
         <!-- Standalone recovery/diagnostics window for the bundled `rust` engine. -->
         <activity android:name="io.github.juanluci.starling.DiagnosticsActivity" android:exported="false" android:process=":diagnostics" android:theme="@style/Starling.Game" android:hardwareAccelerated="false" />
         <!-- The video needs its own regular window: NativeActivity takes over its window surface. -->

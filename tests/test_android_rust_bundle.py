@@ -1,4 +1,4 @@
-"""Tests for bundling prebuilt Starling v0.9.1 into Volt Plus as `rust` and direct-play handoff."""
+"""Tests for bundling prebuilt Starling v0.9.2 into Volt Plus as `rust` and direct-play handoff."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def _make_fixture_starling_apk(apk_path: Path, abi: str) -> None:
         for inner_zip in ("assets/prepare-kit.zip", "assets/lowbudget.zip", "assets/StarlingVisuals.zip"):
             buf_path = apk_path.parent / Path(inner_zip).name
             with zipfile.ZipFile(buf_path, "w") as nested:
-                nested.writestr("manifest.json", '{"version": "0.9.1"}')
+                nested.writestr("manifest.json", '{"version": "0.9.2"}')
             zf.write(buf_path, inner_zip)
             buf_path.unlink()
         zf.writestr("assets/diagnostic-fonts/Geist-Regular.ttf", b"\x00\x01\x00\x00font")
@@ -71,7 +71,7 @@ class AndroidRustBundleTests(unittest.TestCase):
     def test_fixture_apk_unpacks_all_native_libs_including_dylibs_and_passes_release_audit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
-            fixture_apk = tmp / "starling-0.9.1-arm64-v8a.apk"
+            fixture_apk = tmp / "starling-0.9.2-arm64-v8a.apk"
             _make_fixture_starling_apk(fixture_apk, "arm64-v8a")
 
             jni_dir = tmp / "jni" / "arm64-v8a"
@@ -212,6 +212,8 @@ class AndroidRustBundleTests(unittest.TestCase):
         self.assertIn('android:value="starling_on_create"', manifest)
         self.assertIn('android:theme="@style/Starling.Game"', manifest)
         self.assertIn('android:name="io.github.juanluci.starling.LauncherActivity"', manifest)
+        self.assertIn('android:mimeType="application/json"', manifest)
+        self.assertIn('android:exported="true"', manifest)
         self.assertIn('android:name="io.github.juanluci.starling.DiagnosticsActivity"', manifest)
         self.assertIn('android:name="io.github.juanluci.starling.WorkService"', manifest)
         self.assertIn('android:name="io.github.juanluci.starling.UpdateProvider"', manifest)
@@ -238,6 +240,15 @@ class AndroidRustBundleTests(unittest.TestCase):
             self.assertTrue(java_file.is_file(), f"Missing {required_java}")
             rel_path = java_file.relative_to(ROOT).as_posix()
             self.assertFalse(check_public_tree.prohibited(rel_path), f"Prohibited {rel_path}")
+
+        starling_activity = (starling_pkg / "StarlingActivity.java").read_text(encoding="utf-8")
+        self.assertIn('return "0.9.2";', starling_activity)
+        self.assertIn("void preferRefreshRate(final float hz)", starling_activity)
+        launcher_activity = (starling_pkg / "LauncherActivity.java").read_text(encoding="utf-8")
+        self.assertIn("private boolean alive(int pid)", launcher_activity)
+        self.assertIn("getRunningAppProcesses()", launcher_activity)
+        controls_source = (ROOT / "starling-engine/crates/sunrise-client/src/android_control_ui.rs").read_text(encoding="utf-8")
+        self.assertIn("pub const VOLT_CUSTOM_OVERLAYS_ENABLED: bool = false;", controls_source)
 
         self.assertTrue(
             check_public_tree.prohibited("packaging/android/java/dev/horizon/android/OtherActivity.java")

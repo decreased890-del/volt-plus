@@ -1822,7 +1822,16 @@ impl Catalog {
             std::fs::write(&stage, bytes).map_err(|e| e.to_string())?;
             let result = (|| {
                 let package = sunrise_mod_package::Package::read(&stage)?;
-                let destination = dir.join(format!("{}.smod", package.manifest.id));
+                // Starling: a package with native code waits in `sunrise-native-mods/` for the
+                // game's Compile, which never looked for it in `sunrise-mods/`.
+                let folder = if package.is_native() {
+                    let native = game.join(sunrise_mod_package::mod_list::NATIVE_DIR);
+                    std::fs::create_dir_all(&native).map_err(|e| e.to_string())?;
+                    native
+                } else {
+                    dir.clone()
+                };
+                let destination = folder.join(format!("{}.smod", package.manifest.id));
                 if destination.exists() {
                     std::fs::copy(&destination, destination.with_extension("smod.previous"))
                         .map_err(|e| e.to_string())?;

@@ -1001,10 +1001,54 @@ public class StarlingActivity extends NativeActivity {
         return best;
     }
 
-    /** This APK's version (versionName), which the update prompt compares with the latest
-     * release's; reports the bundled Starling engine version for native-mod builds. */
+    /**
+     * Ask the system to prefer a display mode matching the game's frame rate. Some phones remain
+     * at 60 Hz based only on the ANativeWindow frame-rate vote; the preferred mode fixes that.
+     */
+    @SuppressWarnings("deprecation")
+    public void preferRefreshRate(final float hz) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                android.view.Display display = Build.VERSION.SDK_INT >= 30
+                        ? getDisplay()
+                        : getWindowManager().getDefaultDisplay();
+                if (display == null || getWindow() == null) {
+                    return;
+                }
+                android.view.Display.Mode current = display.getMode();
+                android.view.Display.Mode fastest = null;
+                android.view.Display.Mode fitting = null;
+                for (android.view.Display.Mode mode : display.getSupportedModes()) {
+                    if (mode.getPhysicalWidth() != current.getPhysicalWidth()
+                            || mode.getPhysicalHeight() != current.getPhysicalHeight()) {
+                        continue;
+                    }
+                    float rate = mode.getRefreshRate();
+                    if (fastest == null || rate > fastest.getRefreshRate()) {
+                        fastest = mode;
+                    }
+                    if (hz > 0 && rate >= hz - 0.5f
+                            && (fitting == null || rate < fitting.getRefreshRate())) {
+                        fitting = mode;
+                    }
+                }
+                android.view.Display.Mode chosen = fitting != null ? fitting : fastest;
+                if (chosen == null) {
+                    return;
+                }
+                android.view.WindowManager.LayoutParams params = getWindow().getAttributes();
+                if (params.preferredDisplayModeId != chosen.getModeId()) {
+                    params.preferredDisplayModeId = chosen.getModeId();
+                    getWindow().setAttributes(params);
+                }
+            }
+        });
+    }
+
+    /** The versionName passed to native-mod builds, matching the bundled Starling release. */
     public String versionName() {
-        return "0.9.1";
+        return "0.9.2";
     }
 
     /** Standalone Starling self-updates are disabled inside Volt Plus: Volt Plus owns APK updates. */

@@ -1,6 +1,7 @@
 package io.github.juanluci.starling;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
@@ -84,6 +85,32 @@ public final class LauncherActivity extends Activity {
         } else {
             play();
         }
+    }
+
+    /**
+     * Whether the game's process `pid` is still there. `/proc` alone can report the old process
+     * gone before Android has finished delivering the game activity's shutdown; asking the system
+     * process list avoids relaunching into that still-running process.
+     */
+    private boolean alive(int pid) {
+        ActivityManager manager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+        if (manager != null) {
+            try {
+                java.util.List<ActivityManager.RunningAppProcessInfo> running =
+                        manager.getRunningAppProcesses();
+                if (running != null) {
+                    for (ActivityManager.RunningAppProcessInfo process : running) {
+                        if (process.pid == pid) {
+                            return true;
+                        }
+                    }
+                    return new File("/proc/" + pid).exists();
+                }
+            } catch (RuntimeException e) {
+                // Fall back to /proc if the process query is unavailable.
+            }
+        }
+        return new File("/proc/" + pid).exists();
     }
 
     private void play() {
