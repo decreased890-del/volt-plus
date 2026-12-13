@@ -246,12 +246,6 @@ def stage_from_apk(
     jni_dir.mkdir(parents=True, exist_ok=True)
     assets_dir.mkdir(parents=True, exist_ok=True)
 
-    # Clean up any previously staged Starling libraries in `jni_dir` while preserving Volt+'s own
-    # `libhorizon_android.so` so switching APKs never leaves stale `.so` files behind.
-    for existing in jni_dir.glob('*.so'):
-        if existing.name not in RESERVED_VOLT_LIBS:
-            existing.unlink(missing_ok=True)
-
     with zipfile.ZipFile(apk_path, 'r') as archive:
         names = set(archive.namelist())
         missing_libs = {
@@ -270,6 +264,11 @@ def stage_from_apk(
         # Do not discard a previously working staged bundle until the candidate APK passes the
         # required-content checks above.
         stage_manifest = clean_staged_starling_assets(assets_dir)
+        # Likewise, retain the prior native payload if the candidate APK is incomplete.
+        # `libhorizon_android.so` is Volt Plus's own launcher and is always preserved.
+        for existing in jni_dir.glob('*.so'):
+            if existing.name not in RESERVED_VOLT_LIBS:
+                existing.unlink(missing_ok=True)
 
         # Extract EVERY `.so` library under `lib/<abi>/` from the Starling APK, including
         # `libemutls.so` and all dynamic Rust crates (`libstd-*.so`, `libsunrise_*.so`, etc.).

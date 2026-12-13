@@ -146,15 +146,24 @@ class AndroidRustBundleTests(unittest.TestCase):
                     if info.filename != "assets/prepare-kit.zip":
                         target.writestr(info, source.read(info.filename))
 
+            jni_dir = tmp / "jni"
+            jni_dir.mkdir()
+            existing_starling_lib = jni_dir / "libstarling_java.so"
+            existing_starling_lib.write_bytes(b"known-good native library")
+            volt_lib = jni_dir / "libhorizon_android.so"
+            volt_lib.write_bytes(b"Volt Plus native library")
+
             assets_dir = tmp / "assets"
             assets_dir.mkdir()
             existing = assets_dir / "prepare-kit.zip"
             existing.write_bytes(b"known-good staged asset")
             with self.assertRaisesRegex(ValueError, "missing required assets"):
                 fetch_starling_apk.stage_from_apk(
-                    invalid_apk, "arm64-v8a", tmp / "jni", assets_dir, verify_hash=False
+                    invalid_apk, "arm64-v8a", jni_dir, assets_dir, verify_hash=False
                 )
             self.assertEqual(existing.read_bytes(), b"known-good staged asset")
+            self.assertEqual(existing_starling_lib.read_bytes(), b"known-good native library")
+            self.assertEqual(volt_lib.read_bytes(), b"Volt Plus native library")
 
     def test_default_staging_cleanup_preserves_reserved_and_dexopt_assets(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
