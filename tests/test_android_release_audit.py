@@ -132,6 +132,8 @@ class ReleaseAuditTests(unittest.TestCase):
         # a separate app or granting its standalone APK updater the install-package permission.
         self.assertIn('REQUEST_INSTALL_PACKAGES', manifest)
         self.assertIn('tools:node="remove"', manifest)
+        self.assertIn('tools:replace="android:maxSdkVersion"', manifest)
+        self.assertIn('tools:replace="android:icon"', manifest)
         self.assertIn('REQUEST_INSTALL_PACKAGES', runtime_manifest)
         self.assertIn('io.github.juanluci.starling.GameActivity', runtime_manifest)
         self.assertFalse((root / 'packaging/android/java/dev/horizon/android/InstallGame.java').exists())
