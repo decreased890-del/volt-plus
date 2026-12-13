@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -81,6 +82,13 @@ class AndroidRustBundleTests(unittest.TestCase):
             (jni_dir / "libold_stale_crate.so").write_bytes(b"\x7fELFstale")
 
             assets_dir = tmp / "assets"
+            assets_dir.mkdir(parents=True)
+            # Replacing the bundle clears tracked Starling files, preserving unrelated/Volt assets.
+            (assets_dir / "old-starling-bundle.zip").write_bytes(b"stale payload")
+            (assets_dir / "keep-custom-runtime.txt").write_bytes(b"custom staged content")
+            (assets_dir / "engine-data.zip").write_bytes(b"Volt Plus resource data")
+            manifest = assets_dir.parent / f'.{assets_dir.name}.starling-assets.json'
+            manifest.write_text(json.dumps({"schema": 1, "assets": ["old-starling-bundle.zip"]}))
             result = fetch_starling_apk.stage_from_apk(
                 fixture_apk, "arm64-v8a", jni_dir, assets_dir, verify_hash=False
             )
@@ -100,6 +108,10 @@ class AndroidRustBundleTests(unittest.TestCase):
             self.assertFalse((jni_dir / "libold_stale_crate.so").exists())
             self.assertTrue((assets_dir / "prepare-kit.zip").is_file())
             self.assertTrue((assets_dir / "StarlingVisuals.zip").is_file())
+            self.assertFalse((assets_dir / "old-starling-bundle.zip").exists())
+            self.assertEqual((assets_dir / "keep-custom-runtime.txt").read_bytes(), b"custom staged content")
+            self.assertEqual((assets_dir / "engine-data.zip").read_bytes(), b"Volt Plus resource data")
+            self.assertTrue(manifest.is_file())
 
             # Simulate the final Volt Plus APK containing both Volt+ and bundled `rust` assets/libs.
             merged_apk = tmp / "volt-plus-bundled.apk"
@@ -111,7 +123,8 @@ class AndroidRustBundleTests(unittest.TestCase):
                 for asset in sorted(assets_dir.rglob("*")):
                     if asset.is_file():
                         rel = asset.relative_to(assets_dir).as_posix()
-                        out_apk.write(asset, f"assets/{rel}")
+                        if rel not in {"engine-data.zip", "keep-custom-runtime.txt"}:
+                            out_apk.write(asset, f"assets/{rel}")
                 engine_zip = tmp / "engine-data.zip"
                 with zipfile.ZipFile(engine_zip, "w") as eng:
                     eng.writestr("registries.json", "{}")
