@@ -3,7 +3,7 @@ run-name: Volt Plus Debug · ${{ github.sha }}
 
 on:
   push:
-    branches: [arena/de46e022-volt-plus, android, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus, arena/f1f1bff4-volt-plus, arena/db2f6b54-volt-plus, arena/3aa4cc35-volt-plus, arena/1c7e0647-volt-plus, arena/846fde20-volt-plus, arena/89c1bf9f-volt-plus, arena/8aaaef3d-volt-plus, arena/9d28a79d-volt-plus, arena/45187433-volt-plus]
+    branches: [android, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus, arena/f1f1bff4-volt-plus, arena/db2f6b54-volt-plus, arena/3aa4cc35-volt-plus, arena/1c7e0647-volt-plus, arena/846fde20-volt-plus, arena/89c1bf9f-volt-plus, arena/8aaaef3d-volt-plus, arena/9d28a79d-volt-plus, arena/45187433-volt-plus]
     paths:
       - 'crates/**'
       - 'starling-engine/**'
@@ -40,7 +40,7 @@ concurrency:
 jobs:
   build:
     # Only trusted branches can use the CI signing identity; never PRs.
-    if: (github.ref == 'refs/heads/arena/de46e022-volt-plus' || github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus' || github.ref == 'refs/heads/arena/d8a7f449-volt-plus' || github.ref == 'refs/heads/arena/f1f1bff4-volt-plus' || github.ref == 'refs/heads/arena/db2f6b54-volt-plus' || github.ref == 'refs/heads/arena/0d71fa46-volt-plus' || github.ref == 'refs/heads/arena/3aa4cc35-volt-plus' || github.ref == 'refs/heads/arena/1c7e0647-volt-plus' || github.ref == 'refs/heads/arena/846fde20-volt-plus' || github.ref == 'refs/heads/arena/89c1bf9f-volt-plus' || github.ref == 'refs/heads/arena/8aaaef3d-volt-plus' || github.ref == 'refs/heads/arena/9d28a79d-volt-plus' || github.ref == 'refs/heads/arena/45187433-volt-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: (github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus' || github.ref == 'refs/heads/arena/d8a7f449-volt-plus' || github.ref == 'refs/heads/arena/f1f1bff4-volt-plus' || github.ref == 'refs/heads/arena/db2f6b54-volt-plus' || github.ref == 'refs/heads/arena/0d71fa46-volt-plus' || github.ref == 'refs/heads/arena/3aa4cc35-volt-plus' || github.ref == 'refs/heads/arena/1c7e0647-volt-plus' || github.ref == 'refs/heads/arena/846fde20-volt-plus' || github.ref == 'refs/heads/arena/89c1bf9f-volt-plus' || github.ref == 'refs/heads/arena/8aaaef3d-volt-plus' || github.ref == 'refs/heads/arena/9d28a79d-volt-plus' || github.ref == 'refs/heads/arena/45187433-volt-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -113,8 +113,7 @@ jobs:
             x86_64) target=x86_64-linux-android ;;
           esac
           rustup target add "$target"
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        id: native-cache
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry
@@ -217,16 +216,6 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
-      - name: Save native compilation cache even when a later crate fails
-        if: always() && !cancelled() && steps.native-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            .local/ci-target
-            .local/android/starling-cache
-          key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Remove signing key
         if: always()
         run: rm -f .local/android/ci.keystore .local/android/debug.keystore

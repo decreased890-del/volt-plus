@@ -576,6 +576,5 @@
   "sunrise.shaders.iris_compat.row": "%s (Iris compatibility)",
   "sunrise.shaders.iris_compat.runs": "It runs with Iris compatibility.",
   "sunrise.title.not_affiliated": "Not affiliated with Mojang or Microsoft",
-  "sunrise.title.playing_offline": "Playing offline",
-  "Catalog": "Browse"
+  "sunrise.title.playing_offline": "Playing offline"
 }

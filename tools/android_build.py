@@ -210,13 +210,6 @@ def main():
                 command += ['--no-deps', '--', '-D', 'warnings']
             run(command, cwd=ROOT, env=environment)
         return
-    engine_env = dict(environment)
-    engine_target = target_dir / 'nemesis'
-    engine_env['CARGO_TARGET_DIR'] = str(engine_target)
-    run(['cargo', 'build', '--locked', '-p', 'sunrise-android', '--target', target,
-         '--profile', args.profile, *(['--no-default-features', '--features', 'audio'] if legacy else [])],
-        cwd=ROOT / 'starling-engine', env=engine_env)
-    engine_library = engine_target / target / ('debug' if args.profile == 'dev' else args.profile) / 'libsunrise_android.so'
     if not args.skip_rust:
         for selection, host_features in manifests:
             run(['cargo', 'build', *selection, '--target', target, '--profile', args.profile, *host_features], cwd=ROOT, env=environment)
@@ -257,15 +250,8 @@ def main():
         f"{len(starling_result['assets'])} assets",
         flush=True,
     )
-    # Upstream supplies the Java compiler/runtime dependencies and preparation assets only.
-    # Always compile our game: otherwise every UI, account and input fix in starling-engine
-    # is silently discarded in favour of the stock engine downloaded above.
-    shutil.copyfile(engine_library, staging / 'libsunrise_android.so')
-    if args.profile != 'dev':
-        run([ndk / 'bin' / ('llvm-strip' + suffix), '--strip-unneeded', staging / 'libsunrise_android.so'])
-    save_sunrise_crash_symbols(engine_library, staging / 'libsunrise_android.so', args.abi,
-                              ndk / 'bin' / ('llvm-objcopy' + suffix),
-                              environment.get('HORIZON_ANDROID_BUILD_COMMIT', 'unknown'))
+    # Use the ABI-matched, SHA-256-pinned `libsunrise_android.so` from the official Starling
+    # v0.9.2 APK exactly as released. Do not rebuild or replace Starling's native engine here.
     shutil.copyfile(ROOT / 'LICENSE', assets / 'LICENSE.txt')
     shutil.copyfile(ROOT / 'THIRD_PARTY_NOTICES.md', assets / 'THIRD_PARTY_NOTICES.md')
     shutil.copyfile(engine_data(public_tables), assets / 'engine-data.zip')

@@ -1846,7 +1846,7 @@ impl TouchUi {
     ) -> Option<InGameMenuAction> {
         use crate::android_controls::ControlStyle;
         self.goy_mode = settings.control_style == ControlStyle::GoyControl;
-        if !settings.show_control_hub || !self.control_button_visible {
+        if !settings.show_control_hub {
             self.floating_menu = false;
             self.floating_drag = None;
             return None;
@@ -2800,7 +2800,7 @@ impl TouchUi {
     ) {
         use crate::android_control_theme::{Face, Icon, Ui, color};
         use crate::android_controls::ControlStyle;
-        if !settings.show_control_hub || !self.control_button_visible {
+        if !settings.show_control_hub {
             return;
         }
         let hud_scale = crate::android_controls::current_hud_opacity_scale();
@@ -3254,7 +3254,7 @@ impl TouchUi {
                     &mut ui,
                     body_y + 448.0,
                     "Pause in the Background",
-                    "Pause the game and its sound when Nemesis leaves the screen",
+                    "Pause the game and its sound when Starling leaves the screen",
                     Some(self.pause_in_background),
                     None,
                 );

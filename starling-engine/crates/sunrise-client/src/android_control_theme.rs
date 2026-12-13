@@ -1159,12 +1159,7 @@ impl<'a> Ui<'a> {
     /// with a system glyph. The small image is decoded once and cached in the UI atlas.
     pub fn volt_plus_logo(&mut self, x: f32, y: f32, size: f32) {
         let (w, h, rgba) = volt_plus_rgba();
-        let scale = size / (*w).max(*h) as f32;
-        let (dw, dh) = (*w as f32 * scale, *h as f32 * scale);
-        let _ = self.image(
-            "volt-plus-vplus-mark", *w, *h, rgba,
-            x + (size - dw) / 2.0, y + (size - dh) / 2.0, dw, dh,
-        );
+        let _ = self.image("volt-plus-vplus-mark", *w, *h, rgba, x, y, size, size);
     }
 
     /// Draw a cached RGBA project icon (`w x h`) into `(x, y, dw, dh)` dp.
