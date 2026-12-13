@@ -21,6 +21,7 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = 'HorizonAndroid'
+include ':starling-runtime'
 
 // Experimental integration only. Default/release builds must not ship staged
 // engines before overlay input routing, editor and distribution review exist.

@@ -27,24 +27,28 @@ ANDROID_REPLAY_VIDEO_ENCODER = "packaging/android/java/dev/horizon/android/Repla
 # Original Bluetooth-free Rich Presence bridge: the Discord app's own bound service, nothing of it.
 ANDROID_DISCORD_PRESENCE = "packaging/android/java/dev/horizon/android/DiscordPresence.java"
 ANDROID_WALLPAPER_BRIDGE = "packaging/android/java/dev/horizon/android/WallpaperPlayer.java"
+ANDROID_STARLING_ACCOUNT_BRIDGE = "packaging/android/java/dev/horizon/android/StarlingAccountBridge.java"
 ANDROID_MUSIC_PLAYER = "packaging/android/java/dev/horizon/android/MusicPlayer.java"
 ANDROID_APK_UPDATE_PROVIDER = "packaging/android/java/dev/horizon/android/ApkUpdateProvider.java"
-# Bundled Starling Android runtime host classes (MIT, starling-client/starling v0.9.1).
-STARLING_ANDROID_JAVA = frozenset({
-    "packaging/android/java/io/github/juanluci/starling/DiagnosticsActivity.java",
-    "packaging/android/java/io/github/juanluci/starling/DisplayPreferences.java",
-    "packaging/android/java/io/github/juanluci/starling/GameActivity.java",
-    "packaging/android/java/io/github/juanluci/starling/GameFolder.java",
-    "packaging/android/java/io/github/juanluci/starling/GameFolderProvider.java",
-    "packaging/android/java/io/github/juanluci/starling/LauncherActivity.java",
-    "packaging/android/java/io/github/juanluci/starling/NativeMods.java",
-    "packaging/android/java/io/github/juanluci/starling/StarlingActivity.java",
-    "packaging/android/java/io/github/juanluci/starling/StartupRecovery.java",
-    "packaging/android/java/io/github/juanluci/starling/SunriseImport.java",
-    "packaging/android/java/io/github/juanluci/starling/TextMirror.java",
-    "packaging/android/java/io/github/juanluci/starling/UpdateProvider.java",
-    "packaging/android/java/io/github/juanluci/starling/WorkService.java",
-})
+# Bundled Starling Android runtime host classes (MIT, starling-client/starling v0.9.2).
+STARLING_ANDROID_JAVA = frozenset(
+    "packaging/android/starling-runtime/java/io/github/juanluci/starling/" + name
+    for name in (
+        "DiagnosticsActivity.java",
+        "DisplayPreferences.java",
+        "GameActivity.java",
+        "GameFolder.java",
+        "GameFolderProvider.java",
+        "LauncherActivity.java",
+        "NativeMods.java",
+        "StarlingActivity.java",
+        "StartupRecovery.java",
+        "SunriseImport.java",
+        "TextMirror.java",
+        "UpdateProvider.java",
+        "WorkService.java",
+    )
+)
 # Exact pinned upstream files, not a blanket exception for arbitrary Java or game code.
 _UPSTREAM_MANIFEST = Path(__file__).with_name("upstream_control_sources.json")
 UPSTREAM_CONTROL_JAVA = frozenset(
@@ -73,6 +77,7 @@ def prohibited(path):
         or path in STARLING_ANDROID_JAVA
         or path in {
             ANDROID_RESULT_BRIDGE,
+            ANDROID_STARLING_ACCOUNT_BRIDGE,
             ANDROID_DOCUMENTS_BRIDGE,
             ANDROID_NATIVE_MODS_BRIDGE,
             ANDROID_WALLPAPER_BRIDGE,

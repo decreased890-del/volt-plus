@@ -581,6 +581,10 @@ impl crate::game::ClientGame<'_> {
     pub(in crate::game::client_side) fn options_waiting_for_key(&self) -> bool {
         self.client.chat_ui.options.selected_key.is_some()
     }
+    /// A mouse button pressed now binds the waiting key; on Starling's key list it picks a row.
+    pub(in crate::game::client_side) fn options_waiting_for_mouse(&self) -> bool {
+        self.client.chat_ui.options.waiting_for_mouse()
+    }
     pub(in crate::game::client_side) fn options_bind_mouse(
         &mut self,
         button: MouseButton,

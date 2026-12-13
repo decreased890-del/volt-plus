@@ -76,6 +76,12 @@ android {
     androidResources { noCompress += ['mp4', 'apk'] }
     packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += '**/*.so' } }
 }
+
+dependencies {
+    // Starling 0.9.2's Java host and resources are consumed from its clean upstream library module.
+    implementation project(':starling-runtime')
+}
+
 layout.buildDirectory = file('../../.local/android/gradle-build')
 
 // This is an opt-in build probe, not a feature switch: there is no shipping

@@ -92,6 +92,9 @@ fn provide_pads() {
         }
     }
     fn vibrate(device: i32, millis: u32, strong: f32, weak: f32) {
+        if !starling_pad_bridge::rumble_allowed() {
+            return;
+        }
         let level = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as i32;
         sunrise_client::android::vibrate_pad(
             device,

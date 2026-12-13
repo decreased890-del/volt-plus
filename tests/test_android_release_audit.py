@@ -122,15 +122,18 @@ class ReleaseAuditTests(unittest.TestCase):
     def test_nothing_installs_another_app(self):
         root = Path(__file__).resolve().parents[1]
         manifest = (root / 'packaging/android/AndroidManifest.xml').read_text(encoding='utf-8')
+        runtime_manifest = (root / 'packaging/android/starling-runtime/AndroidManifest.xml').read_text(encoding='utf-8')
         activity = (root / 'packaging/android/java/dev/horizon/android/HorizonActivity.java').read_text(encoding='utf-8')
         gradle = (root / 'packaging/android/build.gradle').read_text(encoding='utf-8')
         workflow = (root / '.github/workflows/volt-plus.yml').read_text(encoding='utf-8')
         pages_sync = (root / 'tools/build_pages_site.py').read_text(encoding='utf-8')
 
-        # Play starts the bundled in-APK engine directly (`io.github.juanluci.starling.GameActivity`
-        # in `:rust`): nothing installs a separate external APK or requests package-install permissions.
-        self.assertNotIn('REQUEST_INSTALL_PACKAGES', manifest)
-        self.assertIn('io.github.juanluci.starling.GameActivity', manifest)
+        # Play starts Starling's embedded GameActivity from the library module, without creating
+        # a separate app or granting its standalone APK updater the install-package permission.
+        self.assertIn('REQUEST_INSTALL_PACKAGES', manifest)
+        self.assertIn('tools:node="remove"', manifest)
+        self.assertIn('REQUEST_INSTALL_PACKAGES', runtime_manifest)
+        self.assertIn('io.github.juanluci.starling.GameActivity', runtime_manifest)
         self.assertFalse((root / 'packaging/android/java/dev/horizon/android/InstallGame.java').exists())
         self.assertNotIn('ApkUpdateProvider', manifest)
         self.assertFalse((root / 'packaging/android/java/dev/horizon/android/ApkUpdateProvider.java').exists())

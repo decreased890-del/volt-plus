@@ -120,6 +120,10 @@ public final class IntroActivity extends android.app.Activity implements android
         transitioning = true;
         handler.removeCallbacks(watchdog);
         releasePlayer();
+        launchLauncher();
+    }
+
+    private void launchLauncher() {
         startActivity(new android.content.Intent(this, HorizonActivity.class));
         overridePendingTransition(0, 0);
         finish();

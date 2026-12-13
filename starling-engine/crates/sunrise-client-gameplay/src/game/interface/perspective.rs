@@ -500,14 +500,6 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         self.ensure_player_model();
-        #[cfg(target_os = "android")]
-        if self.client.settings.file.bool("modelPart_cape") {
-            if let Some(cape) = self.tick_animated_cape() {
-                if let Some(m) = self.client.player_model.as_mut() {
-                    m.cape = Some(cape);
-                }
-            }
-        }
         let p = self.common.player.as_ref().unwrap();
         let pose = p.pose;
         let crouching = pose == Pose::Crouching;

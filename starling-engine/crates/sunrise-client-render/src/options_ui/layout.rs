@@ -165,7 +165,9 @@ impl OptionsUi {
                     // Everywhere for the layers and Main Hand; `skin_page` adds the name and skin.
                     ("options.skinCustomisation", Some(Page::Skin)),
                     ("options.sounds", Some(Page::Sound)),
-                    // Video Settings removed on Volt+ (graphics settings live in Volt Settings).
+                    // OptionsScreen's Video Settings button: VideoSettingsScreen. Sunrise's
+                    // graphics settings are on Sunrise Settings.
+                    ("options.video", Some(Page::Video)),
                     ("options.controls", Some(Page::Controls)),
                     ("options.language", Some(Page::Language)),
                     ("options.chat", Some(Page::Chat)),
@@ -1002,7 +1004,7 @@ impl OptionsUi {
                             x,
                             h - 27.0,
                             width,
-                            tr("Browse"),
+                            tr("Catalog"),
                             Act::OpenCatalog(shelf),
                         ));
                     }

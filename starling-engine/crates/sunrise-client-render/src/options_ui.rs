@@ -1734,6 +1734,9 @@ pub enum Page {
     /// The built-in music tracks, by situation: play one, turn any off
     /// (vanilla's `minecraft:audio/background_music` pools).
     Music,
+    /// Starling: the key a waiting key bind takes, picked from a list (`key_picker`): the mouse's
+    /// buttons, none, and every keyboard key. A keyboard's key still binds as it does elsewhere.
+    KeyPick,
 }
 
 impl Page {
@@ -1782,7 +1785,8 @@ impl Page {
             | Self::CustomPick(..)
             | Self::CustomDraw(_)
             | Self::PerfCalibration
-            | Self::GpuDrivers => "options",
+            | Self::GpuDrivers
+            | Self::KeyPick => "options",
         }
     }
 }
@@ -1882,6 +1886,11 @@ pub(crate) enum Act {
     ToggleRecording,
     /// AI Agent: write the repro bundle now.
     ExportRepro,
+    /// Starling: Controls' Controller Settings, the controllers mod's own screen (its Config on the
+    /// Mods page) while it plays the phone's controllers.
+    ControllerSettings,
+    /// Starling: [`Page::KeyPick`]'s key, the waiting bind's (`key.keyboard.unknown` unbinds).
+    PickKey(&'static str),
     /// The Music page: play this track of this event now.
     PlayMusicTrack(String, String),
     /// The Music page: turn this track off, or back on.
@@ -2121,6 +2130,9 @@ pub struct OptionsUi {
     pub selected_key: Option<&'static str>,
     /// The registered key waiting: (mod, mapping) in `mods.installed`.
     selected_mod_key: Option<(usize, usize)>,
+    /// Starling: a key bind waiting opens [`Page::KeyPick`] (Android, where the tap that started
+    /// the wait has no key to press after it, and a tap anywhere was the left button).
+    pub key_picker: bool,
     /// The registered page's key row waiting for a key.
     selected_page_key: Option<pages::PageKey>,
     /// The open registered page's rows its layout was made from (`refresh_added_rows`).
@@ -2278,6 +2290,7 @@ impl Default for OptionsUi {
             scrollbar_drag_y: None,
             selected_key: None,
             selected_mod_key: None,
+            key_picker: cfg!(target_os = "android"),
             selected_page_key: None,
             added_seen: Vec::new(),
             pending_mod_key: None,
@@ -2403,6 +2416,55 @@ enum Row {
     /// A line of red text: what was refused.
     Warning(String),
 }
+/// Controls' Controller Settings: the controllers mod's screen, as its Config on the Mods page
+/// opens it; nothing while the mod is off (the button is not there then).
+/// [`Page::KeyPick`]: what it is for, the mouse's buttons and none, then every keyboard key (the
+/// function keys first), two to a row.
+fn key_pick_rows() -> Vec<Row> {
+    let pick = |name: &'static str, width: f32| {
+        button(
+            0.0,
+            0.0,
+            width,
+            keybinds::display_name(name),
+            Act::PickKey(name),
+        )
+    };
+    let pair = |a: &'static str, b: Option<&'static str>| {
+        Row::Buttons(pick(a, 150.0), b.map(|b| pick(b, 150.0)))
+    };
+    let mut rows = vec![
+        Row::Paragraph("Pick the key for this control. A keyboard's key works too.".to_owned()),
+        pair("key.mouse.left", Some("key.mouse.right")),
+        pair("key.mouse.middle", None),
+        Row::Buttons(
+            button(
+                0.0,
+                0.0,
+                310.0,
+                Text::literal("Unbind"),
+                Act::PickKey("key.keyboard.unknown"),
+            ),
+            None,
+        ),
+    ];
+    rows.extend(
+        keybinds::keyboard_keys()
+            .chunks(2)
+            .map(|keys| pair(keys[0], keys.get(1).copied())),
+    );
+    rows
+}
+
+fn controller_settings(s: &Settings) -> Option<Event> {
+    let i = s
+        .mods
+        .installed
+        .iter()
+        .position(|m| m.id == "sunrise_controllers")?;
+    s.mods.is_on(i).then_some(Event::ModConfigScreen(i))
+}
+
 /// A GPU Drivers page pick: that driver for the next start, or the system's when it was the
 /// pick already (or `id` is empty).
 fn pick_gpu_driver(id: &str) {
@@ -3055,6 +3117,7 @@ impl OptionsUi {
             | Page::ShaderPacks => "sunrise.pages.settings",
             Page::Agent => "sunrise.pages.agent",
             Page::Music => "sunrise.pages.music",
+            Page::KeyPick => "Pick a Key",
         }
     }
     fn scrollbar_x(&self, width: f32) -> f32 {
@@ -3257,6 +3320,7 @@ impl OptionsUi {
                 rows
             }
             Page::GpuDrivers => gpu_driver_rows(),
+            Page::KeyPick => key_pick_rows(),
             Page::PerfCalibration => {
                 let mut rows = vec![Row::Paragraph(lang::get("starling.calibrate.about"))];
                 if self.calibrate.is_empty() && self.calibrate_notes.is_empty() {
@@ -3596,6 +3660,19 @@ impl OptionsUi {
                     rows.extend(pairs(&[Opt::ServerStick, Opt::StickPrompt]));
                     if !starling_pad_bridge::claimed() {
                         rows.extend(pairs(&[Opt::PadVibration]));
+                    } else {
+                        // The button the mod puts on this page (its `mount_controls_button`) was
+                        // not there on phones (#1345), so the page has its own.
+                        rows.push(Row::Buttons(
+                            button(
+                                0.,
+                                0.,
+                                310.,
+                                Text::literal("Controller Settings..."),
+                                Act::ControllerSettings,
+                            ),
+                            None,
+                        ));
                     }
                 }
                 rows.push(Row::Buttons(
@@ -4067,6 +4144,7 @@ impl OptionsUi {
         if capture_drag {
             self.active_pointer = None;
         }
+        let was_waiting = self.selected_key.is_some();
         let (events, handled) = if crate::widgets::has_input_overrides() {
             match self.resolve_pointer_press(s, atlas, (x, y), size, right) {
                 input_resolver::PointerPressRoute::Block => (Vec::new(), false),
@@ -4090,6 +4168,14 @@ impl OptionsUi {
         } else {
             self.click_unrevised(s, atlas, x, y, size, framebuffer, right)
         };
+        // Starling: the press that started a key bind's wait opens the key list.
+        if self.key_picker
+            && !was_waiting
+            && self.selected_key.is_some()
+            && self.page() != Page::KeyPick
+        {
+            self.push_immediate(Page::KeyPick);
+        }
         // A click that changed nothing the layout reads (an empty spot, a
         // focus move) keeps the built layout.
         if !events.is_empty() {
@@ -4412,8 +4498,9 @@ impl OptionsUi {
                 return (events, true);
             }
         }
-        // Key Binds: a mouse button pressed while waiting binds it.
-        if self.selected_key.is_some() {
+        // Key Binds: a mouse button pressed while waiting binds it; on the key list a press is its
+        // buttons' (a finger's tap is the left button wherever it lands).
+        if self.selected_key.is_some() && self.page() != Page::KeyPick {
             let button = if right {
                 winit::event::MouseButton::Right
             } else {
@@ -4745,6 +4832,8 @@ impl OptionsUi {
                         Act::ImportGpuDriver => events.push(Event::ImportGpuDriver),
                         Act::RestartGame => events.push(Event::RestartGame),
                         Act::ExportRepro => events.push(Event::ExportRepro),
+                        Act::ControllerSettings => events.extend(controller_settings(s)),
+                        Act::PickKey(name) => events.extend(self.bind_key(s, (*name).to_owned())),
                         Act::None => {}
                     }
                 }
@@ -5196,6 +5285,10 @@ impl OptionsUi {
             return Vec::new();
         }
         self.finish_wardrobe_drag();
+        // Starling: the key list is part of the page under it, whatever its screen.
+        if self.page() == Page::KeyPick {
+            return self.back_immediate(s);
+        }
         // A pack's screen goes back to the one that opened it (internal subfolder, same screen id).
         if self.page() == Page::ShaderOptions
             && let Some(options) = &mut s.shader_options
@@ -5429,6 +5522,14 @@ impl OptionsUi {
         false
     }
     fn bind_key(&mut self, s: &mut Settings, value: String) -> Vec<Event> {
+        let mut events = self.bind_waiting_key(s, value);
+        // Starling: the key list closes once its wait ended, picked or pressed.
+        if self.page() == Page::KeyPick {
+            events.extend(self.back_immediate(s));
+        }
+        events
+    }
+    fn bind_waiting_key(&mut self, s: &mut Settings, value: String) -> Vec<Event> {
         // The waiting marker and the binding are both layout inputs.
         self.relayout();
         self.pending_mod_key = None;
@@ -5466,6 +5567,11 @@ impl OptionsUi {
             s.keys.set(name, &value);
         }
         vec![Event::Changed]
+    }
+    /// A mouse button pressed now binds the waiting key ([`OptionsUi::bind_mouse`]): not on the
+    /// key list, whose rows a press picks (a finger's tap is the left button).
+    pub fn waiting_for_mouse(&self) -> bool {
+        self.selected_key.is_some() && self.page() != Page::KeyPick
     }
     /// Mouse bindings use the same settings and persistence as keyboard bindings.
     pub fn bind_mouse(
@@ -5597,6 +5703,10 @@ impl OptionsUi {
             }
         }
         self.end_stale_page_key();
+        // Starling: Back (Escape) on the key list leaves the binding as it was; Unbind is a row.
+        if self.page() == Page::KeyPick && key == K::Escape {
+            return (true, self.back_immediate(s));
+        }
         if self.selected_key.is_some() {
             // KeyBindsScreen.keyPressed: Escape unbinds.
             if self.selected_key == Some(MOD_KEY)
@@ -6100,6 +6210,8 @@ impl OptionsUi {
                         Act::ImportGpuDriver => events.push(Event::ImportGpuDriver),
                         Act::RestartGame => events.push(Event::RestartGame),
                         Act::ExportRepro => events.push(Event::ExportRepro),
+                        Act::ControllerSettings => events.extend(controller_settings(s)),
+                        Act::PickKey(name) => events.extend(self.bind_key(s, name.to_owned())),
                         Act::SelectSkin(file) => self.select_skin(file),
                         Act::WardrobeTab(capes) => self.select_wardrobe_tab(capes),
                         Act::AutoRotateWardrobe => self.toggle_wardrobe_auto_rotate(),
@@ -7922,6 +8034,121 @@ mod tests {
             .set_binding("sample", "zoom", "key.keyboard.f24", 0);
         let (_, _, _, clear) = mod_key_presentation(&settings, "sample", &mapping, false);
         assert!(!clear.plain().starts_with("[ "));
+    }
+
+    #[test]
+    fn a_touch_key_bind_picks_its_key_from_the_key_list() {
+        use crate::mod_list::{Installed, KeyMapping, NativePage};
+        use winit::keyboard::KeyCode;
+
+        let atlas = atlas();
+        let mut settings = Settings::default();
+        settings.mods.installed.push(Installed {
+            id: "sample".into(),
+            title: "sample".into(),
+            description: String::new(),
+            problem: None,
+            dev: false,
+            native: Some(NativePage {
+                mappings: vec![KeyMapping {
+                    id: "zoom".into(),
+                    label: "key.zoom".into(),
+                    key: "key.keyboard.z".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+        });
+        let mut ui = OptionsUi {
+            key_picker: true,
+            ..OptionsUi::default()
+        };
+        ui.show(Page::NativeMod(0));
+        let press = |ui: &mut OptionsUi, settings: &mut Settings, act: Act| {
+            let (widgets, ..) = ui.layout(settings, 480.0, 270.0);
+            let at = widgets
+                .iter()
+                .find(|widget| matches!(&widget.kind, WKind::Button { act: a, .. } if *a == act))
+                .map(|widget| (widget.x + widget.w / 2.0, widget.y + widget.h / 2.0))
+                .expect("the button is laid out");
+            ui.click(
+                settings,
+                &atlas,
+                at.0,
+                at.1,
+                (480.0, 270.0),
+                [960, 540],
+                false,
+                false,
+            )
+        };
+        let bound = |settings: &Settings| {
+            settings
+                .mods
+                .binding("sample", "zoom", ("key.keyboard.z", 0))
+                .0
+        };
+
+        // The tap that starts the wait opens the list and binds nothing.
+        press(&mut ui, &mut settings, Act::ModKey(0, 0));
+        assert_eq!(ui.page(), Page::KeyPick);
+        assert_eq!(bound(&settings), "key.keyboard.z");
+        // The game hands the list its presses instead of binding the button pressed.
+        assert!(!ui.waiting_for_mouse());
+
+        // A row's tap binds its key, not the left button it was, and closes the list.
+        let events = press(&mut ui, &mut settings, Act::PickKey("key.keyboard.f1"));
+        assert!(events.contains(&Event::Changed));
+        assert_eq!(bound(&settings), "key.keyboard.f1");
+        assert_eq!(ui.page(), Page::NativeMod(0));
+        assert_eq!(ui.selected_key, None);
+
+        // The mouse's buttons are rows too.
+        press(&mut ui, &mut settings, Act::ModKey(0, 0));
+        press(&mut ui, &mut settings, Act::PickKey("key.mouse.right"));
+        assert_eq!(bound(&settings), "key.mouse.right");
+
+        // Back leaves the binding as it was.
+        press(&mut ui, &mut settings, Act::ModKey(0, 0));
+        ui.key(&mut settings, &atlas, KeyCode::Escape, None);
+        assert_eq!(ui.page(), Page::NativeMod(0));
+        assert_eq!(ui.selected_key, None);
+        assert_eq!(bound(&settings), "key.mouse.right");
+
+        // A keyboard's key still binds from the list, and closes it.
+        press(&mut ui, &mut settings, Act::ModKey(0, 0));
+        ui.key(&mut settings, &atlas, KeyCode::KeyQ, None);
+        assert_eq!(bound(&settings), "key.keyboard.q");
+        assert_eq!(ui.page(), Page::NativeMod(0));
+
+        // Unbind is a row.
+        press(&mut ui, &mut settings, Act::ModKey(0, 0));
+        press(&mut ui, &mut settings, Act::PickKey("key.keyboard.unknown"));
+        assert_eq!(bound(&settings), "key.keyboard.unknown");
+    }
+
+    #[test]
+    fn without_the_key_list_a_click_still_binds_the_mouse() {
+        let atlas = atlas();
+        let mut settings = Settings::default();
+        let mut ui = OptionsUi {
+            key_picker: false,
+            ..OptionsUi::default()
+        };
+        ui.show(Page::KeyBinds);
+        ui.selected_key = Some("key.jump");
+        ui.click(
+            &mut settings,
+            &atlas,
+            10.0,
+            10.0,
+            (480.0, 270.0),
+            [960, 540],
+            false,
+            false,
+        );
+        assert_eq!(settings.keys.get("key.jump"), "key.mouse.left");
+        assert_ne!(ui.page(), Page::KeyPick);
     }
 
     #[test]

@@ -2547,6 +2547,8 @@ impl crate::game::ClientGame<'_> {
             },
         );
         let dispatch_hud = !gui_canceled;
+        // Whether the player list's layer ran its vanilla body, which polls the world's skins.
+        let mut tab_list_drawn = false;
         self.client.hud_layer_next = dispatch_hud.then_some(0);
         let (w, h) = (full_w, full_h);
         let (wi, hi) = (w as i32, h as i32);
@@ -2889,6 +2891,7 @@ impl crate::game::ClientGame<'_> {
             self.gui_layer(VanillaGuiLayer::TabList, &mut batch, &mut |g, batch| {
                 // Options polls world skins separately, even if the HUD is hidden.
                 if show_hud && !matches!(g.client.screen, Screen::Chat | Screen::Options) {
+                    tab_list_drawn = true;
                     g.draw_tab_list(batch);
                 }
             });
@@ -2922,6 +2925,13 @@ impl crate::game::ClientGame<'_> {
         if screen == Screen::Options {
             self.flush_skin_slots();
             self.update_remote_skins();
+        } else if !tab_list_drawn {
+            // Starling: the world's skins are polled by the player list's layer, which a mod may
+            // replace or cancel and F1 or the chat skip; without it the skins of a server's
+            // players stayed unloaded until Options was opened.
+            self.flush_skin_slots();
+            self.update_remote_skins();
+            self.publish_tab_object_skins();
         }
         let drawn = self.draw_screen_with_pre_hook(&mut batch);
         let mut region_screen = None;
@@ -5353,7 +5363,7 @@ impl crate::game::ClientGame<'_> {
             return Ok(false);
         }
         if self.client.screen == Screen::Options {
-            return if self.options_waiting_for_key() && pressed {
+            return if self.options_waiting_for_mouse() && pressed {
                 self.options_bind_mouse(button)?;
                 Ok(true)
             } else if matches!(button, MouseButton::Left | MouseButton::Right) {
