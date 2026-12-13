@@ -297,6 +297,7 @@ impl crate::game::ClientGame<'_> {
             .replace(now)
             .map_or(0., |at| now.duration_since(at).as_secs_f32().min(0.2));
         let in_menu = self.pad_in_menu();
+        self.client.mobile.ui.control_button_visible = in_menu;
         // The F3+F4 switcher opens while F3 is held and picks the mode when F3 is let go: going
         // into it lets go of nothing, else the cancelled F3 closed it the next frame (#461).
         if self
@@ -1614,7 +1615,8 @@ impl crate::game::ClientGame<'_> {
         );
         let p = area.local_point([t.location.x as f32, t.location.y as f32], b.scale);
         let hub_before = self.client.mobile.ui.hub_state();
-        if !self.client.mobile.ui.owns_relative(t.id)
+        if (self.pad_in_menu() || self.client.mobile.ui.floating_menu)
+            && !self.client.mobile.ui.owns_relative(t.id)
             && !self.client.mobile.ui.owns_gesture(t.id)
             && let Some(menu_act) = self.client.mobile.ui.floating_menu_touch(
                 &mut b,
@@ -2106,9 +2108,6 @@ impl crate::game::ClientGame<'_> {
                         self.client.settings.touch = self.client.mobile.controls.settings.clone();
                         self.client.mobile.controls.settings.save()?;
                         self.android_sync_pointer();
-                    }
-                    Action::More => {
-                        self.client.mobile.ui.expanded = !self.client.mobile.ui.expanded
                     }
                     Action::Keyboard => {
                         if mobile_platform::active() {
@@ -2773,7 +2772,7 @@ mod menu_button_drag_tests {
 }
 
 /// Logs the hub's layout inputs where it is drawn (`side` "draw") and where a touch is tested
-/// against it ("hit") when they change: the "H" and "..." buttons were drawn and hit apart on a
+/// against it ("hit") when they change: the V+ hub button was drawn and hit apart on a
 /// phone with a camera cutout after sync 7, with no cause found in the code. Each side logs once
 /// per change, so the log shows what differs between the two.
 fn note_hub_layout(side: &'static str, scale: f32, insets: [f32; 4], width: f32, offset: f32) {

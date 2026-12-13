@@ -559,6 +559,11 @@ impl crate::game::ClientGame<'_> {
     /// the head, and the button that changes skin and name under the feet.
     pub(in crate::game) fn draw_title_player(&mut self, batch: &mut HudBatch) {
         self.client.own_skin.title_visible = false;
+        // The launcher owns account, skin and cape selection on Android. Do not draw a second
+        // placeholder player or a competing Customize button on the game title screen.
+        if cfg!(target_os = "android") {
+            return;
+        }
         if !self.title_main() {
             return;
         }

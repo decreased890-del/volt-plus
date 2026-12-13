@@ -104,6 +104,7 @@ pub fn set_ui_scale_percent(percent: u32) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
     SunriseLogo,
+    VoltPlus,
     ChevronDown,
     Play,
     Mods,
@@ -190,6 +191,18 @@ struct Cache {
 thread_local! {
     static CACHE: RefCell<Option<Cache>> = const { RefCell::new(None) };
 }
+
+fn volt_plus_rgba() -> &'static (u32, u32, Vec<u8>) {
+    static IMAGE: std::sync::OnceLock<(u32, u32, Vec<u8>)> = std::sync::OnceLock::new();
+    IMAGE.get_or_init(|| {
+        let image = image::load_from_memory(include_bytes!("../assets/voltplus/v-plus-mark.png"))
+            .expect("bundled Volt Plus V+ mark")
+            .into_rgba8();
+        let (width, height) = image.dimensions();
+        (width, height, image.into_raw())
+    })
+}
+
 /// Reloaded atlases can occupy the same address with empty run-time slots.
 pub fn reset_atlas() {
     crate::ui_theme::reset_atlas();
@@ -241,6 +254,13 @@ fn icon_hit(icon: Icon, u: f32, v: f32) -> bool {
             let right_bar = seg_dist(u, v, 0.78, 0.16, 0.78, 0.84) <= 0.095;
             let bridge = seg_dist(u, v, 0.22, 0.56, 0.78, 0.42) <= 0.088;
             left_bar || right_bar || bridge
+        }
+        Icon::VoltPlus => {
+            let v_left = seg_dist(u, v, 0.18, 0.14, 0.46, 0.82) <= 0.105;
+            let v_right = seg_dist(u, v, 0.46, 0.82, 0.77, 0.14) <= 0.105;
+            let plus_h = seg_dist(u, v, 0.70, 0.68, 0.98, 0.68) <= 0.065;
+            let plus_v = seg_dist(u, v, 0.84, 0.54, 0.84, 0.82) <= 0.065;
+            v_left || v_right || plus_h || plus_v
         }
         Icon::ChevronDown => {
             seg_dist(u, v, 0.24, 0.38, 0.50, 0.64) <= 0.075
@@ -1133,6 +1153,13 @@ impl<'a> Ui<'a> {
         } else {
             size
         }
+    }
+
+    /// Draw Volt Plus's supplied V+ mark, preserving the artwork rather than approximating it
+    /// with a system glyph. The small image is decoded once and cached in the UI atlas.
+    pub fn volt_plus_logo(&mut self, x: f32, y: f32, size: f32) {
+        let (w, h, rgba) = volt_plus_rgba();
+        let _ = self.image("volt-plus-vplus-mark", *w, *h, rgba, x, y, size, size);
     }
 
     /// Draw a cached RGBA project icon (`w x h`) into `(x, y, dw, dh)` dp.

@@ -199,7 +199,7 @@ impl Title {
                 let mut buttons = self.main_buttons(w, h);
                 // Starling's account, where the game signs in itself: in the top left corner,
                 // clear of the logo, so vanilla's buttons stay as they are.
-                if crate::accounts::in_game() {
+                if crate::accounts::in_game() && !cfg!(target_os = "android") {
                     buttons.push(b(4.0, 4.0, 120.0, &account::main_label(), true, 80));
                 }
                 buttons
