@@ -247,6 +247,9 @@ class AndroidRustBundleTests(unittest.TestCase):
         self.assertIn("com.android.library", runtime_gradle)
         self.assertIn("implementation project(':starling-runtime')", app_gradle)
         self.assertIn("include ':starling-runtime'", settings)
+        generated_colors = (ROOT / "packaging/android/starling-runtime/res/values/starling-colors.xml").read_text(encoding="utf-8")
+        for color in ("starling_page", "starling_rule", "starling_ink", "starling_ink_soft", "starling_accent", "starling_on_accent"):
+            self.assertIn(f'name="{color}"', generated_colors)
         self.assertTrue(check_public_tree.prohibited("packaging/android/java/dev/horizon/android/OtherActivity.java"))
 
         pages = (ROOT / "crates/horizon-client/src/android/launcher_pages.rs").read_text(encoding="utf-8")
