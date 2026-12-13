@@ -73,9 +73,6 @@ import javax.crypto.spec.GCMParameterSpec;
  * mouse's capture and the controllers' makers and motors.
  */
 public class StarlingActivity extends NativeActivity {
-    /** Game directory selected by the Volt Plus launcher for this profile. */
-    public static final String EXTRA_GAME_FOLDER = "dev.horizon.android.GAME_FOLDER";
-
     private DisplayPreferences displayPreferences;
     private static final int PICK_FILE = 1;
     /** Horizon Android's folder picked: its worlds and packs come over (SunriseImport). */
@@ -179,12 +176,6 @@ public class StarlingActivity extends NativeActivity {
                 : null;
     }
 
-    /** The game folder selected for this launch, else Starling's normal shared folder. */
-    private String gameFolder() {
-        String selected = getIntent().getStringExtra(EXTRA_GAME_FOLDER);
-        return selected != null && !selected.isEmpty() ? selected : sharedFolder(this);
-    }
-
     public void openDiagnostics() {
         runOnUiThread(new Runnable() {
             @Override public void run() { startActivity(new Intent(StarlingActivity.this, DiagnosticsActivity.class)); }
@@ -212,7 +203,7 @@ public class StarlingActivity extends NativeActivity {
         StartupRecovery.begin(this);
         loadGame();
         // Before super.onCreate starts the game's thread, which reads it first thing.
-        onStorage(gameFolder());
+        onStorage(sharedFolder(this));
         super.onCreate(savedInstanceState);
         displayPreferences = new DisplayPreferences(this);
         // Made here, on the UI thread: the game reads and writes it from its own.
@@ -871,7 +862,7 @@ public class StarlingActivity extends NativeActivity {
      */
     public boolean openFolder(String path) {
         File target = new File(path);
-        String id = GameFolder.choose(getFilesDir(), gameFolder()).idOf(target);
+        String id = GameFolder.choose(getFilesDir(), sharedFolder(this)).idOf(target);
         if (id != null
                 && viewFolder(DocumentsContract.buildDocumentUri(getPackageName() + ".documents", id))) {
             return true;

@@ -30,6 +30,7 @@ on:
         type: choice
         options: [fast, dev]
         default: fast
+
 permissions:
   contents: read
   actions: read

@@ -161,24 +161,42 @@ impl OptionsUi {
                     tr("options.online"),
                     Act::Push(Page::Online),
                 ));
-                let mut entries = vec![
+                let entries = [
                     // Everywhere for the layers and Main Hand; `skin_page` adds the name and skin.
                     ("options.skinCustomisation", Some(Page::Skin)),
                     ("options.sounds", Some(Page::Sound)),
+                    // OptionsScreen's Video Settings button: VideoSettingsScreen. Sunrise's
+                    // graphics settings are on Sunrise Settings.
+                    ("options.video", Some(Page::Video)),
                     ("options.controls", Some(Page::Controls)),
                     ("options.language", Some(Page::Language)),
                     ("options.chat", Some(Page::Chat)),
                     ("options.resourcepack", Some(Page::Packs)),
                     ("options.accessibility", Some(Page::Accessibility)),
+                    // Vanilla's Telemetry Data and Credits slots: Sunrise's
+                    // settings and its mods, as a mod adds its button here.
+                    // Credits & Attribution (WinScreen's credits) follows them.
+                    ("sunrise.pages.open.sunrise_settings", Some(Page::Sunrise)),
+                    // Starling's Mods page (`open_at`).
+                    ("sunrise.pages.open.mods", Some(Page::NativeGame)),
+                    ("options.credits_and_attribution", Some(Page::Credits)),
                 ];
-                if sunrise_extras() {
-                    entries.extend([
-                        ("sunrise.pages.open.sunrise_settings", Some(Page::Sunrise)),
-                        ("sunrise.pages.open.mods", Some(Page::NativeGame)),
-                    ]);
+                // sunrise-extras: without it, vanilla's last row instead of Sunrise Settings and
+                // Mods: Telemetry Data (greyed: nothing is sent) and Credits & Attribution.
+                let plain;
+                let entries: &[_] = if sunrise_extras() {
+                    &entries
                 } else {
-                    entries.push(("options.telemetry", None));
-                }
+                    plain = [
+                        &entries[..entries.len() - 3],
+                        &[
+                            ("options.telemetry", None),
+                            ("options.credits_and_attribution", Some(Page::Credits)),
+                        ],
+                    ]
+                    .concat();
+                    &plain
+                };
                 let entries = with_diagnostics(entries);
                 let rows = entries.len().div_ceil(2) as f32;
                 let gy = (61.0 + 30.0f32).min(h - 33.0 - rows * 24.0);
