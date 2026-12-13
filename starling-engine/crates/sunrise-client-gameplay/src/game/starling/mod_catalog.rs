@@ -31,8 +31,12 @@ const MARGIN: f32 = 16.0;
 /// What's above and below the list.
 const HEAD_H: f32 = 158.0;
 const FOOT_H: f32 = 78.0;
-/// A row and the gap under it: three and a half rows show on a phone.
-const ROW_H: f32 = 132.0;
+/// The mockup's category rail, scaled down on narrow windows.
+fn sidebar_width(w: f32) -> f32 {
+    (w * 0.22).clamp(170.0, 260.0)
+}
+/// A row and the gap under it.
+const ROW_H: f32 = 116.0;
 const ROW_GAP: f32 = 12.0;
 /// A row's button.
 const ROW_BUTTON_W: f32 = 190.0;
@@ -187,7 +191,8 @@ fn plate(ui: &mut Ui<'_>, rect: [f32; 4], text: &str, lit: bool) {
     } else {
         (color::raised(), color::text())
     };
-    ui.rounded(rect[0], rect[1], rect[2], rect[3], 10.0, fill);
+    ui.fill(rect[0], rect[1], rect[2], rect[3], fill);
+    ui.border(rect[0], rect[1], rect[2], rect[3], 0.0, color::hex(0x161b24, 255));
     label(ui, rect, ink, text);
 }
 
@@ -351,7 +356,8 @@ fn draw_list(
     drawn: &mut Vec<([f32; 4], Act)>,
 ) {
     let (top, bottom) = (HEAD_H, ui.h - FOOT_H);
-    let row_w = edge - MARGIN;
+    let left = sidebar_width(ui.w) + MARGIN;
+    let row_w = edge - left;
     let text_w = row_w - ROW_BUTTON_W - 44.0;
     let rows = shared.feed.rows();
     let scrolled = card.list.offset;
@@ -359,8 +365,8 @@ fn draw_list(
         let project = &rows[i];
         let y = top + i as f32 * ROW_H - scrolled;
         let row = ROW_H - ROW_GAP;
-        ui.fill(MARGIN, y, row_w, row, color::hex(0x39465c, 225));
-        ui.border(MARGIN, y, row_w, row, 0.0, color::hex(0x141820, 255));
+        ui.fill(left, y, row_w, row, color::hex(0x39465c, 225));
+        ui.border(left, y, row_w, row, 0.0, color::hex(0x141820, 255));
         let title = if starling_catalog::is_native_mod(project) {
             format!("{} (native mod)", project.title)
         } else {
@@ -370,7 +376,7 @@ fn draw_list(
         ui.text(
             Face::Semibold,
             TITLE_TEXT,
-            MARGIN + 14.0,
+            left + 14.0,
             y + 8.0,
             color::text(),
             &title,
@@ -381,7 +387,7 @@ fn draw_list(
             ui.text(
                 Face::Regular,
                 BODY_TEXT,
-                MARGIN + 14.0,
+                left + 14.0,
                 line_y,
                 color::MUTED,
                 &line,
@@ -389,7 +395,7 @@ fn draw_list(
             line_y += BODY_LINE;
         }
         let rect = [
-            MARGIN + row_w - ROW_BUTTON_W - 16.0,
+            left + row_w - ROW_BUTTON_W - 16.0,
             y + (row - ROW_BUTTON_H) / 2.0,
             ROW_BUTTON_W,
             ROW_BUTTON_H,
@@ -440,12 +446,12 @@ fn draw_list(
     let lines = fitted_lines(ui, Face::Regular, BODY_TEXT, text_w, 2, &line);
     let mut line_y = y + (END_H - lines.len() as f32 * BODY_LINE) / 2.0;
     for line in lines {
-        ui.text(Face::Regular, BODY_TEXT, MARGIN + 14.0, line_y, ink, &line);
+        ui.text(Face::Regular, BODY_TEXT, left + 14.0, line_y, ink, &line);
         line_y += BODY_LINE;
     }
     if matches!(shared.feed.tail(), Tail::Failed(_)) {
         let rect = [
-            MARGIN + row_w - ROW_BUTTON_W - 16.0,
+            left + row_w - ROW_BUTTON_W - 16.0,
             y + (END_H - ROW_BUTTON_H) / 2.0,
             ROW_BUTTON_W,
             ROW_BUTTON_H,
@@ -471,28 +477,27 @@ fn draw_head(ui: &mut Ui<'_>, card: &Catalog, edge: f32, drawn: &mut Vec<([f32; 
     button(
         ui,
         [edge - 130.0, 8.0, 130.0, 62.0],
-        "Close",
+        "Back",
         false,
         Act::Close,
         drawn,
     );
 
-    const SHELF_Y: f32 = 78.0;
-    const SHELF_H: f32 = 72.0;
-    let mut x = MARGIN;
-    for (shelf, name) in SHELVES {
-        let width = ui.measure(Face::Semibold, BUTTON_TEXT, name) + 44.0;
+    let rail = sidebar_width(ui.w);
+    ui.fill(0.0, 72.0, rail, ui.h - 72.0, color::hex(0x303c50, 215));
+    ui.fill(rail, 72.0, 2.0, ui.h - 72.0, color::hex(0x9aadc9, 210));
+    for (i, (shelf, name)) in SHELVES.into_iter().enumerate() {
         button(
             ui,
-            [x, SHELF_Y, width, SHELF_H],
+            [MARGIN, 164.0 + i as f32 * 78.0, rail - MARGIN * 2.0, 68.0],
             name,
             card.shelf == shelf,
             Act::Shelf(shelf),
             drawn,
         );
-        x += width + 8.0;
     }
-    let search = [x + 4.0, SHELF_Y, (edge - x - 4.0).max(120.0), SHELF_H];
+    let search_x = rail + MARGIN;
+    let search = [search_x, 78.0, (edge - search_x).max(120.0), 64.0];
     ui.fill(
         search[0],
         search[1],
@@ -1052,11 +1057,11 @@ impl crate::game::ClientGame<'_> {
         let (w, h) = (ui.w, ui.h);
         let edge = w - MARGIN - if card.typing { w * NAV_BAR_SHARE } else { 0.0 };
         let mut drawn = Vec::new();
-        ui.fill(0.0, 0.0, w, h, color::bg());
+        ui.fill(0.0, 0.0, w, h, color::hex(0x303c50, 190));
         draw_list(&mut ui, card, &shared, edge, &mut drawn);
         // The rows go under these two.
-        ui.fill(0.0, 0.0, w, HEAD_H, color::bg());
-        ui.fill(0.0, h - FOOT_H, w, FOOT_H, color::bg());
+        ui.fill(0.0, 0.0, w, HEAD_H, color::hex(0x303c50, 235));
+        ui.fill(0.0, h - FOOT_H, w, FOOT_H, color::hex(0x303c50, 235));
         draw_head(&mut ui, card, edge, &mut drawn);
         draw_foot(&mut ui, card, &shared, edge, &mut drawn);
         if let Some(project) = &card.removing {
@@ -1081,7 +1086,8 @@ impl crate::game::ClientGame<'_> {
         let card = &mut self.client.catalog;
         let tapped = match touch.phase {
             TouchPhase::Started => {
-                let on_list = at[1] >= HEAD_H && at[1] < bottom;
+                let on_list = at[0] > sidebar_width(w as f32 / d)
+                    && at[1] >= HEAD_H && at[1] < bottom;
                 card.list.press(touch.id, at, on_list);
                 None
             }

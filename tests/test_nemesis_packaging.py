@@ -41,6 +41,13 @@ class NemesisPackagingTests(unittest.TestCase):
         self.assertNotIn('Page::Credits', main)
         self.assertIn('sunrise.pages.open.sunrise_settings', main)
 
+    def test_browse_has_category_rail_and_no_gameplay_scroll_target(self):
+        source = (ENGINE / 'sunrise-client-gameplay/src/game/starling/mod_catalog.rs').read_text()
+        self.assertIn('fn sidebar_width(w: f32)', source)
+        self.assertIn('let left = sidebar_width(ui.w) + MARGIN', source)
+        self.assertIn('at[0] > sidebar_width(w as f32 / d)', source)
+        self.assertIn('Act::Shelf(shelf)', source)
+
     def test_visible_names_and_browse_translation(self):
         lang = json.loads((ENGINE / 'sunrise-client/assets/sunrise/lang/en_us.json').read_text())
         self.assertEqual(lang['Catalog'], 'Browse')
