@@ -271,6 +271,26 @@ class AndroidRustBundleTests(unittest.TestCase):
         launcher = (ROOT / "crates/horizon-client/src/android/launcher.rs").read_text(encoding="utf-8")
         self.assertIn("crate::rust_handoff::launch(&handoff)?;", launcher)
 
+    def test_play_prepares_then_automatically_continues_to_game(self) -> None:
+        launcher = (ROOT / "crates/horizon-client/src/android/launcher.rs").read_text()
+        play = launcher[launcher.index('    fn action(&mut self'):]
+        install = play[:play.index('crate::rust_handoff::install_controlled(')]
+        self.assertIn('if !crate::rust_handoff::resources_ready(&self.home)', install)
+        self.assertIn('self.auto_launch_after_install = true;', install)
+        completion = launcher[launcher.index('if let Some(result) = self.worker.as_ref()'):]
+        self.assertIn('self.auto_launch_after_install = false;', completion)
+        self.assertIn('if self.auto_launch_after_install', completion)
+        self.assertIn('self.action(events)', completion)
+
+    def test_handoff_targets_game_activity_and_direct_play_markers(self) -> None:
+        java = (ROOT / 'packaging/android/java/dev/horizon/android/HorizonActivity.java').read_text()
+        handoff = (ROOT / 'crates/horizon-client/src/android/rust_handoff.rs').read_text()
+        self.assertIn('io.github.juanluci.starling.GameActivity.class', java)
+        self.assertNotIn('io.github.juanluci.starling.LauncherActivity.class', java)
+        self.assertIn('std::fs::remove_file(private_home.join(OPEN_MARKER))', handoff)
+        self.assertIn('std::fs::write(private_home.join(PLAY_MARKER)', handoff)
+        self.assertIn('obj.insert("open_directly".into(), serde_json::json!(true))', handoff)
+
     def test_android_rust_game_uses_the_launcher_game_directory(self) -> None:
         catalog = (ROOT / "crates/horizon-client/src/android/catalog.rs").read_text(encoding="utf-8")
         handoff = (ROOT / "crates/horizon-client/src/android/rust_handoff.rs").read_text(encoding="utf-8")

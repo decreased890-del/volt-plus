@@ -1621,6 +1621,9 @@ impl Launcher {
                     let cancelled = self.install_cancelled.clone();
                     let (sender, receiver) = mpsc::channel();
                     self.worker = Some(receiver);
+                    // Play initiated preparation: continue the same request once the
+                    // required game files are ready, without a second tap.
+                    self.auto_launch_after_install = true;
                     std::thread::spawn(move || {
                         let result = crate::rust_handoff::install_controlled(
                             &home,
