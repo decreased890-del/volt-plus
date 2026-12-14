@@ -46,6 +46,41 @@ pub fn rust_account_key(volt_key: &str) -> String {
     }
 }
 
+/// Keep both names of the active MCPE/GoyControl layout consistent, without clobbering
+/// a newer in-game edit with a stale launcher snapshot. Preset directories are already shared.
+pub fn sync_control_settings(home: &Path) -> Result<(), String> {
+    let launcher = home.join("horizon-touch.json");
+    let game = home.join("sunrise-touch.json");
+    let read = |path: &Path| -> Option<(Vec<u8>, std::time::SystemTime)> {
+        let meta = std::fs::metadata(path).ok()?;
+        if !meta.is_file() || meta.len() > 2 * 1024 * 1024 { return None; }
+        let bytes = std::fs::read(path).ok()?;
+        let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        if !value.is_object() || value.get("control_style").is_none() { return None; }
+        Some((bytes, meta.modified().ok()?))
+    };
+    let (source, target) = match (read(&launcher), read(&game)) {
+        (Some((left, lt)), Some((right, rt))) if left != right => {
+            if rt > lt { (right, launcher) } else { (left, game) }
+        }
+        (Some((left, _)), None) => (left, game),
+        (None, Some((right, _))) => (right, launcher),
+        _ => return Ok(()),
+    };
+    // Both engines have some private UI preferences. Keep unknown top-level fields
+    // on the receiving side instead of erasing them when the other engine saves.
+    let mut merged: serde_json::Value = serde_json::from_slice(&source).map_err(|e| e.to_string())?;
+    if let (Some(incoming), Some((previous, _))) = (merged.as_object_mut(), read(&target)) {
+        if let Ok(serde_json::Value::Object(previous)) = serde_json::from_slice(&previous) {
+            for (key, value) in previous { incoming.entry(key).or_insert(value); }
+        }
+    }
+    let source = serde_json::to_vec_pretty(&merged).map_err(|e| e.to_string())?;
+    let part = target.with_extension("handoff.partial");
+    std::fs::write(&part, source).map_err(|e| e.to_string())?;
+    std::fs::rename(part, target).map_err(|e| e.to_string())
+}
+
 /// Synchronizes Volt Plus's `horizon-*` settings, touch controls, and mod lists in `dir` to
 /// the `sunrise-*` filenames read by the bundled `rust` engine so edits in Volt Plus always
 /// take effect immediately on the next launch.
@@ -61,7 +96,7 @@ fn sync_horizon_files_to_rust(dir: &Path) {
         else {
             continue;
         };
-        if rest.contains(".before-") || rest.contains(".test-") || rest == "-launcher.json" {
+        if rest.contains(".before-") || rest.contains(".test-") || matches!(rest, "-launcher.json" | "-touch.json") {
             continue;
         }
         let from = entry.path();
@@ -87,15 +122,16 @@ fn sync_horizon_files_to_rust(dir: &Path) {
 /// Synchronizes Volt Plus's prepared `horizon-appearance.json` and local wardrobe into `rust`'s
 /// per-profile `sunrise-skins.json`, `skins/`, and `game-wardrobe/` directories so both local
 /// skins/capes and cloud appearances render on the title screen and in worlds.
-fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &str) {
+fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &str) -> Result<(), String> {
     let appearance_path = game_home.join("horizon-appearance.json");
-    let Ok(bytes) = std::fs::read(&appearance_path) else {
-        return;
+    let bytes = match std::fs::read(&appearance_path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("Could not read launcher appearance: {error}")),
     };
     let _ = std::fs::copy(&appearance_path, game_home.join("sunrise-appearance.json"));
-    let Ok(desc) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-        return;
-    };
+    let desc: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("Could not read launcher appearance: {e}"))?;
     let slim = desc.get("slim").and_then(|v| v.as_bool()).unwrap_or(false);
     let hide_cape = desc
         .get("hide_cape")
@@ -260,19 +296,22 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
     });
     all.insert(profile_key.to_owned(), entry_obj.clone());
     all.insert(String::new(), entry_obj);
-    if let Ok(text) = serde_json::to_string_pretty(&all) {
-        let _ = std::fs::write(&profiles_path, format!("{text}\n"));
-        let _ = std::fs::write(private_home.join("sunrise-skins.json"), format!("{text}\n"));
+    let text = serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?;
+    for target in [profiles_path, private_home.join("sunrise-skins.json")] {
+        let part = target.with_extension("appearance.partial");
+        std::fs::write(&part, &text).map_err(|e| e.to_string())?;
+        std::fs::rename(part, target).map_err(|e| e.to_string())?;
     }
+    Ok(())
 }
 
 /// Synchronizes Volt Plus's active account / offline selection into `files/accounts/accounts.json`
 /// (and seals the active online account's secrets via Android Keystore) so `rust`'s in-game
 /// profile metadata, skin/cape cloud state, and background token renewal match Volt Plus.
-fn sync_accounts_to_rust(private_home: &Path, offline_name: &str) -> String {
+fn sync_accounts_to_rust(private_home: &Path, offline_name: &str) -> Result<String, String> {
     let accounts = crate::account::Accounts::load();
     let rust_dir = private_home.join("accounts");
-    let _ = std::fs::create_dir_all(&rust_dir);
+    std::fs::create_dir_all(&rust_dir).map_err(|e| e.to_string())?;
 
     let sanitized_offline = {
         let trimmed = offline_name.trim();
@@ -327,10 +366,8 @@ fn sync_accounts_to_rust(private_home: &Path, offline_name: &str) -> String {
                 "offline_selected": serde_json::Value::Null,
             })
         };
-        if let Ok(text) = serde_json::to_string_pretty(&rust_accounts) {
-            let _ = std::fs::write(rust_dir.join("accounts.json"), format!("{text}\n"));
-        }
-        return r_key;
+        write_account_metadata(&rust_dir, &rust_accounts)?;
+        return Ok(r_key);
     }
 
     let rust_accounts = serde_json::json!({
@@ -339,10 +376,15 @@ fn sync_accounts_to_rust(private_home: &Path, offline_name: &str) -> String {
         "offline": [sanitized_offline],
         "offline_selected": sanitized_offline,
     });
-    if let Ok(text) = serde_json::to_string_pretty(&rust_accounts) {
-        let _ = std::fs::write(rust_dir.join("accounts.json"), format!("{text}\n"));
-    }
-    format!("offline:{sanitized_offline}")
+    write_account_metadata(&rust_dir, &rust_accounts)?;
+    Ok(format!("offline:{sanitized_offline}"))
+}
+
+fn write_account_metadata(dir: &Path, value: &serde_json::Value) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
+    let part = dir.join("accounts.handoff.partial");
+    std::fs::write(&part, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(part, dir.join("accounts.json")).map_err(|e| e.to_string())
 }
 
 /// Ensures `android-launcher.json` in `storage_root` has `"onboarding": "complete"` and
@@ -437,15 +479,16 @@ pub fn launch(handoff: &RustHandoff) -> Result<(), String> {
         &handoff.offline_name,
     )?;
 
+    sync_control_settings(&handoff.game_home)?;
     sync_horizon_files_to_rust(&handoff.private_home);
     sync_horizon_files_to_rust(&handoff.game_home);
 
-    let profile_key = sync_accounts_to_rust(&handoff.private_home, &handoff.offline_name);
-    sync_appearance_to_rust(&handoff.private_home, &handoff.game_home, &profile_key);
+    let profile_key = sync_accounts_to_rust(&handoff.private_home, &handoff.offline_name)?;
+    sync_appearance_to_rust(&handoff.private_home, &handoff.game_home, &profile_key)?;
 
     write_rust_args(handoff)?;
 
-    if !crate::platform::launch_rust(&handoff.private_home) {
+    if !crate::platform::launch_rust(&handoff.private_home, &handoff.game_home) {
         return Err("Android could not launch rust. Try tapping Play again.".into());
     }
     Ok(())

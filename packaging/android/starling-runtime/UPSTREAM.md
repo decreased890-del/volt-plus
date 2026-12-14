@@ -29,3 +29,13 @@ a distinct game build ID. Launcher, accounts and player data remain untouched.
 
 The legacy `starling-engine/` source snapshot is not built or bundled. It is not
 the game library distributed in the APK.
+
+Follow-up host integration: the launcher passes its bootstrap storage root and
+actual player/profile directory separately. An atomically written private
+`.volt-player-folder` marker makes the system DocumentsProvider and in-game Open
+Folder resolve the same player directory without a cross-process preference
+cache or the stock folder-migration heuristic. No worlds are moved or deleted.
+Player document roots retain the restricted player-file allowlist, including
+controls and skin selections; accounts, sessions and bootstrap resources are
+not exposed. GameFolder.java, GameFolderProvider.java and StarlingActivity.java
+therefore have these reviewed integration differences from stock v0.9.1.

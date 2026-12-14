@@ -34,3 +34,21 @@ human-viewable equivalent. Raw RGBA avoids adding a decode path at runtime.
 Controls and Browse page layout adaptation, directory changes and verified
 account/control interoperability are separate unfinished work; changing the
 hub title/icon alone does not implement those layouts.
+
+## Follow-up implementation
+
+Controls now opts into resource-pack pixel fonts, squared slate panels and
+On/Off buttons, with a left navigation rail, bottom-left Done, scrollable live
+settings and a contextual help footer. Browse uses the same pixel typography
+and slate geometry, left shelf/search navigation, a real project list and
+existing install/update/remove/status actions. No mock catalog listings ship.
+Only these page instances opt into the added `minecraft` UI flag; gameplay HUD
+and layout-editor rendering retain the upstream defaults.
+
+Four key slots from launcher-converted imported presets now survive GoyControl
+load, press/swipe and release. Keyboard/menu action aliases are recognized.
+MCPE retains its single-binding rule. This is not full emulation of arbitrary
+Java launchers: drawer/layer scripting, text macros and every foreign layout
+feature are not implemented by Starling's native touch runtime. Do not call it
+100% compatible. Import conversion remains in Volt's existing launcher; this
+patch does not add a Java overlay runtime to the game.

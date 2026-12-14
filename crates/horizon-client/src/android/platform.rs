@@ -801,15 +801,17 @@ pub fn apply_high_refresh_rate(preferred_hz: u16) {
 
 /// Launches the bundled `rust` NativeActivity (`io.github.juanluci.starling.GameActivity`) in
 /// process `:rust`, passing the storage folder prepared by Volt Plus.
-pub fn launch_rust(storage_folder: &std::path::Path) -> bool {
+pub fn launch_rust(storage_folder: &std::path::Path, player_folder: &std::path::Path) -> bool {
     let folder_str = storage_folder.to_string_lossy().into_owned();
+    let player_str = player_folder.to_string_lossy().into_owned();
     with_context(|env, activity| {
         let j_folder = JObject::from(env.new_string(&folder_str)?);
+        let j_player = JObject::from(env.new_string(&player_str)?);
         env.call_method(
             activity,
             "launchRust",
-            "(Ljava/lang/String;)Z",
-            &[JValue::Object(&j_folder)],
+            "(Ljava/lang/String;Ljava/lang/String;)Z",
+            &[JValue::Object(&j_folder), JValue::Object(&j_player)],
         )?
         .z()
     })

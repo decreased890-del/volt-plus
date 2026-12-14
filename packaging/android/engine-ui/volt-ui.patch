@@ -1,6 +1,66 @@
 --- a/crates/sunrise-client/src/ui_theme.rs
 +++ b/crates/sunrise-client/src/ui_theme.rs
-@@ -735,7 +735,7 @@
+@@ -388,6 +388,8 @@
+ /// launcher's logical pixels, scaled so the screen reads like the launcher's
+ /// 1040x700 window at any size.
+ pub struct Ui<'a> {
++    /// Minecraft settings styling, scoped to this page instance.
++    pub minecraft: bool,
+     pub atlas: &'a HudAtlas,
+     pub batch: &'a mut HudBatch,
+     /// The screen in dp.
+@@ -406,6 +408,7 @@
+         let (pw, ph) = (batch.width * scale, batch.height * scale);
+         let density = (pw / 1040.0).min(ph / 700.0).clamp(1.0, 4.0);
+         Self {
++            minecraft: false,
+             atlas,
+             w: pw / density,
+             h: ph / density,
+@@ -489,6 +492,10 @@
+     }
+     /// A filled rectangle with rounded corners.
+     pub fn rounded(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: u32) {
++        if self.minecraft {
++            self.fill(x, y, w, h, color);
++            return;
++        }
+         if color >> 24 == 0 {
+             return;
+         }
+@@ -637,6 +644,9 @@
+     }
+     /// The advance of `text` in dp.
+     pub fn measure(&self, face: Face, size: f32, text: &str) -> f32 {
++        if self.minecraft {
++            return text.chars().map(|ch| self.atlas.font.glyph(ch).advance).sum::<f32>() * size / 9.0;
++        }
+         let px = (size * self.density * 4.0).round() / 4.0;
+         Self::layout(
+             self.atlas,
+@@ -662,6 +672,21 @@
+         color: u32,
+         text: &str,
+     ) -> f32 {
++        if self.minecraft {
++            let k = size * self.density / 9.0;
++            let mut pen = self.px_x(x);
++            let top = self.px_y(y) + (line - size) * self.density / 2.0;
++            for ch in text.chars() {
++                let g = self.atlas.font.glyph(ch);
++                if let Some(rect) = g.rect {
++                    let (gx, gy) = (pen + g.left * k, top + g.top * k);
++                    let (gw, gh) = ((g.right - g.left) * k, (g.bottom - g.top) * k);
++                    self.batch.rect_uv(gx / self.scale, gy / self.scale, gw / self.scale, gh / self.scale, rect, color);
++                }
++                pen += g.advance * k;
++            }
++            return self.measure(face, size, text);
++        }
+         let px = (size * self.density * 4.0).round() / 4.0;
+         let (x0, y0) = (self.px_x(x), self.px_y(y));
+         let draw_line = if color >> 24 != 0 { Some(line) } else { None };
+@@ -735,7 +760,7 @@
      let top = (ui.h - block) / 2.0;
      // Starling's name on its own app (Android), Sunrise's everywhere else.
      let (name, tagline) = if cfg!(target_os = "android") {
@@ -9,7 +69,7 @@
      } else {
          ("Sunrise", "Rust based minecraft client")
      };
-@@ -754,7 +754,7 @@
+@@ -754,7 +779,7 @@
  /// The console's last lines at the bottom left, over any loading screen: long
  /// lines wrap word-wise, the block grows upwards.
  pub fn draw_boot_log(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
@@ -20,20 +80,118 @@
      let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
 --- a/crates/sunrise-client/src/android_control_theme.rs
 +++ b/crates/sunrise-client/src/android_control_theme.rs
-@@ -1049,6 +1049,12 @@
-         if color >> 24 == 0 || size <= 0.0 {
+@@ -756,6 +756,8 @@
+ /// launcher's logical pixels, scaled so the screen reads like the launcher's
+ /// 1040x700 window at any size.
+ pub struct Ui<'a> {
++    /// Minecraft settings styling, scoped to this page instance.
++    pub minecraft: bool,
+     pub atlas: &'a HudAtlas,
+     pub batch: &'a mut HudBatch,
+     /// The screen in dp.
+@@ -775,6 +777,7 @@
+         let (pw, ph) = (batch.width * scale, batch.height * scale);
+         let density = (pw / 1040.0).min(ph / 700.0).clamp(1.0, 4.0);
+         Self {
++            minecraft: false,
+             atlas,
+             w: pw / density,
+             h: ph / density,
+@@ -833,6 +836,15 @@
+     }
+ 
+     pub fn fit_text(&self, face: Face, size: f32, text: &str, width: f32) -> String {
++        if self.minecraft {
++            let mut out = String::new();
++            for ch in text.chars() {
++                let mut next = out.clone(); next.push(ch);
++                if self.measure(face, size, &next) > width { break; }
++                out = next;
++            }
++            return out;
++        }
+         if text.is_empty() || width <= 0.0 {
+             return String::new();
+         }
+@@ -864,6 +876,7 @@
+     pub fn finish(self) {
+         let pending = with_cache(self.atlas, |c| std::mem::take(&mut c.pending));
+         self.batch.patches.extend(pending);
++        self.batch.patches.extend(self.atlas.font.take_patches());
+     }
+ 
+     /// Set or clear a scissor clip rectangle `[x, y, w, h]` in dp coordinates.
+@@ -998,6 +1011,10 @@
+     }
+     /// A filled rectangle with rounded corners.
+     pub fn rounded(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: u32) {
++        if self.minecraft {
++            self.fill(x, y, w, h, color);
++            return;
++        }
+         if color >> 24 == 0 {
              return;
          }
+@@ -1047,6 +1064,12 @@
+     /// Draw a supersampled vector icon in `size x size` dp.
+     pub fn icon(&mut self, icon: Icon, x: f32, y: f32, size: f32, color: u32) {
+         if color >> 24 == 0 || size <= 0.0 {
++            return;
++        }
 +        if matches!(icon, Icon::SunriseLogo) {
 +            // Downsampled from the user's supplied V+ artwork, not a substitute glyph.
 +            self.image("volt/mark", 96, 96,
 +                include_bytes!("../assets/volt/volt-mark.rgba"), x, y, size, size);
+             return;
+         }
+         let (x0, y0) = (self.px_x(x), self.px_y(y));
+@@ -1078,6 +1101,13 @@
+     }
+ 
+     pub fn m3_switch(&mut self, x: f32, y: f32, on: bool) {
++        if self.minecraft {
++            self.fill(x, y, 52.0, 28.0, 0xff17191f);
++            self.fill(x + 1.0, y + 1.0, 50.0, 26.0, 0xff737780);
++            self.centered_fit(Face::Regular, 10.0, [x, y, 52.0, 28.0], 0xffffffff,
++                if on { "On" } else { "Off" });
 +            return;
 +        }
+         let theme = active_theme();
+         let track_w = 52.0;
+         let track_h = 28.0;
+@@ -1337,6 +1367,9 @@
+     // ---- text ----
+     /// The advance of `text` in dp.
+     pub fn measure(&self, face: Face, size: f32, text: &str) -> f32 {
++        if self.minecraft {
++            return text.chars().map(|ch| self.atlas.font.glyph(ch).advance).sum::<f32>() * size / 9.0;
++        }
+         let px = (size * self.density * 4.0).round() / 4.0;
+         with_cache(self.atlas, |c| {
+             let font = c.fonts.face(face);
+@@ -1367,6 +1400,21 @@
+         color: u32,
+         text: &str,
+     ) -> f32 {
++        if self.minecraft {
++            let k = size * self.density / 9.0;
++            let mut pen = self.px_x(x);
++            let top = self.px_y(y) + (line - size) * self.density / 2.0;
++            for ch in text.chars() {
++                let g = self.atlas.font.glyph(ch);
++                if let Some(rect) = g.rect {
++                    let (gx, gy) = (pen + g.left * k, top + g.top * k);
++                    let (gw, gh) = ((g.right - g.left) * k, (g.bottom - g.top) * k);
++                    self.emit_clipped_uv(gx, gy, gx + gw, gy + gh, rect.u0, rect.v0, rect.u1, rect.v1, color);
++                }
++                pen += g.advance * k;
++            }
++            return self.measure(face, size, text);
++        }
+         let px = (size * self.density * 4.0).round() / 4.0;
+         let real = color >> 24 != 0;
          let (x0, y0) = (self.px_x(x), self.px_y(y));
-         let px = (size * self.density).round().clamp(8.0, 128.0) as u16;
-         let atlas = self.atlas;
-@@ -2001,7 +2007,7 @@
+@@ -2001,7 +2049,7 @@
          accent,
      );
  
@@ -42,7 +200,7 @@
      let sub_y = top + size * 1.45 + small * 0.6;
      ui.text_centered(
          Face::Mono,
-@@ -2031,7 +2037,7 @@
+@@ -2031,7 +2079,7 @@
  /// The console's last lines at the bottom left, over any loading screen: long
  /// lines wrap word-wise, the block grows upwards.
  pub fn draw_boot_log(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
@@ -232,7 +390,69 @@
              ("F3", 75.0, 33.0),
              ("F5", 111.0, 33.0),
              ("Chat", 147.0, 33.0),
-@@ -2930,7 +2917,7 @@
+@@ -1779,15 +1766,15 @@
+ }
+ 
+ fn hub_metrics(w: f32, h: f32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32) {
+-    let dw = (w - 16.0).clamp(352.0, 610.0);
+-    let dh = (h - 12.0).clamp(264.0, 420.0);
++    let dw = (w - 20.0).clamp(352.0, 1000.0);
++    let dh = (h - 20.0).clamp(264.0, 600.0);
+     let dx = (w - dw) * 0.5;
+     let dy = (h - dh) * 0.5;
+     let side_w = (dw * 0.25).clamp(114.0, 148.0);
+     let cx = dx + side_w + 16.0;
+     let cw = dw - side_w - 32.0;
+     let body_top = dy + 54.0;
+-    let body_h = (dh - 64.0).max(160.0);
++    let body_h = (dh - 120.0).max(120.0);
+     (dw, dh, dx, dy, side_w, cx, cw, body_top, body_h)
+ }
+ 
+@@ -2410,7 +2397,7 @@
+                 self.floating_menu = false;
+                 return Some(InGameMenuAction::OpenLauncher);
+             }
+-            if !inside([dx, dy, dw, dh]) || inside([dx + dw - 76.0, dy + 10.0, 64.0, 30.0]) {
++            if !inside([dx, dy, dw, dh]) || inside([dx + 10.0, dy + dh - 38.0, side_w - 20.0, 28.0]) {
+                 self.floating_menu = false;
+                 self.resolution_scale_dragging = false;
+                 self.sensitivity_dragging = false;
+@@ -2843,22 +2830,23 @@
+             return;
+         }
+         let mut ui = Ui::mobile(a, b, (0.0, 0.0));
++        ui.minecraft = true;
+         let (w, h) = (ui.w, ui.h);
+         let (open_t, tab_t) = self.step_animations();
+         let open_ease = 1.0 - (1.0 - open_t).powi(3);
+         let tab_ease = 1.0 - (1.0 - tab_t).powi(3);
+ 
+         let theme = crate::android_control_theme::active_theme();
+-        let surface_bg = theme.bg_solid;
+-        let sidebar_bg = theme.sidebar_bg;
+-        let card_bg = theme.surface;
+-        let card_sel = theme.surface_selected;
+-        let border_c = theme.border;
+-        let accent = theme.accent;
+-        let accent_hi = theme.accent;
+-        let accent_fg = theme.accent_text;
+-        let text_c = theme.text_primary;
+-        let muted_c = theme.text_muted;
++        let surface_bg = rgba(64, 77, 101, 205);
++        let sidebar_bg = rgba(53, 67, 91, 145);
++        let card_bg = rgba(82, 92, 111, 100);
++        let card_sel = rgba(150, 166, 193, 110);
++        let border_c = rgba(187, 199, 217, 80);
++        let accent = rgba(228, 233, 241, 255);
++        let accent_hi = rgba(255, 255, 255, 255);
++        let accent_fg = rgba(20, 22, 26, 255);
++        let text_c = rgba(255, 255, 255, 255);
++        let muted_c = rgba(195, 201, 213, 255);
+         let danger_c = theme.danger;
+ 
+         let bubble_alpha = if self.floating_menu {
+@@ -2930,7 +2918,7 @@
                      color::with_alpha(accent, bubble_alpha),
                  );
                  ui.icon(
@@ -241,7 +461,7 @@
                      bx + (bw - 22.0) * 0.5,
                      by + (bh - 22.0) * 0.5,
                      22.0,
-@@ -2988,7 +2975,7 @@
+@@ -2988,7 +2976,7 @@
              dx + 52.0,
              dy + 8.0,
              text_c,
@@ -250,6 +470,43 @@
          );
          // The line under the title gives way to the Launcher button on a narrow hub.
          if hub_launcher_button(dx, dy, dw).is_none_or(|r| r[0] >= dx + HUB_LINE_END) {
+@@ -3027,7 +3015,7 @@
+         }
+ 
+         // "Done" Button in top-right
+-        let done_r = [dx + dw - 76.0, dy + 10.0, 62.0, 28.0];
++        let done_r = [dx + 10.0, dy + dh - 38.0, side_w - 20.0, 28.0];
+         ui.rounded(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, card_bg);
+         ui.border(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, border_c);
+         ui.centered_fit(Face::SemiBold, 11.0, done_r, text_c, "Done");
+@@ -3047,7 +3035,7 @@
+             let tr = [dx + 10.0, ty, side_w - 18.0, 34.0];
+             if active {
+                 ui.rounded(tr[0], tr[1], tr[2], tr[3], 10.0, accent);
+-                ui.rounded(tr[0] - 4.0, tr[1] + 7.0, 3.0, 20.0, 1.5, accent_hi);
++                ui.fill(tr[0] - 4.0, tr[1] + 2.0, 3.0, 30.0, accent_hi);
+             }
+             let fg = if active { text_c } else { muted_c };
+             ui.icon(ic, tr[0] + 9.0, tr[1] + 9.0, 15.0, fg);
+@@ -4055,6 +4043,18 @@
+             ui.rounded(track_x, track_y, 3.0, track_h, 1.5, rgba(255, 255, 255, 24));
+             ui.rounded(track_x, thumb_y, 3.0, thumb_h, 1.5, accent_hi);
+         }
++
++        ui.set_clip(None);
++        let info_y = dy + dh - 57.0;
++        ui.fill(cx, info_y, cw, 47.0, rgba(31, 39, 56, 180));
++        let help = match self.hub_tab {
++            0 => "Display scaling, performance and quick controls.",
++            1 => "Choose MCPE or GoyControl, then edit its layout.",
++            2 => "Adjust touch look, pointer and motion aiming.",
++            3 => "Set the size and visibility of touch buttons.",
++            _ => "Advanced input, feedback and control preferences.",
++        };
++        ui.text_clipped(Face::Regular, 10.0, cx + 10.0, info_y + 14.0, cw - 20.0, text_c, help);
+ 
+         // Preset Management Sub-Modal (when self.presets_modal_open == true)
+         if self.presets_modal_open {
 --- a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 @@ -297,6 +297,11 @@
@@ -277,7 +534,22 @@
              area.finish(b);
          }
          ui::draw_hud_editor(tc, b, &self.client.gui.atlas, &tc.settings.preset_id, None);
-@@ -1583,7 +1590,8 @@
+@@ -982,6 +989,14 @@
+     pub(super) fn android_dispatch_custom_token(&mut self, name: &str, down: bool) {
+         self.client.last_input = Instant::now();
+         self.client.pad.in_use = true;
++        if name == "action:horizon.toggle_keyboard" {
++            if down {
++                if mobile_platform::active() { mobile_platform::hide(); }
++                else { self.android_show_keyboard(); }
++            }
++            return;
++        }
++        let name = if name == "action:horizon.open_menu" { "key.keyboard.escape" } else { name };
+         if down && !self.pad_in_menu() && !self.client.captured && self.client.focused {
+             self.capture(true);
+         }
+@@ -1583,7 +1598,8 @@
          );
          let p = area.local_point([t.location.x as f32, t.location.y as f32], b.scale);
          let hub_before = self.client.mobile.ui.hub_state();
@@ -287,3 +559,370 @@
              && !self.client.mobile.ui.owns_gesture(t.id)
              && let Some(menu_act) = self.client.mobile.ui.floating_menu_touch(
                  &mut b,
+--- a/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
+@@ -29,8 +29,10 @@
+ // system's smallest finger target, 48 dp, is about 78 of them.
+ const MARGIN: f32 = 16.0;
+ /// What's above and below the list.
+-const HEAD_H: f32 = 158.0;
+-const FOOT_H: f32 = 78.0;
++const HEAD_H: f32 = 76.0;
++const SIDE_W: f32 = 300.0;
++const LIST_X: f32 = SIDE_W + 24.0;
++const FOOT_H: f32 = 140.0;
+ /// A row and the gap under it: three and a half rows show on a phone.
+ const ROW_H: f32 = 132.0;
+ const ROW_GAP: f32 = 12.0;
+@@ -183,11 +185,14 @@
+ /// A button's look: filled with the accent when `lit`.
+ fn plate(ui: &mut Ui<'_>, rect: [f32; 4], text: &str, lit: bool) {
+     let (fill, ink) = if lit {
+-        (color::ACCENT, color::ON_ACCENT)
++        (color::ACCENT, color::text())
+     } else {
+         (color::raised(), color::text())
+     };
+-    ui.rounded(rect[0], rect[1], rect[2], rect[3], 10.0, fill);
++    ui.fill(rect[0], rect[1], rect[2], rect[3], color::hex(0x10_12_18, 255));
++    ui.fill(rect[0]+2.0, rect[1]+2.0, rect[2]-4.0, rect[3]-4.0,
++        if lit { color::hex(0x91_9e_b3, 220) } else { color::hex(0x68_6c_75, 235) });
++    ui.fill(rect[0]+3.0, rect[1]+3.0, rect[2]-6.0, 2.0, color::hex(0xda_e0_ea, 170));
+     label(ui, rect, ink, text);
+ }
+ 
+@@ -351,7 +356,7 @@
+     drawn: &mut Vec<([f32; 4], Act)>,
+ ) {
+     let (top, bottom) = (HEAD_H, ui.h - FOOT_H);
+-    let row_w = edge - MARGIN;
++    let row_w = edge - LIST_X;
+     let text_w = row_w - ROW_BUTTON_W - 44.0;
+     let rows = shared.feed.rows();
+     let scrolled = card.list.offset;
+@@ -359,7 +364,7 @@
+         let project = &rows[i];
+         let y = top + i as f32 * ROW_H - scrolled;
+         let row = ROW_H - ROW_GAP;
+-        ui.rounded(MARGIN, y, row_w, row, 12.0, color::raised());
++        ui.rounded(LIST_X, y, row_w, row, 12.0, color::raised());
+         let title = if starling_catalog::is_native_mod(project) {
+             format!("{} (native mod)", project.title)
+         } else {
+@@ -369,7 +374,7 @@
+         ui.text(
+             Face::Semibold,
+             TITLE_TEXT,
+-            MARGIN + 14.0,
++            LIST_X + 14.0,
+             y + 8.0,
+             color::text(),
+             &title,
+@@ -380,7 +385,7 @@
+             ui.text(
+                 Face::Regular,
+                 BODY_TEXT,
+-                MARGIN + 14.0,
++                LIST_X + 14.0,
+                 line_y,
+                 color::MUTED,
+                 &line,
+@@ -388,7 +393,7 @@
+             line_y += BODY_LINE;
+         }
+         let rect = [
+-            MARGIN + row_w - ROW_BUTTON_W - 16.0,
++            LIST_X + row_w - ROW_BUTTON_W - 16.0,
+             y + (row - ROW_BUTTON_H) / 2.0,
+             ROW_BUTTON_W,
+             ROW_BUTTON_H,
+@@ -439,12 +444,12 @@
+     let lines = fitted_lines(ui, Face::Regular, BODY_TEXT, text_w, 2, &line);
+     let mut line_y = y + (END_H - lines.len() as f32 * BODY_LINE) / 2.0;
+     for line in lines {
+-        ui.text(Face::Regular, BODY_TEXT, MARGIN + 14.0, line_y, ink, &line);
++        ui.text(Face::Regular, BODY_TEXT, LIST_X + 14.0, line_y, ink, &line);
+         line_y += BODY_LINE;
+     }
+     if matches!(shared.feed.tail(), Tail::Failed(_)) {
+         let rect = [
+-            MARGIN + row_w - ROW_BUTTON_W - 16.0,
++            LIST_X + row_w - ROW_BUTTON_W - 16.0,
+             y + (END_H - ROW_BUTTON_H) / 2.0,
+             ROW_BUTTON_W,
+             ROW_BUTTON_H,
+@@ -458,94 +463,28 @@
+ 
+ /// The title, Close, the three shelves and the search box.
+ fn draw_head(ui: &mut Ui<'_>, card: &Catalog, edge: f32, drawn: &mut Vec<([f32; 4], Act)>) {
+-    ui.text_line(
+-        Face::Semibold,
+-        TITLE_TEXT,
+-        62.0,
+-        MARGIN,
+-        8.0,
+-        color::text(),
+-        "Catalog",
+-    );
+-    button(
+-        ui,
+-        [edge - 130.0, 8.0, 130.0, 62.0],
+-        "Close",
+-        false,
+-        Act::Close,
+-        drawn,
+-    );
+-
+-    const SHELF_Y: f32 = 78.0;
+-    const SHELF_H: f32 = 72.0;
+-    let mut x = MARGIN;
+-    for (shelf, name) in SHELVES {
+-        let width = ui.measure(Face::Semibold, BUTTON_TEXT, name) + 44.0;
+-        button(
+-            ui,
+-            [x, SHELF_Y, width, SHELF_H],
+-            name,
+-            card.shelf == shelf,
+-            Act::Shelf(shelf),
+-            drawn,
+-        );
+-        x += width + 8.0;
+-    }
+-    let search = [x + 4.0, SHELF_Y, (edge - x - 4.0).max(120.0), SHELF_H];
+-    ui.rounded(
+-        search[0],
+-        search[1],
+-        search[2],
+-        search[3],
+-        10.0,
+-        color::raised(),
+-    );
+-    if card.typing {
+-        ui.border(
+-            search[0],
+-            search[1],
+-            search[2],
+-            search[3],
+-            10.0,
+-            color::ACCENT,
+-        );
+-    }
+-    let (typed, ink) = if card.query.is_empty() && !card.typing {
+-        ("Search...", color::MUTED)
+-    } else {
+-        (card.query.as_str(), color::text())
+-    };
+-    let typed = fitted(
+-        ui,
+-        Face::Regular,
+-        BODY_TEXT,
+-        search[2] - 32.0 - CLEAR_W,
+-        typed,
+-    );
+-    ui.text_line(
+-        Face::Regular,
+-        BODY_TEXT,
+-        search[3],
+-        search[0] + 16.0,
+-        search[1],
+-        ink,
+-        &typed,
+-    );
+-    if card.typing {
+-        let end = search[0] + 16.0 + ui.measure(Face::Regular, BODY_TEXT, &typed);
+-        ui.fill(end + 1.0, search[1] + 18.0, 2.0, 36.0, color::ACCENT);
+-    }
++    ui.text(Face::Semibold, TITLE_TEXT, MARGIN, 26.0, color::text(), "Browse");
++    let height = ui.h;
++    button(ui, [MARGIN, height - 64.0, SIDE_W - 2.0*MARGIN, 48.0], "Done", false, Act::Close, drawn);
++    let search = [MARGIN, 86.0, SIDE_W - 2.0*MARGIN, 52.0];
++    ui.fill(search[0], search[1], search[2], search[3], color::hex(0x00_00_00, 230));
++    let typed = if card.query.is_empty() { "Search..." } else { card.query.as_str() };
++    let typed = fitted(ui, Face::Regular, BODY_TEXT, search[2] - 24.0 - CLEAR_W, typed);
++    ui.text(Face::Regular, BODY_TEXT, search[0]+10.0, search[1]+10.0, color::text(), &typed);
+     if !card.query.is_empty() {
+-        let clear = [
+-            search[0] + search[2] - CLEAR_W,
+-            search[1],
+-            CLEAR_W,
+-            search[3],
+-        ];
+-        label(ui, clear, color::MUTED, "Clear");
++        let clear = [search[0]+search[2]-CLEAR_W, search[1], CLEAR_W, search[3]];
++        label(ui, clear, color::text(), "Clear");
+         drawn.push((clear, Act::Clear));
+     }
+     drawn.push((search, Act::Search));
++    for (i, (shelf, name)) in SHELVES.into_iter().enumerate() {
++        let r = [MARGIN, 170.0+i as f32*58.0, SIDE_W-2.0*MARGIN, 50.0];
++        if card.shelf == shelf { ui.fill(r[0]-4.0, r[1], 3.0, r[3], color::text()); }
++        button(ui, r, name, card.shelf == shelf, Act::Shelf(shelf), drawn);
++    }
++    let title = SHELVES.iter().find(|(s, _)| *s == card.shelf).map_or("Browse", |(_, n)| *n);
++    ui.text(Face::Semibold, TITLE_TEXT, LIST_X+14.0, 26.0, color::text(), title);
++    ui.fill(LIST_X, 67.0, edge-LIST_X, 2.0, color::hex(0xaa_b6_cc, 100));
+ }
+ 
+ /// The versions toggle on its shelf, and what an install says.
+@@ -595,13 +534,13 @@
+         );
+         right -= 12.0;
+     }
+-    let status_w = (right - MARGIN).max(0.0);
++    let status_w = (right - LIST_X).max(0.0);
+     if shared.installing.is_some() {
+         let line = fitted(ui, Face::Regular, BODY_TEXT, status_w, &shared.line);
+-        ui.text(Face::Regular, BODY_TEXT, MARGIN, foot, color::text(), &line);
+-        ui.rounded(MARGIN, foot + 38.0, status_w, 12.0, 6.0, color::raised());
++        ui.text(Face::Regular, BODY_TEXT, LIST_X, foot, color::text(), &line);
++        ui.rounded(LIST_X, foot + 38.0, status_w, 12.0, 6.0, color::raised());
+         let done = (status_w * shared.fraction.clamp(0.0, 1.0)).max(12.0);
+-        ui.rounded(MARGIN, foot + 38.0, done, 12.0, 6.0, color::ACCENT);
++        ui.rounded(LIST_X, foot + 38.0, done, 12.0, 6.0, color::ACCENT);
+     } else if let Some((notice, failed)) = &card.notice {
+         let ink = if *failed {
+             color::DANGER
+@@ -610,7 +549,7 @@
+         };
+         let mut y = foot;
+         for line in fitted_lines(ui, Face::Regular, BODY_TEXT, status_w, 2, notice) {
+-            ui.text(Face::Regular, BODY_TEXT, MARGIN, y, ink, &line);
++            ui.text(Face::Regular, BODY_TEXT, LIST_X, y, ink, &line);
+             y += BODY_LINE;
+         }
+     }
+@@ -1041,14 +980,17 @@
+         }
+         let shared = card.shared.lock().unwrap_or_else(PoisonError::into_inner);
+         let mut ui = Ui::new(&self.client.gui.atlas, batch, (-1.0, -1.0));
++        ui.minecraft = true;
+         let (w, h) = (ui.w, ui.h);
+         let edge = w - MARGIN - if card.typing { w * NAV_BAR_SHARE } else { 0.0 };
+         let mut drawn = Vec::new();
+-        ui.fill(0.0, 0.0, w, h, color::bg());
++        ui.fill(0.0, 0.0, w, h, color::hex(0x38_47_62, 210));
++        ui.fill(LIST_X, HEAD_H, edge-LIST_X, h-HEAD_H-FOOT_H, color::hex(0x2b_36_4d, 180));
+         draw_list(&mut ui, card, &shared, edge, &mut drawn);
+         // The rows go under these two.
+-        ui.fill(0.0, 0.0, w, HEAD_H, color::bg());
+-        ui.fill(0.0, h - FOOT_H, w, FOOT_H, color::bg());
++        ui.fill(0.0, 0.0, w, HEAD_H, color::hex(0x38_47_62, 245));
++        ui.fill(0.0, h - FOOT_H, w, FOOT_H, color::hex(0x38_47_62, 245));
++        ui.fill(MARGIN, HEAD_H, SIDE_W-2.0*MARGIN, h-HEAD_H-FOOT_H, color::hex(0x38_47_62, 245));
+         draw_head(&mut ui, card, edge, &mut drawn);
+         draw_foot(&mut ui, card, &shared, edge, &mut drawn);
+         if let Some(project) = &card.removing {
+@@ -1073,7 +1015,7 @@
+         let card = &mut self.client.catalog;
+         let tapped = match touch.phase {
+             TouchPhase::Started => {
+-                let on_list = at[1] >= HEAD_H && at[1] < bottom;
++                let on_list = at[0] >= LIST_X && at[1] >= HEAD_H && at[1] < bottom;
+                 card.list.press(touch.id, at, on_list);
+                 None
+             }
+--- a/crates/sunrise-client-render/src/android_controls/custom.rs
++++ b/crates/sunrise-client-render/src/android_controls/custom.rs
+@@ -13,6 +13,8 @@
+     #[serde(default)]
+     pub third_key: String,
+     #[serde(default)]
++    pub fourth_key: String,
++    #[serde(default)]
+     pub custom_label: String,
+     #[serde(default)]
+     pub always_visible: bool,
+@@ -24,6 +26,7 @@
+             key,
+             second_key: String::new(),
+             third_key: String::new(),
++            fourth_key: String::new(),
+             custom_label: String::new(),
+             always_visible: false,
+             layouts: [Placement::new(
+@@ -34,7 +37,8 @@
+         }
+     }
+     pub fn valid_token(token: &str) -> bool {
+-        token == "key.keyboard.unknown"
++        matches!(token, "action:horizon.toggle_keyboard" | "action:horizon.open_menu")
++            || token == "key.keyboard.unknown"
+             || crate::keybinds::key_code(token).is_some()
+             || crate::keybinds::mouse_button(token).is_some()
+             || matches!(
+@@ -65,12 +69,14 @@
+         self.key = token;
+         self.second_key.clear();
+         self.third_key.clear();
++        self.fourth_key.clear();
+     }
+     pub fn event_slot(&self, slot: usize) -> &str {
+         match slot {
+             0 => &self.key,
+             1 => &self.second_key,
+-            _ => &self.third_key,
++            2 => &self.third_key,
++            _ => &self.fourth_key,
+         }
+     }
+     pub fn set_event_slot(&mut self, slot: usize, token: String) {
+@@ -92,6 +98,7 @@
+                     self.second_key = token;
+                 }
+             }
++            3 => { self.fourth_key = token; }
+             _ => {
+                 if (self.key.is_empty() || self.key == "key.keyboard.unknown")
+                     && !token.is_empty()
+@@ -106,7 +113,7 @@
+     }
+     pub fn active_tokens(&self) -> Vec<String> {
+         let mut out = Vec::new();
+-        for t in [&self.key, &self.second_key, &self.third_key] {
++        for t in [&self.key, &self.second_key, &self.third_key, &self.fourth_key] {
+             if !t.is_empty()
+                 && t != "key.keyboard.unknown"
+                 && Self::valid_token(t)
+@@ -369,13 +376,14 @@
+                 let key = btn.key.clone();
+                 let second_key = btn.second_key.clone();
+                 let third_key = btn.third_key.clone();
++                let fourth_key = btn.fourth_key.clone();
+                 if key != "key.keyboard.unknown"
+                     && !self.custom_fingers.values().any(|k| *k == key)
+                     && !self.latched_custom.contains(&key)
+                 {
+                     self.custom_fingers.insert(id, key.clone());
+                     self.custom_events.push((key, true));
+-                    for extra in [second_key, third_key] {
++                    for extra in [second_key, third_key, fourth_key] {
+                         if !extra.is_empty()
+                             && CustomButton::valid_token(&extra)
+                             && extra != "key.keyboard.unknown"
+@@ -457,7 +465,7 @@
+         let mut extra_tokens = Vec::new();
+         for btn in &self.settings.custom_buttons {
+             if btn.key == key {
+-                for extra in [&btn.second_key, &btn.third_key] {
++                for extra in [&btn.second_key, &btn.third_key, &btn.fourth_key] {
+                     if !extra.is_empty()
+                         && CustomButton::valid_token(extra)
+                         && extra != "key.keyboard.unknown"
+--- a/crates/sunrise-client-render/src/android_controls/layout.rs
++++ b/crates/sunrise-client-render/src/android_controls/layout.rs
+@@ -932,6 +932,7 @@
+                 // Enforce strict single-binding exclusivity in MCPE mode (Keyboard OR Mouse)
+                 button.second_key.clear();
+                 button.third_key.clear();
++                button.fourth_key.clear();
+             }
+             for p in &mut button.layouts {
+                 p.sanitize();
+@@ -1595,6 +1596,7 @@
+                 key: k1.into(),
+                 second_key: k2.into(),
+                 third_key: String::new(),
++                fourth_key: String::new(),
+                 custom_label: label.into(),
+                 always_visible: in_menu,
+                 layouts: [p; 3],

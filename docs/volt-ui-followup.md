@@ -1,25 +1,39 @@
 # Screenshot follow-up checklist
 
-Baseline: build #229 / ae0bc720, confirmed working by the user.
-Selected previews: option 1 for both Controls and Browse (generated before code).
+Stable baseline: build #229 / ae0bc720, confirmed working by the user.
+Menu cleanup: build #230 / b9a82128, native CI passed (device check not reported).
+Selected previews: option 1 for both Controls and Browse.
 
-## Implemented in source, awaiting native CI/device check
-- Mods: display `Controllers` without `Sunrise`; preserve persistent mod ID and authors.
-- Catalog button localization: `Browse`.
-- Android title: hide player model and Customize together with their hit testing.
-- Android title: remove Playing-as account button, not launcher account data.
-- Remove right utility/ellipsis opener and hit target.
-- Replace Control Hub mark with cropped supplied V+ artwork, not generated art.
-- Gate hub opener drawing AND touches to menus/title/pause/other screens, not gameplay.
+## Implemented
+- Mods: `Controllers` display name, preserving mod ID and authors.
+- `Browse` localization, title player/Customize/account-button removal.
+- Remove right utility opener; supplied V+ artwork opener outside gameplay only.
+- Controls: opt-in pixel font, squared slate panels, left navigation, bottom-left Done,
+  contextual footer, live original settings and matching close hit geometry.
+- Browse: pixel/slate layout, left shelf/search navigation, real project list with
+  install/update/remove and automatic update logic retained.
+- Directory consistency: separate bootstrap and player paths; Files provider and Open
+  Folder point to the selected profile. No automatic world migration/deletion.
+  Restricted player-file allowlist prevents exporting accounts/session credentials.
+- Account/appearance handoff: preserve selected online/offline profile key contracts;
+  atomic account and skin/cape metadata writes, propagate write errors before launching.
+- MCPE/GoyControl: synchronize active configuration before launcher load and game launch,
+  choose newer in-game edits instead of overwriting them, retain unknown top-level fields.
+- Launcher-converted imports: support four GoyControl binding slots through press/release;
+  recognize keyboard/menu action aliases. MCPE remains single-binding by design.
 
-## Not yet implemented / not yet verified
-- Adapt real Controls page to selected Minecraft settings-style preview, retaining every functional setting.
-- Adapt real Browse page to selected preview with real catalog data, no illustrative listings.
-- Resolve directory request: trace actual launcher-selected game directory, Files provider,
-  and in-game Open Folder to one canonical path; preserve existing worlds and avoid destructive moves.
-- Verify/fix selected launcher account to in-game session, local/cloud skin and cape handoff.
-  Existing bridge code is present, but is not proof that all requested behavior works on device.
-- Validate MCPE and GoyControl settings/layout interoperability with the launcher and each
-  specifically supported imported layout format. No untested universal compatibility promise.
+## Validation still required
+- Native CI build and package checks for the current revision.
+- On-device visual comparison against selected previews and touch/scroll/Done checks.
+- On-device selected Microsoft/Ely/offline account, local/cloud skin/cape and world reopen.
+- Imported layout fixtures and hardware/controller interaction in the actual game.
 
-No PR, release or prerelease requested. Do not alter the working upstream TLS/build-std setup.
+## Explicit remaining limitation
+Full arbitrary foreign-launcher compatibility is NOT implemented. Starling's
+native touch engine does not execute every drawer/layer script, text macro or
+foreign editor feature. Existing launcher conversion plus four key slots covers
+supported native mappings; a full upstream Java overlay integration is a separate
+larger implementation. Do not describe this as 100% compatible or claim device
+validation from Python source-contract checks.
+
+No PR, release or prerelease. Upstream TLS/build-std settings remain unchanged.

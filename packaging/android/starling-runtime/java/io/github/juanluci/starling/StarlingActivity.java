@@ -179,6 +179,32 @@ public class StarlingActivity extends NativeActivity {
                 : null;
     }
 
+    /** Worlds/packs path shared by Open Folder and the Files document provider.
+     * Runtime resources/accounts remain in the separate private bootstrap home. */
+    static String playerFolder(Context context) {
+        try {
+            File marker = new File(context.getFilesDir(), ".volt-player-folder");
+            if (marker.length() > 0 && marker.length() <= 8192) {
+                String selected = new String(java.nio.file.Files.readAllBytes(marker.toPath()),
+                        java.nio.charset.StandardCharsets.UTF_8);
+                File folder = new File(selected);
+                if (folder.isAbsolute() && folder.isDirectory()) return folder.getCanonicalPath();
+            }
+        } catch (java.io.IOException ignored) {
+            // Old installations without a selected profile retain their normal fallback.
+        }
+        return sharedFolder(context);
+    }
+
+    static GameFolder playerDocuments(Context context) {
+        String selected = playerFolder(context);
+        // A profile can contain short-lived session files. Only player files may be
+        // exported by the DocumentsProvider, even when the folder is in shared storage.
+        return selected != null
+                ? new GameFolder(new File(selected), true)
+                : new GameFolder(context.getFilesDir(), true);
+    }
+
     /** The game folder selected for this launch, else Starling's normal shared folder. */
     private String gameFolder() {
         String selected = getIntent().getStringExtra(EXTRA_GAME_FOLDER);
@@ -871,7 +897,7 @@ public class StarlingActivity extends NativeActivity {
      */
     public boolean openFolder(String path) {
         File target = new File(path);
-        String id = GameFolder.choose(getFilesDir(), gameFolder()).idOf(target);
+        String id = playerDocuments(this).idOf(target);
         if (id != null
                 && viewFolder(DocumentsContract.buildDocumentUri(getPackageName() + ".documents", id))) {
             return true;
