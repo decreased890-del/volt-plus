@@ -1,0 +1,122 @@
+"""The five-file Volt UI patch on pinned Starling v0.9.1, with upstream TLS/std setup."""
+import hashlib
+import importlib.util
+import re
+import shlex
+from pathlib import Path, PurePosixPath
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE_COMMIT = '8eb271b31629aa7941618596b70ca93fc576fcb5'
+SOURCE_SHA256 = '96f42d43c63d5d5e510a781536aeac2cfd5a1517e24b7867c73ce05415d1130a'
+SOURCE_URL = f'https://codeload.github.com/starling-client/starling/tar.gz/{SOURCE_COMMIT}'
+PATCH = ROOT / 'packaging/android/engine-ui/volt-ui.patch'
+
+
+def digest(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def prepare_source(cache):
+    cache = Path(cache)
+    cache.mkdir(parents=True, exist_ok=True)
+    archive = cache / 'starling-source.tar.gz'
+    if not archive.is_file() or digest(archive) != SOURCE_SHA256:
+        part = archive.with_suffix('.part')
+        try:
+            with urllib.request.urlopen(SOURCE_URL, timeout=120) as response, part.open('wb') as out:
+                shutil.copyfileobj(response, out)
+            if digest(part) != SOURCE_SHA256:
+                raise ValueError('Pinned Starling source archive checksum mismatch')
+            part.replace(archive)
+        finally:
+            part.unlink(missing_ok=True)
+    source = cache / f'starling-{SOURCE_COMMIT}'
+    stamp = source / '.volt-ui-patch-sha256'
+    patch_hash = digest(PATCH)
+    if stamp.is_file() and stamp.read_text() == patch_hash:
+        return source
+    with tempfile.TemporaryDirectory(dir=cache) as scratch:
+        with tarfile.open(archive) as bundle:
+            # Only ordinary source files/directories; never follow archive symlinks.
+            for member in bundle:
+                path = PurePosixPath(member.name)
+                if path.is_absolute() or '..' in path.parts:
+                    raise ValueError('Unsafe source archive path')
+                if not (member.isdir() or member.isfile()):
+                    continue
+                bundle.extract(member, scratch)
+        extracted = Path(scratch) / source.name
+        subprocess.run(['git', 'apply', '--check', str(PATCH)], cwd=extracted, check=True)
+        subprocess.run(['git', 'apply', str(PATCH)], cwd=extracted, check=True)
+        (extracted / stamp.name).write_text(patch_hash)
+        if source.exists():
+            shutil.rmtree(source)
+        extracted.replace(source)
+    return source
+
+
+def upstream_builder(source):
+    path = source / 'packaging/android/build_apk.py'
+    spec = importlib.util.spec_from_file_location('starling_v091_builder', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def build_environment(environment, upstream, ndk, abi):
+    env = dict(environment)
+    flags = (env.get('CARGO_ENCODED_RUSTFLAGS', '').split('\x1f')
+             if env.get('CARGO_ENCODED_RUSTFLAGS') else shlex.split(env.get('RUSTFLAGS', '')))
+    if any('prefer-dynamic' in flag for flag in flags):
+        raise ValueError('The UI engine uses the upstream static build, not stock Rust dylibs')
+    flags += shlex.split(' '.join((upstream.PAGE_FLAGS, upstream.BUILD_ID_FLAGS, upstream.TLS_FLAGS)))
+    flags += ['-C', f'link-arg={upstream.emutls_runtime(ndk, abi)}']
+    env.pop('RUSTFLAGS', None)
+    env['CARGO_ENCODED_RUSTFLAGS'] = '\x1f'.join(flags)
+    env['RUSTC_BOOTSTRAP'] = '1'
+    env['CARGO_INCREMENTAL'] = '0'
+    env['CARGO_TARGET_DIR'] = str(Path(env['CARGO_TARGET_DIR']) / 'volt-ui091-tls')
+    env['SUNRISE_ANDROID_BUILD_COMMIT'] = environment.get('HORIZON_ANDROID_BUILD_COMMIT', SOURCE_COMMIT)
+    # Do not load native mods built against the unmodified stock engine into this custom build.
+    env['SUNRISE_GAME_BUILD_ID'] = 'volt-ui091-' + digest(PATCH)[:16]
+    env['SUNRISE_ANDROID_BUILD_DIRTY'] = 'true'
+    return env
+
+
+def verify_page_alignment(headers):
+    loads = [line.split() for line in headers.splitlines() if line.strip().startswith('LOAD ')]
+    if not loads or any(int(fields[-1], 16) < 16384 for fields in loads):
+        raise ValueError('Engine LOAD segments are not aligned for 16 KB Android pages')
+
+
+def build(target, profile, environment, ndk, abi):
+    source = prepare_source(ROOT / '.local/android/volt-ui091')
+    upstream = upstream_builder(source)
+    env = build_environment(environment, upstream, ndk, abi)
+    sysroot = subprocess.check_output(['rustc', '--print', 'sysroot'], cwd=source, env=env, text=True).strip()
+    if not (Path(sysroot) / 'lib/rustlib/src/rust/library').is_dir():
+        raise RuntimeError('Starling TLS/std build requires: rustup component add rust-src')
+    subprocess.run(['cargo', 'build', '--locked', upstream.BUILD_STD, '-p', 'sunrise-android',
+                    '--target', target, '--profile', profile], cwd=source, env=env, check=True)
+    library = Path(env['CARGO_TARGET_DIR']) / target / ('debug' if profile == 'dev' else profile) / 'libsunrise_android.so'
+    # Same runtime-symbol check as upstream, applied to the self-contained static engine.
+    upstream.compiler_runtime_resolves(ndk, [library])
+    headers = subprocess.check_output([str(upstream.ndk_tool(ndk, 'llvm-readelf')), '-lW', str(library)], text=True)
+    verify_page_alignment(headers)
+    needed = subprocess.check_output([str(upstream.ndk_tool(ndk, 'llvm-readelf')), '-d', str(library)], text=True)
+    if re.search(r'\(NEEDED\).*\[(libstd-|libsunrise_)', needed):
+        raise ValueError('Static UI engine unexpectedly depends on separate Rust game libraries')
+    return library
+
+
+def remove_stock_rust_dylibs(staging):
+    """Do not mix stock Rust ABI libraries with the rebuilt static engine. Keep Java/GPU helpers."""
+    for path in Path(staging).glob('*.so'):
+        if re.fullmatch(r'lib.+-[0-9a-f]{16}\.so', path.name) or path.name == 'libemutls.so':
+            path.unlink()

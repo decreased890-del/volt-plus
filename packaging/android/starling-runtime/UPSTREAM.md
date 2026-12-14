@@ -5,8 +5,7 @@ https://github.com/starling-client/starling/releases/tag/v0.9.1
 
 `tools/fetch_starling_apk.py` pins the name, size and GitHub release SHA-256 digest
 for all four ABIs. It replaces all old staged game libraries and assets while
-preserving Volt's launcher library and launcher-owned assets. The downloaded game
-library must not be overwritten or recompiled after extraction.
+preserving Volt's launcher library and launcher-owned assets. The game library is then replaced with the matching v0.9.1 source build described below.
 
 The matching upstream Android host comes from release commit
 `8eb271b31629aa7941618596b70ca93fc576fcb5` (MIT). All 12 runtime Java classes other
@@ -18,10 +17,15 @@ Resources match the tag (two XML files have normalized line endings); generated
 keeps the Gradle placeholders and separate `:rust` process needed by Volt; it does
 not advertise the newer JSON-layout import support.
 
-The old custom engine builder and its UI patch are removed. Startup/settings
-branding, loading logs and game menu entries are the stock v0.9.1 behaviour.
-Volt's own launcher and account/profile handoff are retained. No installed worlds,
-accounts, skins, capes, settings or other player data are deleted by this change.
+The five-file patch in `../engine-ui/volt-ui.patch` changes startup branding/log
+visibility, removes Video Settings and Credits from Android Options navigation,
+and changes settings branding. `tools/volt_engine_ui.py` pins and verifies the
+v0.9.1 source archive and uses upstream's TLS, build-std, runtime and page-alignment
+settings. The replacement engine is statically linked: stock hashed Rust dylibs
+and libemutls.so are removed, while Java/GPU helper libraries are retained.
+Runtime-symbol and 16 KB LOAD alignment checks run before packaging. Native mods
+compiled for the stock engine must not be loaded into this custom engine; it has
+a distinct game build ID. Launcher, accounts and player data remain untouched.
 
 The legacy `starling-engine/` source snapshot is not built or bundled. It is not
 the game library distributed in the APK.

@@ -69,13 +69,10 @@ class AndroidRustBundleTests(unittest.TestCase):
             self.assertTrue(all(c in "0123456789abcdef" for c in spec["sha256"]))
             self.assertGreater(spec["size"], 50_000_000)
 
-    def test_build_keeps_the_stock_engine_and_has_no_ui_rebuild_path(self) -> None:
+    def test_build_uses_v091_ui_engine_with_coherent_native_libraries(self) -> None:
         build = (ROOT / 'tools/android_build.py').read_text()
-        self.assertNotIn('volt_engine_ui', build)
-        self.assertNotIn('shutil.copyfile(engine_library', build)
-        self.assertNotIn("'-p', 'sunrise-android'", build)
-        self.assertFalse((ROOT / 'tools/volt_engine_ui.py').exists())
-        self.assertFalse((ROOT / 'packaging/android/engine-ui/volt-ui.patch').exists())
+        self.assertIn('volt_engine_ui.build', build)
+        self.assertIn('volt_engine_ui.remove_stock_rust_dylibs(staging)', build)
         self.assertEqual(fetch_starling_apk.PINNED_APKS['arm64-v8a']['sha256'],
                          '80e89b49419097390dc481e032faaaed467a53fb681b8de5a5c721dd263aaf2f')
 

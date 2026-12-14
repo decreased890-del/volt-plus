@@ -250,10 +250,17 @@ def main():
         f"{len(starling_result['assets'])} assets",
         flush=True,
     )
-    # Ship the official v0.9.1 engine exactly as extracted above. Never replace it with
-    # a locally rebuilt/patched engine, or the requested stock bundle is silently lost.
-    # Previous source-build symbols cannot describe this prebuilt library.
-    shutil.rmtree(ROOT / '.local/android/native-symbols/sunrise' / args.abi, ignore_errors=True)
+    # Retain v0.9.1's Java/compiler/GPU helpers and assets. The UI patch requires a
+    # matching source engine built with upstream's emulated-TLS std and runtime flags.
+    import volt_engine_ui
+    engine_library = volt_engine_ui.build(target, args.profile, environment, ndk_root, args.abi)
+    volt_engine_ui.remove_stock_rust_dylibs(staging)
+    shutil.copyfile(engine_library, staging / 'libsunrise_android.so')
+    if args.profile != 'dev':
+        run([ndk / 'bin' / ('llvm-strip' + suffix), '--strip-unneeded', staging / 'libsunrise_android.so'])
+    save_sunrise_crash_symbols(engine_library, staging / 'libsunrise_android.so', args.abi,
+                              ndk / 'bin' / ('llvm-objcopy' + suffix),
+                              environment.get('HORIZON_ANDROID_BUILD_COMMIT', 'unknown'))
     shutil.copyfile(ROOT / 'LICENSE', assets / 'LICENSE.txt')
     shutil.copyfile(ROOT / 'THIRD_PARTY_NOTICES.md', assets / 'THIRD_PARTY_NOTICES.md')
     shutil.copyfile(engine_data(public_tables), assets / 'engine-data.zip')
