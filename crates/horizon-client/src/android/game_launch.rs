@@ -1,5 +1,43 @@
 //! Frontend-independent game launch parameters. No launcher widgets or config reads.
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// Stable game-home directories expected by the mobile file browser and game features.
+/// This is intentionally additive: existing user data is never moved or replaced.
+const GAME_HOME_DIRECTORIES: &[&str] = &[
+    "assets",
+    "backups",
+    "config",
+    "controls",
+    "crash-reports",
+    "datapacks",
+    "downloads",
+    "game-wardrobe",
+    "horizon-mods",
+    "horizon-native-mods",
+    "logs",
+    "mod-browser",
+    "profiles",
+    "recording",
+    "recordings",
+    "resourcepacks",
+    "saves",
+    "screenshots",
+    "shaderpacks",
+    "skins",
+    "sunrise-mods",
+    "sunrise-native-mods",
+    // Volt-named equivalents of the reference directory's Nemesis mod folders.
+    "volt-mods",
+    "volt-native-mods",
+];
+
+fn prepare_game_home(home: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(home)?;
+    for name in GAME_HOME_DIRECTORIES {
+        std::fs::create_dir_all(home.join(name))?;
+    }
+    Ok(())
+}
 
 #[derive(Clone)]
 pub(crate) struct LaunchRequest {
@@ -68,7 +106,7 @@ pub(crate) fn start_with_handoff(
         return Err("Game and resource directories must be absolute".into());
     }
     let previous = std::env::current_dir()?;
-    let _ = std::fs::create_dir_all(request.game_home.join("screenshots"));
+    prepare_game_home(&request.game_home)?;
     std::env::set_current_dir(&request.game_home)?;
     if request.open_gl {
         horizon_client::android_runtime::configure_graphics(true);
@@ -104,6 +142,26 @@ mod tests {
             gpu_batching: false,
         }
     }
+    #[test]
+    fn game_home_bootstrap_creates_the_file_browser_layout_without_touching_files() {
+        let home = std::env::temp_dir().join(format!(
+            "volt-game-home-layout-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        prepare_game_home(&home).unwrap();
+        for name in GAME_HOME_DIRECTORIES {
+            assert!(home.join(name).is_dir(), "missing game-home directory {name}");
+        }
+        std::fs::write(home.join("options.txt"), b"keep me").unwrap();
+        prepare_game_home(&home).unwrap();
+        assert_eq!(std::fs::read(home.join("options.txt")).unwrap(), b"keep me");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
     #[test]
     fn session_identity_wins_over_offline_name() {
         let mut r = request();

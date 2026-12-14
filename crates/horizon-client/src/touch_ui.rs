@@ -3954,13 +3954,12 @@ impl TouchUi {
         let open_ease = crate::ui_theme::motion::spring_expressive_default(open_t);
         let tab_ease = crate::ui_theme::motion::spring_expressive_default(tab_t);
 
-        // Full monochrome Black & White theme for the V+ overlay & Control Hub:
-        // pure black surfaces, crisp white foreground letters/icons/borders, and inverted black-on-white active controls.
-        let surface_bg = rgba(0, 0, 0, 246);
-        let sidebar_bg = rgba(8, 8, 10, 248);
-        let card_bg = rgba(18, 18, 22, 238);
-        let card_sel = rgba(38, 38, 44, 246);
-        let well_bg = rgba(10, 10, 12, 244);
+        // Fully opaque dark surfaces keep the game scene from showing through the V+ overlay.
+        let surface_bg = rgba(0, 0, 0, 255);
+        let sidebar_bg = rgba(8, 8, 10, 255);
+        let card_bg = rgba(18, 18, 22, 255);
+        let card_sel = rgba(38, 38, 44, 255);
+        let well_bg = rgba(10, 10, 12, 255);
         let border_c = rgba(255, 255, 255, 68);
         let border_strong = rgba(255, 255, 255, 238);
         let accent = rgba(255, 255, 255, 255);
@@ -4099,7 +4098,7 @@ impl TouchUi {
         }
 
         // Backdrop scrim & Modal Shell with expressive entrance slide
-        let scrim_a = (165.0 * open_ease.clamp(0.35, 1.0)).round() as u8;
+        let scrim_a = (255.0 * open_ease.clamp(0.35, 1.0)).round() as u8;
         ui.fill(0.0, 0.0, w, h, rgba(0, 0, 0, scrim_a));
         let (dw, dh, dx, dy_base, side_w, cx, cw, body_top_base, body_h) = hub_metrics(w, h);
         let slide_y = (1.0 - open_ease) * 18.0;
