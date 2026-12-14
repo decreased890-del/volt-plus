@@ -15,22 +15,27 @@ spec.loader.exec_module(ui)
 
 
 class VoltUiTests(unittest.TestCase):
-    def test_patch_changes_only_loading_options_and_settings_text(self):
+    def test_patch_changes_only_loading_and_settings_branding(self):
         text = ui.PATCH.read_text()
         paths = {line[6:] for line in text.splitlines() if line.startswith('+++ b/')}
         self.assertEqual(paths, {
             'crates/sunrise-client/src/ui_theme.rs',
             'crates/sunrise-client/src/android_control_theme.rs',
-            'crates/sunrise-client-render/src/options_ui/layout.rs',
             'crates/sunrise-client-render/src/settings_shell.rs',
             'crates/sunrise-client/assets/sunrise/lang/en_us.json',
         })
         self.assertEqual(text.count('+    if cfg!(target_os = "android") || logs.is_empty() {'), 2)
         self.assertIn('"Volt +", "Minecraft on Android, in Rust"', text)
-        self.assertIn('Some(Page::Video | Page::Credits)', text)
         self.assertIn('Text::literal(if cfg!(target_os = "android") { "Volt +" }', text)
         self.assertIn('+  "sunrise.pages.open.sunrise_settings": "Volt Settings...",', text)
         self.assertIn('+  "Sunrise Preset": "Volt + Preset",', text)
+
+    def test_original_options_buttons_are_not_removed(self):
+        text = ui.PATCH.read_text()
+        self.assertNotIn('options_ui/layout.rs', text)
+        self.assertNotIn('Page::Video', text)
+        self.assertNotIn('Page::Credits', text)
+        self.assertNotIn('entries.iter().copied().filter', text)
 
     def fixture(self, directory, name=None):
         archive = directory / 'starling-source.tar.gz'

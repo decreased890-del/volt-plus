@@ -38,21 +38,6 @@
          return;
      }
      let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
---- a/crates/sunrise-client-render/src/options_ui/layout.rs
-+++ b/crates/sunrise-client-render/src/options_ui/layout.rs
-@@ -197,6 +197,12 @@
-                     .concat();
-                     &plain
-                 };
-+                // Volt Android: remove only these two Options navigation buttons. Keep the
-+                // underlying screens and their settings available to existing integrations.
-+                let entries: Vec<_> = entries.iter().copied().filter(|(_, page)| {
-+                    !cfg!(target_os = "android")
-+                        || !matches!(page, Some(Page::Video | Page::Credits))
-+                }).collect();
-                 let entries = with_diagnostics(entries);
-                 let rows = entries.len().div_ceil(2) as f32;
-                 let gy = (61.0 + 30.0f32).min(h - 33.0 - rows * 24.0);
 --- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
 +++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
 @@ -8,7 +8,7 @@
