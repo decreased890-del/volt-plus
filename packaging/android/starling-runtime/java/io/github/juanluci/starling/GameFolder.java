@@ -44,6 +44,10 @@ final class GameFolder {
             "sunrise-player.txt",
             "sunrise.txt",
             "touch-layout.json",
+            "sunrise-touch.json",
+            "horizon-touch.json",
+            "sunrise-skins.json",
+            "controls",
             "options.txt");
 
     /** Shown in the app's own files but never moved: what players need for a bug report. */

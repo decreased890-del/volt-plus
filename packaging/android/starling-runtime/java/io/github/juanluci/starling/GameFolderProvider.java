@@ -42,7 +42,7 @@ public final class GameFolderProvider extends DocumentsProvider {
     /** Looked up on each call: the player can allow shared storage while this process lives. */
     private GameFolder folder() {
         Context context = getContext();
-        return GameFolder.choose(context.getFilesDir(), StarlingActivity.sharedFolder(context));
+        return StarlingActivity.playerDocuments(context);
     }
 
     /** The manifest's authority, which follows the package: Starling and its Preview side by side. */

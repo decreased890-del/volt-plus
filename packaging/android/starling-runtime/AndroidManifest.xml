@@ -21,6 +21,7 @@
     <!-- WorkService: the game stays in the foreground while the player signs in in the browser
          or the game files download, which many phones would otherwise cut off the internet. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- A controller's motors (StarlingActivity.vibratePad): hits, explosions, a totem. -->
@@ -53,8 +54,7 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
-            <!-- Packs, worlds, shader packs, mods and prepared resources as .zip, and other
-                 launchers' touch layouts as .json (Zalith Launcher 2, MojoLauncher), opened with
+            <!-- Packs, worlds, shader packs, mods and prepared resources as .zip, opened with
                  or shared to Starling. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -64,7 +64,6 @@
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-zip-compressed" />
                 <data android:mimeType="application/octet-stream" />
-                <data android:mimeType="application/json" />
             </intent-filter>
             <!-- Starling's own extension (.starling: any of them, told apart by what it holds),
                  Sunrise's mods (.smod) and GPU driver packages (.adpkg), by name as Bedrock does
@@ -97,7 +96,6 @@
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-zip-compressed" />
                 <data android:mimeType="application/octet-stream" />
-                <data android:mimeType="application/json" />
             </intent-filter>
         </activity>
         <!-- Keep the 0.2.3 home-screen component, but route before native loading. -->
@@ -130,6 +128,9 @@
         <activity android:name="io.github.juanluci.starling.DiagnosticsActivity"
             android:exported="true" android:process=":diagnostics"
             android:theme="@style/Starling.Game" android:hardwareAccelerated="false" />
+        <service android:name="io.github.juanluci.starling.GameRecordingService"
+            android:exported="false" android:process=":rust"
+            android:foregroundServiceType="mediaProjection" />
         <service
             android:name="io.github.juanluci.starling.WorkService"
             android:exported="false"

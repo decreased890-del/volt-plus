@@ -825,6 +825,9 @@ impl Launcher {
             &game_home,
             horizon_client::touch::ControlStyle::GoyControl,
         );
+        if let Err(error) = crate::rust_handoff::sync_control_settings(&game_home) {
+            log::warn!("Cannot synchronize the game's touch layout: {error}");
+        }
         let touch_file = game_home.join("horizon-touch.json");
         if !touch_file.exists() {
             let touch = horizon_client::touch::Settings::default_mcpe();

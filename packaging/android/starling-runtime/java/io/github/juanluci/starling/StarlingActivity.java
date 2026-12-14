@@ -73,6 +73,10 @@ import javax.crypto.spec.GCMParameterSpec;
  * mouse's capture and the controllers' makers and motors.
  */
 public class StarlingActivity extends NativeActivity {
+    /** Game directory selected by the Volt Plus launcher for this profile. */
+    public static final String EXTRA_GAME_FOLDER = "dev.horizon.android.GAME_FOLDER";
+
+    private GameRecording gameRecording;
     private DisplayPreferences displayPreferences;
     private static final int PICK_FILE = 1;
     /** Horizon Android's folder picked: its worlds and packs come over (SunriseImport). */
@@ -163,7 +167,7 @@ public class StarlingActivity extends NativeActivity {
     /** Shared storage's Starling folder when the player allowed the app to use it, else null:
      *  StarlingDev for Starling Dev (build_apk.py --dev) and StarlingPreview for Starling Preview
      *  (--preview), which keep out of the release's. */
-    static String sharedFolder(Context context) {
+    public static String sharedFolder(Context context) {
         boolean allowed = Build.VERSION.SDK_INT >= 30
                 ? Environment.isExternalStorageManager()
                 : context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -174,6 +178,38 @@ public class StarlingActivity extends NativeActivity {
         return allowed
                 ? new File(Environment.getExternalStorageDirectory(), name).getPath()
                 : null;
+    }
+
+    /** Worlds/packs path shared by Open Folder and the Files document provider.
+     * Runtime resources/accounts remain in the separate private bootstrap home. */
+    static String playerFolder(Context context) {
+        try {
+            File marker = new File(context.getFilesDir(), ".volt-player-folder");
+            if (marker.length() > 0 && marker.length() <= 8192) {
+                String selected = new String(java.nio.file.Files.readAllBytes(marker.toPath()),
+                        java.nio.charset.StandardCharsets.UTF_8);
+                File folder = new File(selected);
+                if (folder.isAbsolute() && folder.isDirectory()) return folder.getCanonicalPath();
+            }
+        } catch (java.io.IOException ignored) {
+            // Old installations without a selected profile retain their normal fallback.
+        }
+        return sharedFolder(context);
+    }
+
+    static GameFolder playerDocuments(Context context) {
+        String selected = playerFolder(context);
+        // A profile can contain short-lived session files. Only player files may be
+        // exported by the DocumentsProvider, even when the folder is in shared storage.
+        return selected != null
+                ? new GameFolder(new File(selected), true)
+                : new GameFolder(context.getFilesDir(), true);
+    }
+
+    /** The game folder selected for this launch, else Starling's normal shared folder. */
+    private String gameFolder() {
+        String selected = getIntent().getStringExtra(EXTRA_GAME_FOLDER);
+        return selected != null && !selected.isEmpty() ? selected : sharedFolder(this);
     }
 
     public void openDiagnostics() {
@@ -203,9 +239,10 @@ public class StarlingActivity extends NativeActivity {
         StartupRecovery.begin(this);
         loadGame();
         // Before super.onCreate starts the game's thread, which reads it first thing.
-        onStorage(sharedFolder(this));
+        onStorage(gameFolder());
         super.onCreate(savedInstanceState);
         displayPreferences = new DisplayPreferences(this);
+        gameRecording = new GameRecording(this);
         // Made here, on the UI thread: the game reads and writes it from its own.
         clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         // As games do: watching, a controller or a benchmark can go minutes without a touch.
@@ -477,6 +514,10 @@ public class StarlingActivity extends NativeActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == GameRecording.REQUEST) {
+            if (gameRecording != null) gameRecording.result(resultCode, data);
+            return;
+        }
         if (requestCode == PICK_FILE && resultCode == RESULT_OK && data != null
                 && data.getData() != null) {
             // The game shows the copy arriving in its inbox, then the import.
@@ -491,8 +532,16 @@ public class StarlingActivity extends NativeActivity {
     }
 
     @Override
+    protected void onStop() {
+        GameRecordingService.finishNow();
+        stopService(new Intent(this, GameRecordingService.class));
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         // The world was saved when the game left the screen (game/saving.rs, save_for_background).
+        GameRecordingService.finishNow();
         android.os.Process.killProcess(android.os.Process.myPid());
         super.onDestroy();
     }
@@ -862,7 +911,7 @@ public class StarlingActivity extends NativeActivity {
      */
     public boolean openFolder(String path) {
         File target = new File(path);
-        String id = GameFolder.choose(getFilesDir(), sharedFolder(this)).idOf(target);
+        String id = playerDocuments(this).idOf(target);
         if (id != null
                 && viewFolder(DocumentsContract.buildDocumentUri(getPackageName() + ".documents", id))) {
             return true;
@@ -990,53 +1039,6 @@ public class StarlingActivity extends NativeActivity {
             }
         }
         return best;
-    }
-
-    /**
-     * The display mode of the screen's size whose refresh rate is the slowest at or above `hz`
-     * (the fastest when `hz` is 0 or none reaches it), asked of the window. ANativeWindow's frame
-     * rate vote alone left a OnePlus (#1346) at 60 Hz with the game drawing 200 frames a second;
-     * the window's preferred mode is what such phones follow.
-     */
-    @SuppressWarnings("deprecation")
-    public void preferRefreshRate(final float hz) {
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                android.view.Display display = Build.VERSION.SDK_INT >= 30
-                        ? getDisplay()
-                        : getWindowManager().getDefaultDisplay();
-                if (display == null || getWindow() == null) {
-                    return;
-                }
-                android.view.Display.Mode current = display.getMode();
-                android.view.Display.Mode fastest = null;
-                android.view.Display.Mode fitting = null;
-                for (android.view.Display.Mode mode : display.getSupportedModes()) {
-                    if (mode.getPhysicalWidth() != current.getPhysicalWidth()
-                            || mode.getPhysicalHeight() != current.getPhysicalHeight()) {
-                        continue;
-                    }
-                    float rate = mode.getRefreshRate();
-                    if (fastest == null || rate > fastest.getRefreshRate()) {
-                        fastest = mode;
-                    }
-                    if (hz > 0 && rate >= hz - 0.5f
-                            && (fitting == null || rate < fitting.getRefreshRate())) {
-                        fitting = mode;
-                    }
-                }
-                android.view.Display.Mode chosen = fitting != null ? fitting : fastest;
-                if (chosen == null) {
-                    return;
-                }
-                android.view.WindowManager.LayoutParams params = getWindow().getAttributes();
-                if (params.preferredDisplayModeId != chosen.getModeId()) {
-                    params.preferredDisplayModeId = chosen.getModeId();
-                    getWindow().setAttributes(params);
-                }
-            }
-        });
     }
 
     /** This APK's version (versionName), which the update prompt compares with the latest

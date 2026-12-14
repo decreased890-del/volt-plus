@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch and unpack the prebuilt Starling APK into Volt+'s Android staging directories.
 
-By default downloads the ABI-matching prebuilt APK from starling-client/starling (`v0.9.2`),
+By default downloads the ABI-matching prebuilt APK from starling-client/starling (`v0.9.1`),
 verifies its SHA-256 digest against the pinned release table, and extracts ALL native libraries
 (`lib/<abi>/*.so`, including `libsunrise_android.so`, `libstarling_java*.so`, `libc++_shared.so`,
 `libadrenotools*.so`, and any `libemutls.so` / Rust dylibs) plus runtime assets into Volt+'s
@@ -22,31 +22,31 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-RELEASE_TAG = 'v0.9.2'
+RELEASE_TAG = 'v0.9.1'
 RELEASE_BASE_URL = f'https://github.com/starling-client/starling/releases/download/{RELEASE_TAG}'
 DROPIN_DIR = ROOT / '.local/android/starling-override'
 
-# Verified SHA-256 digests and sizes from starling-client/starling release v0.9.2.
+# Verified SHA-256 digests and sizes from starling-client/starling release v0.9.1.
 PINNED_APKS = {
     'arm64-v8a': {
-        'filename': 'starling-0.9.2-arm64-v8a.apk',
-        'size': 95202033,
-        'sha256': '00918539a2bbf4965812dcd2e72240cc08e6b42d4921a2a558215b0e0219fa01',
+        'filename': 'starling-0.9.1-arm64-v8a.apk',
+        'size': 95136497,
+        'sha256': '80e89b49419097390dc481e032faaaed467a53fb681b8de5a5c721dd263aaf2f',
     },
     'armeabi-v7a': {
-        'filename': 'starling-0.9.2-armeabi-v7a.apk',
-        'size': 55863212,
-        'sha256': '883dfbea7a22fd0c44db03f137f0752531fcc1ad7cce8991b347efec82774e65',
+        'filename': 'starling-0.9.1-armeabi-v7a.apk',
+        'size': 55809964,
+        'sha256': 'cc5b39b720dcdafe17878493faa447988c81194c4948ebd539c19445e7bf2996',
     },
     'x86': {
-        'filename': 'starling-0.9.2-x86.apk',
-        'size': 72136588,
-        'sha256': 'b76896b03c676472f4cc3f19b513de05b4ccc75a3f7a8bcfbc84c97b2c3fdc13',
+        'filename': 'starling-0.9.1-x86.apk',
+        'size': 72161164,
+        'sha256': '4d3bc1ffe347bf4c8fb0c7df6a6fe5d1c2ab8bf1cead1b90903869dfb5582c08',
     },
     'x86_64': {
-        'filename': 'starling-0.9.2-x86_64.apk',
-        'size': 66746264,
-        'sha256': 'a4ef9472557749aa0ce900e41d6c128ef2970494e2129fb78a220a85bb09996f',
+        'filename': 'starling-0.9.1-x86_64.apk',
+        'size': 66709400,
+        'sha256': 'ae6ffee36b5d452a078f2a3e7671161c7166b104cb6a25d6d82323f01f4472b4',
     },
 }
 

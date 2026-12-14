@@ -780,15 +780,30 @@ public final class HorizonActivity extends android.app.NativeActivity {
         return false;
     }
 
-    /**
-     * Launch the official Starling 0.9.2 GameActivity bundled in process `:rust`.
-     * Its release Java host selects Starling's standard game folder itself.
-     */
-    public boolean launchRust(final String ignoredStorageFolder) {
+    /** Stock Starling storage policy: shared Starling when allowed, private files otherwise. */
+    public String starlingGameDirectory() {
+        String shared = io.github.juanluci.starling.StarlingActivity.sharedFolder(this);
+        return shared != null ? shared : getFilesDir().getAbsolutePath();
+    }
+
+    /** Launch Starling in process `:rust` using the launcher-selected profile directory. */
+    public boolean launchRust(final String storageFolder, final String playerFolder) {
         try {
             final android.content.Intent intent =
                     new android.content.Intent(
                             this, io.github.juanluci.starling.GameActivity.class);
+            intent.putExtra(
+                    io.github.juanluci.starling.StarlingActivity.EXTRA_GAME_FOLDER,
+                    storageFolder);
+            // Persist before starting :rust: the document provider can run in a third process.
+            java.io.File selectedPlayerFolder = new java.io.File(playerFolder).getCanonicalFile();
+            if (!selectedPlayerFolder.isDirectory()) return false;
+            java.nio.file.Path marker = new java.io.File(getFilesDir(), ".volt-player-folder").toPath();
+            java.nio.file.Path part = new java.io.File(getFilesDir(), ".volt-player-folder.part").toPath();
+            java.nio.file.Files.write(part, selectedPlayerFolder.getPath()
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            java.nio.file.Files.move(part, marker, java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {

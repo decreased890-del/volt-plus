@@ -30,7 +30,7 @@ ANDROID_WALLPAPER_BRIDGE = "packaging/android/java/dev/horizon/android/Wallpaper
 ANDROID_STARLING_ACCOUNT_BRIDGE = "packaging/android/java/dev/horizon/android/StarlingAccountBridge.java"
 ANDROID_MUSIC_PLAYER = "packaging/android/java/dev/horizon/android/MusicPlayer.java"
 ANDROID_APK_UPDATE_PROVIDER = "packaging/android/java/dev/horizon/android/ApkUpdateProvider.java"
-# Bundled Starling Android runtime host classes (MIT, starling-client/starling v0.9.2).
+# Bundled Starling Android runtime host classes (MIT, starling-client/starling v0.9.1).
 STARLING_ANDROID_JAVA = frozenset(
     "packaging/android/starling-runtime/java/io/github/juanluci/starling/" + name
     for name in (
@@ -39,6 +39,9 @@ STARLING_ANDROID_JAVA = frozenset(
         "GameActivity.java",
         "GameFolder.java",
         "GameFolderProvider.java",
+        # Original Volt capture UI/service, not recovered game code.
+        "GameRecording.java",
+        "GameRecordingService.java",
         "LauncherActivity.java",
         "NativeMods.java",
         "StarlingActivity.java",
