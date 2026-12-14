@@ -20,7 +20,20 @@
      let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
 --- a/crates/sunrise-client/src/android_control_theme.rs
 +++ b/crates/sunrise-client/src/android_control_theme.rs
-@@ -2001,7 +2001,7 @@
+@@ -1049,6 +1049,12 @@
+         if color >> 24 == 0 || size <= 0.0 {
+             return;
+         }
++        if matches!(icon, Icon::SunriseLogo) {
++            // Downsampled from the user's supplied V+ artwork, not a substitute glyph.
++            self.image("volt/mark", 96, 96,
++                include_bytes!("../assets/volt/volt-mark.rgba"), x, y, size, size);
++            return;
++        }
+         let (x0, y0) = (self.px_x(x), self.px_y(y));
+         let px = (size * self.density).round().clamp(8.0, 128.0) as u16;
+         let atlas = self.atlas;
+@@ -2001,7 +2007,7 @@
          accent,
      );
  
@@ -29,7 +42,7 @@
      let sub_y = top + size * 1.45 + small * 0.6;
      ui.text_centered(
          Face::Mono,
-@@ -2031,7 +2031,7 @@
+@@ -2031,7 +2037,7 @@
  /// The console's last lines at the bottom left, over any loading screen: long
  /// lines wrap word-wise, the block grows upwards.
  pub fn draw_boot_log(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
@@ -143,11 +156,134 @@
    "sunrise.pages.shader_options": "Shader Options",
    "sunrise.perf.already_running": "the server is already running a profile",
    "sunrise.perf.client_only": "Profiling the client only: %s",
-@@ -576,5 +576,6 @@
+@@ -576,5 +576,7 @@
    "sunrise.shaders.iris_compat.row": "%s (Iris compatibility)",
    "sunrise.shaders.iris_compat.runs": "It runs with Iris compatibility.",
    "sunrise.title.not_affiliated": "Not affiliated with Mojang or Microsoft",
 -  "sunrise.title.playing_offline": "Playing offline"
 +  "sunrise.title.playing_offline": "Playing offline",
-+  "Sunrise": "Volt +"
++  "Sunrise": "Volt +",
++  "Catalog": "Browse"
  }
+--- a/crates/sunrise-client/src/title/preset_buttons.rs
++++ b/crates/sunrise-client/src/title/preset_buttons.rs
+@@ -199,7 +199,7 @@
+                 let mut buttons = self.main_buttons(w, h);
+                 // Starling's account, where the game signs in itself: in the top left corner,
+                 // clear of the logo, so vanilla's buttons stay as they are.
+-                if crate::accounts::in_game() {
++                if !cfg!(target_os = "android") && crate::accounts::in_game() {
+                     buttons.push(b(4.0, 4.0, 120.0, &account::main_label(), true, 80));
+                 }
+                 buttons
+--- a/crates/sunrise-client-gameplay/src/game/starling/own_skin.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/own_skin.rs
+@@ -484,7 +484,8 @@
+ 
+     /// Whether the title screen is on its main page, where its player stands.
+     fn title_main(&self) -> bool {
+-        self.client
++        // Volt uses the launcher's account/appearance UI, not a second title widget.
++        !cfg!(target_os = "android") && self.client
+             .title
+             .0
+             .as_ref()
+--- a/extras/mods/controllers/sunrise-mod.toml
++++ b/extras/mods/controllers/sunrise-mod.toml
+@@ -1,5 +1,5 @@
+ id = "sunrise_controllers"
+-name = "Sunrise Controllers"
++name = "Controllers"
+ version = "0.1.0"
+ description = "Gamepad input, DualSense feedback, radial menu, gameplay guide, and on-screen keyboard."
+ authors = ["The Sunrise contributors"]
+--- a/crates/sunrise-client/src/android_control_ui.rs
++++ b/crates/sunrise-client/src/android_control_ui.rs
+@@ -997,9 +997,6 @@
+             p[1] - self.utility_offset_y,
+         ];
+         if (self.expanded || !self.goy_mode) && (3.0..23.0).contains(&p[1]) {
+-            if (39.0..72.0).contains(&p[0]) {
+-                return Some(Action::More);
+-            }
+             if self.expanded && (75.0..108.0).contains(&p[0]) {
+                 return Some(Action::Key(KeyCode::F3));
+             }
+@@ -1063,21 +1060,11 @@
+                 button(b, a, "RMB", rmb.0[0], rmb.0[1], rmb.0[2]);
+             }
+         }
++        // Volt removes the utility menu rather than leaving an invisible touch target.
+         if !self.expanded {
+-            if !self.goy_mode && crate::android_controls::current_hud_opacity_scale() > 0.01 {
+-                button(
+-                    b,
+-                    a,
+-                    "...",
+-                    if self.hub_visible { 39. } else { 3. },
+-                    3.0 + self.utility_offset_y,
+-                    33.0,
+-                );
+-            }
+             return;
+         }
+         for (label, x, width) in [
+-            ("...", 39.0, 33.0),
+             ("F3", 75.0, 33.0),
+             ("F5", 111.0, 33.0),
+             ("Chat", 147.0, 33.0),
+@@ -2930,7 +2917,7 @@
+                     color::with_alpha(accent, bubble_alpha),
+                 );
+                 ui.icon(
+-                    Icon::MenuEquals,
++                    Icon::SunriseLogo,
+                     bx + (bw - 22.0) * 0.5,
+                     by + (bh - 22.0) * 0.5,
+                     22.0,
+@@ -2988,7 +2975,7 @@
+             dx + 52.0,
+             dy + 8.0,
+             text_c,
+-            "Starling Control Hub",
++            "Volt + Controls",
+         );
+         // The line under the title gives way to the Launcher button on a narrow hub.
+         if hub_launcher_button(dx, dy, dw).is_none_or(|r| r[0] >= dx + HUB_LINE_END) {
+--- a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
+@@ -297,6 +297,11 @@
+             .replace(now)
+             .map_or(0., |at| now.duration_since(at).as_secs_f32().min(0.2));
+         let in_menu = self.pad_in_menu();
++        if !in_menu {
++            self.client.mobile.ui.floating_menu = false;
++            self.client.mobile.ui.floating_drag = None;
++        }
++        self.client.mobile.ui.expanded = false;
+         // The F3+F4 switcher opens while F3 is held and picks the mode when F3 is let go: going
+         // into it lets go of nothing, else the cancelled F3 closed it the next frame (#461).
+         if self
+@@ -489,10 +494,12 @@
+                 .mobile
+                 .ui
+                 .draw(b, &self.client.gui.atlas, self.pad_in_menu());
++            if self.pad_in_menu() {
+             self.client
+                 .mobile
+                 .ui
+                 .draw_floating_menu(b, &self.client.gui.atlas, &tc.settings);
++            }
+             area.finish(b);
+         }
+         ui::draw_hud_editor(tc, b, &self.client.gui.atlas, &tc.settings.preset_id, None);
+@@ -1583,7 +1590,8 @@
+         );
+         let p = area.local_point([t.location.x as f32, t.location.y as f32], b.scale);
+         let hub_before = self.client.mobile.ui.hub_state();
+-        if !self.client.mobile.ui.owns_relative(t.id)
++        if self.pad_in_menu()
++            && !self.client.mobile.ui.owns_relative(t.id)
+             && !self.client.mobile.ui.owns_gesture(t.id)
+             && let Some(menu_act) = self.client.mobile.ui.floating_menu_touch(
+                 &mut b,

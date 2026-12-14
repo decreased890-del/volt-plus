@@ -17,7 +17,7 @@ Resources match the tag (two XML files have normalized line endings); generated
 keeps the Gradle placeholders and separate `:rust` process needed by Volt; it does
 not advertise the newer JSON-layout import support.
 
-The five-file patch in `../engine-ui/volt-ui.patch` changes startup branding/log
+The reviewed UI patch in `../engine-ui/volt-ui.patch` changes startup branding/log
 visibility, removes Video Settings and Credits from Android Options navigation,
 and changes settings branding. `tools/volt_engine_ui.py` pins and verifies the
 v0.9.1 source archive and uses upstream's TLS, build-std, runtime and page-alignment

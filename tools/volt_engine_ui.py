@@ -1,4 +1,4 @@
-"""The five-file Volt UI patch on pinned Starling v0.9.1, with upstream TLS/std setup."""
+"""The reviewed Volt UI patch on pinned Starling v0.9.1, with upstream TLS/std setup."""
 import hashlib
 import importlib.util
 import re
@@ -15,6 +15,7 @@ SOURCE_COMMIT = '8eb271b31629aa7941618596b70ca93fc576fcb5'
 SOURCE_SHA256 = '96f42d43c63d5d5e510a781536aeac2cfd5a1517e24b7867c73ce05415d1130a'
 SOURCE_URL = f'https://codeload.github.com/starling-client/starling/tar.gz/{SOURCE_COMMIT}'
 PATCH = ROOT / 'packaging/android/engine-ui/volt-ui.patch'
+MARK = PATCH.parent / 'assets/volt-mark.rgba'
 
 
 def digest(path):
@@ -38,7 +39,7 @@ def prepare_source(cache):
             part.unlink(missing_ok=True)
     source = cache / f'starling-{SOURCE_COMMIT}'
     stamp = source / '.volt-ui-patch-sha256'
-    patch_hash = digest(PATCH)
+    patch_hash = hashlib.sha256((digest(PATCH) + digest(MARK)).encode()).hexdigest()
     if stamp.is_file() and stamp.read_text() == patch_hash:
         return source
     with tempfile.TemporaryDirectory(dir=cache) as scratch:
@@ -54,6 +55,9 @@ def prepare_source(cache):
         extracted = Path(scratch) / source.name
         subprocess.run(['git', 'apply', '--check', str(PATCH)], cwd=extracted, check=True)
         subprocess.run(['git', 'apply', str(PATCH)], cwd=extracted, check=True)
+        mark = extracted / 'crates/sunrise-client/assets/volt/volt-mark.rgba'
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(MARK, mark)
         (extracted / stamp.name).write_text(patch_hash)
         if source.exists():
             shutil.rmtree(source)

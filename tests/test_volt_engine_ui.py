@@ -41,11 +41,30 @@ class VoltUiTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ui.verify_page_alignment(headers)
 
-    def test_patch_is_limited_to_five_ui_files(self):
+    def test_patch_is_limited_to_reviewed_ui_files(self):
         patch = ui.PATCH.read_text()
-        self.assertEqual(patch.count('--- a/'), 5)
+        self.assertEqual(patch.count('--- a/'), 10)
         for expected in ['Volt +', 'Volt Settings...', 'Page::Video | Page::Credits',
                          'logs.is_empty()', 'sunrise.pages.settings']:
             self.assertIn(expected, patch)
-        for unwanted in ['LauncherActivity', 'accounts', 'Browse']:
+        for unwanted in ['LauncherActivity', 'access_token', 'refresh_token']:
             self.assertNotIn(unwanted, patch)
+
+    def test_title_cleanup_disables_both_visual_and_input_paths(self):
+        patch = ui.PATCH.read_text()
+        self.assertIn('!cfg!(target_os = "android") && crate::accounts::in_game()', patch)
+        self.assertIn('fn title_main(&self) -> bool', patch)
+        self.assertIn('!cfg!(target_os = "android") && self.client', patch)
+        self.assertIn('+name = "Controllers"', patch)
+        self.assertIn('+  "Catalog": "Browse"', patch)
+        # The mod's persistent ID must not be renamed: existing enable settings still work.
+        self.assertNotIn('-id = "sunrise_controllers"', patch)
+
+    def test_overlay_visibility_and_hits_are_gated_together(self):
+        patch = ui.PATCH.read_text()
+        self.assertIn('+            if self.pad_in_menu() {', patch)
+        self.assertIn('+        if self.pad_in_menu()', patch)
+        self.assertIn('+        self.client.mobile.ui.expanded = false;', patch)
+        self.assertIn('-                return Some(Action::More);', patch)
+        self.assertEqual(len(ui.MARK.read_bytes()), 96 * 96 * 4)
+        self.assertIn('include_bytes!("../assets/volt/volt-mark.rgba")', patch)

@@ -1,8 +1,8 @@
 # Volt UI on Starling v0.9.1
 
 `volt-ui.patch` applies to source commit `8eb271b31629aa7941618596b70ca93fc576fcb5`.
-It changes only five UI/theme/language files. It does not touch the launcher,
-account handoff, controls or rendering implementation. Boot logs are hidden in
+It changes only the reviewed UI/theme/language files and the Controllers display name. It does not touch the launcher,
+account handoff, control input routing or rendering implementation. Boot logs are hidden in
 the loading UI, not deleted from diagnostic logging. Removed Options buttons do
 not delete their underlying screens or upstream attribution material.
 
@@ -16,3 +16,21 @@ mods compiled for the stock engine as compatible.
 
 Python tests and CI packaging cannot establish device runtime stability. Earlier
 custom-build crashes have no confirmed diagnosis; device testing is required.
+
+Android title cleanup hides the account-switch button and the title-only player/
+Customize widget together with its hit regions. Skin rendering in worlds and
+inventories is untouched. The built-in mod keeps ID `sunrise_controllers` while
+its display name becomes `Controllers`; Catalog buttons use the `Browse` locale
+label. These changes are the first checked batch of the remaining screenshot list.
+
+The next overlay batch removes the utility (`...`) opener and its hit target.
+The Control Hub opener is gated with `pad_in_menu()` in both draw and touch
+handling, so it is absent during gameplay but available on title, pause and
+other screens. Opening gameplay closes any retained hub/drag state. The V+ mark
+is cropped and downsampled directly from the supplied artwork to a 96x96 RGBA
+atlas image; it is not an AI-redrawn approximation. `assets/volt-mark.png` is its
+human-viewable equivalent. Raw RGBA avoids adding a decode path at runtime.
+
+Controls and Browse page layout adaptation, directory changes and verified
+account/control interoperability are separate unfinished work; changing the
+hub title/icon alone does not implement those layouts.
