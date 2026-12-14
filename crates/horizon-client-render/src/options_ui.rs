@@ -3930,7 +3930,9 @@ impl OptionsUi {
         }
         if self.page() == Page::Packs {
             self.watch_data_packs(atlas, (w, h));
-            ui::menu_background(batch, atlas, 0.0, 0.0, w, h, self.in_world);
+            // Pack screens are full-screen overlays. Keep the world/title panorama from showing
+            // through the browser and its lists.
+            batch.fill(atlas, 0.0, 0.0, w, h, crate::hud::rgba(0, 0, 0, 255));
             let blink = self.pack_focus.elapsed().as_millis() as u64;
             let m = crate::screen_draw::Measure(&atlas.font);
             let mouse = (cursor.0.floor() as i32, cursor.1.floor() as i32);
@@ -3943,9 +3945,16 @@ impl OptionsUi {
         let (widgets, top, bottom, content) = self.layout(s, w, h);
         self.size = (w, h);
         let in_world = self.in_world;
-        ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
+        let black_overlay = matches!(page, Page::ShaderPacks);
+        if black_overlay {
+            // The in-game shader-pack page should be an opaque overlay, not a tinted window onto
+            // the scene behind it.
+            batch.fill(atlas, 0.0, 0.0, w, h, crate::hud::rgba(0, 0, 0, 255));
+        } else {
+            ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
+        }
         let list = bottom > top;
-        if list {
+        if list && !black_overlay {
             ui::list_background(batch, atlas, top, bottom, in_world);
         }
         let visible = |wd: &Widget| !wd.list || (wd.y < bottom && wd.y + wd.h > top);
