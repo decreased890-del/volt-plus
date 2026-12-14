@@ -39,6 +39,9 @@ STARLING_ANDROID_JAVA = frozenset(
         "GameActivity.java",
         "GameFolder.java",
         "GameFolderProvider.java",
+        # Original Volt capture UI/service, not recovered game code.
+        "GameRecording.java",
+        "GameRecordingService.java",
         "LauncherActivity.java",
         "NativeMods.java",
         "StarlingActivity.java",
