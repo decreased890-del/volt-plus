@@ -137,6 +137,7 @@ jobs:
             android-dev-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-
       - name: Check public source and packaging boundaries
         run: |
+          set -euxo pipefail
           python3 tools/check_public_tree.py
           python3 -m unittest discover -s tests -p 'test_android_release_audit.py'
           python3 -m unittest discover -s tests -p 'test_volt_engine_ui.py'
