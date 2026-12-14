@@ -43,7 +43,7 @@ class VoltUiTests(unittest.TestCase):
 
     def test_patch_is_limited_to_reviewed_ui_files(self):
         patch = ui.PATCH.read_text()
-        self.assertEqual(patch.count('--- a/'), 13)
+        self.assertEqual(patch.count('--- a/'), 14)
         for expected in ['Volt +', 'Volt Settings...', 'Page::Video | Page::Credits',
                          'logs.is_empty()', 'sunrise.pages.settings']:
             self.assertIn(expected, patch)

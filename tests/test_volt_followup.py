@@ -36,8 +36,8 @@ class FollowupContracts(unittest.TestCase):
     def test_four_binding_imports_survive_runtime_press_and_release(self):
         self.assertIn('+    pub fourth_key: String', PATCH)
         self.assertIn('+        for t in [&self.key, &self.second_key, &self.third_key, &self.fourth_key]', PATCH)
-        self.assertIn('+                    for extra in [second_key, third_key, fourth_key]', PATCH)
-        self.assertIn('+                for extra in [&btn.second_key, &btn.third_key, &btn.fourth_key]', PATCH)
+        self.assertIn('self.custom_fingers.insert(id, owned)', PATCH)
+        self.assertIn('for token in tokens.into_iter().rev()', PATCH)
         self.assertIn('action:horizon.toggle_keyboard', PATCH)
         self.assertIn('action:horizon.open_menu', PATCH)
 

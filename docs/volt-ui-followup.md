@@ -28,12 +28,18 @@ Selected previews: option 1 for both Controls and Browse.
 - On-device selected Microsoft/Ely/offline account, local/cloud skin/cape and world reopen.
 - Imported layout fixtures and hardware/controller interaction in the actual game.
 
-## Explicit remaining limitation
-Full arbitrary foreign-launcher compatibility is NOT implemented. Starling's
-native touch engine does not execute every drawer/layer script, text macro or
-foreign editor feature. Existing launcher conversion plus four key slots covers
-supported native mappings; a full upstream Java overlay integration is a separate
-larger implementation. Do not describe this as 100% compatible or claim device
-validation from Python source-contract checks.
+## Imported-control runtime bridge
+Import conversion remains in the existing launcher. The native runtime now shares
+its binding vocabulary/schema (including hidden layer IDs), executes grouped
+drawer/layer show/hide/toggle actions, visibility toggles and prefilled chat text,
+and repeats held wheel actions every 120 ms. Four-token ownership is tracked per
+finger; shared modifiers, cancellation, layer hiding and toggle releases are
+handled without deriving secondary bindings from a shared primary key.
+
+The CI host harness compiles actual patched ownership/layer methods and exercises
+12 behavior cases; geometry is stubbed, so this is not Android gesture/rendering
+validation. Full arbitrary Java-launcher emulation and 100% compatibility are not
+claimed. Real imported presets, hardware interaction and device sessions still
+need validation.
 
 No PR, release or prerelease. Upstream TLS/build-std settings remain unchanged.

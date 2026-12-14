@@ -132,6 +132,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_android_release_audit.py'
           python3 -m unittest discover -s tests -p 'test_volt_engine_ui.py'
           python3 -m unittest discover -s tests -p 'test_volt_followup.py'
+          python3 -m unittest discover -s tests -p 'test_volt_control_runtime.py'
           python3 -m unittest discover -s tests -p 'test_android_rust_bundle.py'
       - name: Prepare private engine inputs from official downloads
         run: |

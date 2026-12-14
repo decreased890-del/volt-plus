@@ -45,10 +45,13 @@ existing install/update/remove/status actions. No mock catalog listings ship.
 Only these page instances opt into the added `minecraft` UI flag; gameplay HUD
 and layout-editor rendering retain the upstream defaults.
 
-Four key slots from launcher-converted imported presets now survive GoyControl
-load, press/swipe and release. Keyboard/menu action aliases are recognized.
-MCPE retains its single-binding rule. This is not full emulation of arbitrary
-Java launchers: drawer/layer scripting, text macros and every foreign layout
-feature are not implemented by Starling's native touch runtime. Do not call it
-100% compatible. Import conversion remains in Volt's existing launcher; this
-patch does not add a Java overlay runtime to the game.
+Four key slots from launcher-converted imported presets survive load, press/swipe
+and release with per-finger token ownership. The runtime shares the launcher's
+binding vocabulary, layer/hidden schema, drawer/show/hide/visibility actions,
+prefilled chat text and held-scroll repeat behavior. Keyboard/menu aliases remain
+supported. MCPE retains its single-binding rule. The dependency-free Rust host
+harness tests actual patched action/ownership methods in CI, with geometry stubbed.
+
+Import conversion remains in Volt's existing launcher; this patch does not add
+another importer or a Java overlay. Arbitrary foreign features and on-device
+compatibility are not established by these tests; do not claim 100% compatibility.

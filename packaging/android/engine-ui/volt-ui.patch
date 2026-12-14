@@ -509,7 +509,16 @@
          if self.presets_modal_open {
 --- a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
-@@ -297,6 +297,11 @@
+@@ -23,6 +23,8 @@
+     custom_keys: std::collections::HashSet<KeyCode>,
+     custom_pressed_at: std::collections::HashMap<String, u64>,
+     late_custom_releases: Vec<String>,
++    imported_scroll: std::collections::BTreeSet<String>,
++    imported_scroll_at: Option<Instant>,
+     hardware_keys: std::collections::HashSet<KeyCode>,
+     pub touch_shield: bool,
+     pub touch_aim: Option<[f32; 2]>,
+@@ -297,6 +299,11 @@
              .replace(now)
              .map_or(0., |at| now.duration_since(at).as_secs_f32().min(0.2));
          let in_menu = self.pad_in_menu();
@@ -521,7 +530,7 @@
          // The F3+F4 switcher opens while F3 is held and picks the mode when F3 is let go: going
          // into it lets go of nothing, else the cancelled F3 closed it the next frame (#461).
          if self
-@@ -489,10 +494,12 @@
+@@ -489,10 +496,12 @@
                  .mobile
                  .ui
                  .draw(b, &self.client.gui.atlas, self.pad_in_menu());
@@ -534,7 +543,20 @@
              area.finish(b);
          }
          ui::draw_hud_editor(tc, b, &self.client.gui.atlas, &tc.settings.preset_id, None);
-@@ -982,6 +989,14 @@
+@@ -817,6 +826,12 @@
+     }
+     fn android_poll_keyboard(&mut self) {
+         self.android_custom_events();
++        if !self.client.mobile.imported_scroll.is_empty()
++            && self.client.mobile.imported_scroll_at.is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(120)) {
++            self.client.mobile.imported_scroll_at = Some(Instant::now());
++            let held: Vec<_> = self.client.mobile.imported_scroll.iter().cloned().collect();
++            for token in held { self.android_dispatch_custom_token(token.trim_end_matches(".held"), true); }
++        }
+         self.android_sync_pointer();
+         if let Some(ed) = &mut self.client.mobile.controls.editor
+             && std::mem::take(&mut ed.keyboard_request)
+@@ -982,6 +997,18 @@
      pub(super) fn android_dispatch_custom_token(&mut self, name: &str, down: bool) {
          self.client.last_input = Instant::now();
          self.client.pad.in_use = true;
@@ -545,11 +567,32 @@
 +            }
 +            return;
 +        }
++        if let Some(text) = name.strip_prefix("action:horizon.send_text:") {
++            if down { let _ = self.open_chat(text); }
++            return;
++        }
 +        let name = if name == "action:horizon.open_menu" { "key.keyboard.escape" } else { name };
          if down && !self.pad_in_menu() && !self.client.captured && self.client.focused {
              self.capture(true);
          }
-@@ -1583,7 +1598,8 @@
+@@ -1072,6 +1099,16 @@
+             if let Err(error) = self.android_custom_mouse(button, down) {
+                 log::warn!("Custom mouse button: {error}");
+             }
++            return;
++        }
++        if matches!(name, "mouse.scroll.up.held" | "mouse.scroll.down.held") {
++            if down {
++                let fresh = self.client.mobile.imported_scroll.insert(name.to_owned());
++                if fresh {
++                    self.client.mobile.imported_scroll_at = Some(Instant::now());
++                    self.android_dispatch_custom_token(name.trim_end_matches(".held"), true);
++                }
++            } else { self.client.mobile.imported_scroll.remove(name); }
+             return;
+         }
+         if name == "mouse.scroll.up" || name == "mouse.scroll.down" {
+@@ -1583,7 +1620,8 @@
          );
          let p = area.local_point([t.location.x as f32, t.location.y as f32], b.scale);
          let hub_before = self.client.mobile.ui.hub_state();
@@ -559,6 +602,15 @@
              && !self.client.mobile.ui.owns_gesture(t.id)
              && let Some(menu_act) = self.client.mobile.ui.floating_menu_touch(
                  &mut b,
+@@ -2152,6 +2190,8 @@
+         self.debug_key(key, KeyAction::Release);
+     }
+     pub(super) fn android_release_touch_keys(&mut self, cancelled: bool) {
++        self.client.mobile.imported_scroll.clear();
++        self.client.mobile.imported_scroll_at = None;
+         self.client.mobile.ui.clear_modifiers();
+         if cancelled && matches!(self.client.screen, Screen::Inventory | Screen::Creative) {
+             self.client.inv_clicks = Default::default();
 --- a/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
 @@ -29,8 +29,10 @@
@@ -823,7 +875,14 @@
              }
 --- a/crates/sunrise-client-render/src/android_controls/custom.rs
 +++ b/crates/sunrise-client-render/src/android_controls/custom.rs
-@@ -13,6 +13,8 @@
+@@ -1,6 +1,3 @@
+-// Adapted from Horizon Android at fa548eb7abe91c194d3780e4580b9746323cd606 (MIT).
+-// Copyright (c) 2026 Ludovic Marie and the Horizon contributors.
+-// See THIRD_PARTY_NOTICES.md and LICENSE.
+ //! User-added keys share drawing/hit geometry and retain per-finger ownership.
+ use super::*;
+ use layout::Placement;
+@@ -13,10 +10,26 @@
      #[serde(default)]
      pub third_key: String,
      #[serde(default)]
@@ -832,29 +891,76 @@
      pub custom_label: String,
      #[serde(default)]
      pub always_visible: bool,
-@@ -24,6 +26,7 @@
++    #[serde(default)]
++    pub layer_id: String,
++    #[serde(default)]
++    pub hidden: bool,
+     pub layouts: [Placement; 3],
++}
++/// Drawer groups are the player-facing name for `layer_id`: a trigger button and
++/// every button that belongs to the same group form one drawer, like the Aerix
++/// launcher's group button. Six groups is enough to organise a full HUD.
++pub const DRAWER_GROUPS: usize = 6;
++pub fn drawer_group_id(group: usize) -> String {
++    format!("drawer_{}", group + 1)
++}
++pub fn drawer_group_label(group: usize) -> String {
++    format!("Drawer {}", group + 1)
+ }
+ impl CustomButton {
+     pub fn new(key: String, index: usize) -> Self {
+@@ -24,8 +37,11 @@
              key,
              second_key: String::new(),
              third_key: String::new(),
 +            fourth_key: String::new(),
              custom_label: String::new(),
              always_visible: false,
++            layer_id: String::new(),
++            hidden: false,
              layouts: [Placement::new(
-@@ -34,7 +37,8 @@
-         }
-     }
-     pub fn valid_token(token: &str) -> bool {
--        token == "key.keyboard.unknown"
-+        matches!(token, "action:horizon.toggle_keyboard" | "action:horizon.open_menu")
-+            || token == "key.keyboard.unknown"
-             || crate::keybinds::key_code(token).is_some()
-             || crate::keybinds::mouse_button(token).is_some()
-             || matches!(
-@@ -65,12 +69,14 @@
+                 0.68 + (index % 3) as f32 * 0.1,
+                 0.35 + (index / 3 % 3) as f32 * 0.12,
+@@ -41,10 +57,19 @@
+                 token,
+                 "mouse.scroll.up"
+                     | "mouse.scroll.down"
++                    | "mouse.scroll.up.held"
++                    | "mouse.scroll.down.held"
+                     | "mouse.virtual.toggle"
+                     | "mouse.look"
+-                    | "mouse.keyboard"
++                    | "action:horizon.toggle_keyboard"
++                    | "action:horizon.toggle_controls"
++                    | "action:horizon.open_menu"
+             )
++            || token.starts_with("action:horizon.switch_layer:")
++            || token.starts_with("action:horizon.show_layer:")
++            || token.starts_with("action:horizon.hide_layer:")
++            || token.starts_with("action:horizon.toggle_drawer:")
++            || token.starts_with("action:horizon.send_text:")
+             || token
+                 .strip_prefix("action:")
+                 .is_some_and(|name| crate::keybinds::MAPPINGS.iter().any(|m| m.0 == name))
+@@ -65,12 +90,28 @@
          self.key = token;
          self.second_key.clear();
          self.third_key.clear();
 +        self.fourth_key.clear();
++    }
++    /// 0-based drawer group index, or `None` when the button is not a drawer member.
++    pub fn drawer_group(&self) -> Option<usize> {
++        let id = self.layer_id.trim();
++        (0..DRAWER_GROUPS).find(|g| drawer_group_id(*g) == id)
++    }
++    pub fn set_drawer_group(&mut self, group: Option<usize>) {
++        self.layer_id = match group {
++            Some(g) if g < DRAWER_GROUPS => drawer_group_id(g),
++            _ => String::new(),
++        };
++        if group.is_none() {
++            self.hidden = false;
++        }
      }
      pub fn event_slot(&self, slot: usize) -> &str {
          match slot {
@@ -866,15 +972,79 @@
          }
      }
      pub fn set_event_slot(&mut self, slot: usize, token: String) {
-@@ -92,6 +98,7 @@
-                     self.second_key = token;
-                 }
+@@ -83,34 +124,65 @@
+                 };
              }
-+            3 => { self.fourth_key = token; }
+             1 => {
+-                if (self.key.is_empty() || self.key == "key.keyboard.unknown")
+-                    && !token.is_empty()
+-                    && token != "key.keyboard.unknown"
+-                {
+-                    self.key = token;
+-                } else {
+-                    self.second_key = token;
+-                }
++                self.second_key = token;
++            }
++            2 => {
++                self.third_key = token;
+             }
              _ => {
-                 if (self.key.is_empty() || self.key == "key.keyboard.unknown")
-                     && !token.is_empty()
-@@ -106,7 +113,7 @@
+-                if (self.key.is_empty() || self.key == "key.keyboard.unknown")
+-                    && !token.is_empty()
+-                    && token != "key.keyboard.unknown"
+-                {
+-                    self.key = token;
+-                } else {
+-                    self.third_key = token;
+-                }
+-            }
++                self.fourth_key = token;
++            }
++        }
++    }
++    pub fn token_dispatch_priority(token: &str) -> u8 {
++        match token {
++            "key.keyboard.1"
++            | "key.keyboard.2"
++            | "key.keyboard.3"
++            | "key.keyboard.4"
++            | "key.keyboard.5"
++            | "key.keyboard.6"
++            | "key.keyboard.7"
++            | "key.keyboard.8"
++            | "key.keyboard.9"
++            | "action:key.hotbar.1"
++            | "action:key.hotbar.2"
++            | "action:key.hotbar.3"
++            | "action:key.hotbar.4"
++            | "action:key.hotbar.5"
++            | "action:key.hotbar.6"
++            | "action:key.hotbar.7"
++            | "action:key.hotbar.8"
++            | "action:key.hotbar.9"
++            | "action:key.swapOffhand"
++            | "key.keyboard.f"
++            | "mouse.scroll.up"
++            | "mouse.scroll.down" => 0,
++            "key.keyboard.space"
++            | "action:key.jump"
++            | "key.keyboard.left.shift"
++            | "key.keyboard.right.shift"
++            | "action:key.sneak"
++            | "key.keyboard.left.control"
++            | "key.keyboard.right.control"
++            | "action:key.sprint"
++            | "key.keyboard.w"
++            | "key.keyboard.a"
++            | "key.keyboard.s"
++            | "key.keyboard.d"
++            | "action:key.forward"
++            | "action:key.left"
++            | "action:key.back"
++            | "action:key.right" => 1,
++            _ => 2,
+         }
      }
      pub fn active_tokens(&self) -> Vec<String> {
          let mut out = Vec::new();
@@ -883,31 +1053,425 @@
              if !t.is_empty()
                  && t != "key.keyboard.unknown"
                  && Self::valid_token(t)
-@@ -369,13 +376,14 @@
-                 let key = btn.key.clone();
-                 let second_key = btn.second_key.clone();
-                 let third_key = btn.third_key.clone();
-+                let fourth_key = btn.fourth_key.clone();
-                 if key != "key.keyboard.unknown"
-                     && !self.custom_fingers.values().any(|k| *k == key)
-                     && !self.latched_custom.contains(&key)
-                 {
-                     self.custom_fingers.insert(id, key.clone());
-                     self.custom_events.push((key, true));
+-                && !out.contains(t)
+             {
+                 out.push(t.clone());
+             }
+@@ -138,11 +210,18 @@
+         "key.mouse.middle" => "MMB (Pick)".into(),
+         "key.mouse.4" => "Mouse 4".into(),
+         "key.mouse.5" => "Mouse 5".into(),
+-        "mouse.scroll.up" => "Wheel Up".into(),
+-        "mouse.scroll.down" => "Wheel Down".into(),
++        "mouse.scroll.up" | "mouse.scroll.up.held" => "Wheel Up".into(),
++        "mouse.scroll.down" | "mouse.scroll.down.held" => "Wheel Down".into(),
+         "mouse.virtual.toggle" => "Virtual Mouse".into(),
+         "mouse.look" => "Mouse Look".into(),
+-        "mouse.keyboard" => "Keyboard".into(),
++        "action:horizon.toggle_keyboard" => "Keyboard".into(),
++        "action:horizon.toggle_controls" => "GUI Toggle".into(),
++        "action:horizon.open_menu" => "Menu".into(),
++        _ if token.starts_with("action:horizon.switch_layer:") => "Layer".into(),
++        _ if token.starts_with("action:horizon.show_layer:") => "Show Layer".into(),
++        _ if token.starts_with("action:horizon.hide_layer:") => "Hide Layer".into(),
++        _ if token.starts_with("action:horizon.toggle_drawer:") => "Drawer Toggle".into(),
++        _ if token.starts_with("action:horizon.send_text:") => "Send Text".into(),
+         _ => {
+             if let Some(name) = token.strip_prefix("action:") {
+                 let tr = crate::text::Text::translate(name, &[]).plain();
+@@ -188,9 +267,9 @@
+ 
+ pub fn choices(raw_keys: bool) -> Vec<(String, String)> {
+     if raw_keys {
+-        crate::keybinds::keyboard_keys()
++        crate::keybinds::available_keys()
+             .iter()
+-            .map(|name| ((*name).into(), friendly_token_name(name)))
++            .map(|(name, _)| ((*name).into(), friendly_token_name(name)))
+             .collect()
+     } else {
+         crate::keybinds::MAPPINGS
+@@ -227,8 +306,8 @@
+             && self.custom_at(point).is_none()
+             && let Some(token) = self.control_at(point).and_then(Self::inventory_token)
+         {
+-            let pressed = !self.custom_fingers.values().any(|v| v == token);
+-            self.custom_fingers.insert(id, token.into());
++            let pressed = !self.custom_fingers.values().any(|v| v.iter().any(|t| t == token));
++            self.custom_fingers.insert(id, vec![token.into()]);
+             self.fingers.insert(id, (Role::Ignore, point));
+             if pressed {
+                 self.custom_events.push((token.into(), true));
+@@ -289,6 +368,8 @@
+         if self.editor.is_some() {
+             return true;
+         }
++        let button = &self.settings.custom_buttons[index];
++        if button.hidden || (self.hide_non_always_visible && !button.always_visible) { return false; }
+         if self.settings.custom_buttons[index].key == "mouse.virtual.toggle"
+             && (!self.settings.virtual_mouse_enabled
+                 || in_menu && self.settings.control_style == super::ControlStyle::Mcpe)
+@@ -296,7 +377,7 @@
+             return false;
+         }
+         if in_menu {
+-            p.visible_in_menu
++            p.visible_in_menu || (self.settings.control_style == ControlStyle::GoyControl && p.visible_in_game)
+         } else {
+             p.visible_in_game
+         }
+@@ -307,193 +388,129 @@
+                 && layout::contains(self.custom_placement(i).rect(self.aspect()), point)
+         })
+     }
+-    pub(super) fn custom_update(
+-        &mut self,
+-        id: u64,
+-        point: [f32; 2],
+-        started: bool,
+-        ended: bool,
+-    ) -> bool {
+-        if let Some(key) = self.custom_fingers.get(&id).cloned() {
+-            if ended {
+-                self.custom_fingers.remove(&id);
+-                self.fingers.remove(&id);
+-                self.release_custom_key(key);
+-                return true;
+-            }
+-            // If this custom button has Pass-through enabled in gameplay, let TouchControls::update
+-            // also compute camera look delta for this finger!
+-            let passthrough = !self.in_menu
+-                && self
+-                    .fingers
+-                    .get(&id)
+-                    .is_some_and(|(r, _)| matches!(r, Role::Look { .. }));
+-            // A finger that slides off its button onto another swipeable one lets go of the first
+-            // and presses the second, as a finger from outside does. Before, a held finger kept
+-            // its first button whatever it slid onto (#1173, #554: swiping from a hotbar + Use
+-            // button to the next did only the first). A pass-through button's finger turns the
+-            // view and stays.
+-            if !started
+-                && !passthrough
+-                && let Some(index) = self.custom_at(point)
+-                && self.custom_placement(index).swipeable
+-                && let Some(btn) = self.settings.custom_buttons.get(index)
+-            {
+-                let active = btn.active_tokens();
+-                if let Some(next) = active.first().cloned()
+-                    && next != key
+-                    && !self.custom_fingers.values().any(|k| *k == next)
+-                    && !self.latched_custom.contains(&next)
+-                {
+-                    self.custom_fingers.remove(&id);
+-                    self.release_custom_key(key);
+-                    self.custom_fingers.insert(id, next.clone());
+-                    self.custom_events.push((next, true));
+-                    for extra in active.into_iter().skip(1) {
+-                        self.custom_events.push((extra, true));
+-                    }
+-                    self.clicked = true;
++    fn imported_instant(token: &str) -> bool {
++        matches!(token, "mouse.virtual.toggle" | "action:horizon.toggle_keyboard" | "action:horizon.open_menu")
++            || token.starts_with("action:horizon.send_text:")
++    }
++    fn imported_local(token: &str) -> bool {
++        token == "action:horizon.toggle_controls"
++            || ["switch_layer:", "show_layer:", "hide_layer:", "toggle_drawer:"]
++                .iter().any(|suffix| token.starts_with(&format!("action:horizon.{suffix}")))
++    }
++    fn imported_release(&mut self, id: u64) {
++        self.imported_pressed_buttons.remove(&id);
++        if let Some(tokens) = self.custom_fingers.remove(&id) {
++            let mut released = BTreeSet::new();
++            for token in tokens.into_iter().rev() {
++                if !self.latched_custom.contains(&token)
++                    && !self.custom_fingers.values().any(|held| held.contains(&token))
++                    && released.insert(token.clone()) {
++                    self.custom_events.push((token, false));
+                 }
+             }
+-            return !passthrough;
+-        }
+-        // Swipeable custom buttons activate when a moving finger slides over them.
+-        if !started
+-            && !ended
+-            && let Some(index) = self.custom_at(point)
+-        {
+-            let placement = self.custom_placement(index);
+-            if placement.swipeable
+-                && let Some(btn) = self.settings.custom_buttons.get(index)
+-            {
+-                let key = btn.key.clone();
+-                let second_key = btn.second_key.clone();
+-                let third_key = btn.third_key.clone();
+-                if key != "key.keyboard.unknown"
+-                    && !self.custom_fingers.values().any(|k| *k == key)
+-                    && !self.latched_custom.contains(&key)
+-                {
+-                    self.custom_fingers.insert(id, key.clone());
+-                    self.custom_events.push((key, true));
 -                    for extra in [second_key, third_key] {
-+                    for extra in [second_key, third_key, fourth_key] {
-                         if !extra.is_empty()
-                             && CustomButton::valid_token(&extra)
-                             && extra != "key.keyboard.unknown"
-@@ -457,7 +465,7 @@
-         let mut extra_tokens = Vec::new();
-         for btn in &self.settings.custom_buttons {
-             if btn.key == key {
+-                        if !extra.is_empty()
+-                            && CustomButton::valid_token(&extra)
+-                            && extra != "key.keyboard.unknown"
+-                        {
+-                            self.custom_events.push((extra, true));
+-                        }
+-                    }
+-                    self.clicked = true;
+-                }
+-            }
+-        }
+-        if started
+-            && let Some(index) = self.custom_at(point)
+-            && let Some(btn) = self.settings.custom_buttons.get(index)
+-        {
+-            let active = btn.active_tokens();
+-            let Some(key) = active.first().cloned() else {
+-                return false;
+-            };
+-            let extras: Vec<String> = active.into_iter().skip(1).collect();
+-            let placement = self.custom_placement(index);
+-            self.clicked = true;
+-            if placement.toggleable && key != "mouse.virtual.toggle" {
+-                let now_on = !self.latched_custom.remove(&key);
+-                if now_on {
+-                    self.latched_custom.insert(key.clone());
+-                }
+-                self.custom_events.push((key, now_on));
+-                for extra in extras {
+-                    if now_on {
+-                        self.latched_custom.insert(extra.clone());
+-                    } else {
+-                        self.latched_custom.remove(&extra);
+-                    }
+-                    self.custom_events.push((extra, now_on));
+-                }
+-                if !placement.passthrough || self.in_menu {
+-                    self.fingers.insert(id, (Role::Ignore, point));
+-                    return true;
+-                }
+-                return false;
+-            }
+-            let pressed = !self.custom_fingers.values().any(|k| *k == key)
+-                && !self.latched_custom.contains(&key);
+-            self.custom_fingers.insert(id, key.clone());
+-            if pressed {
+-                self.custom_events.push((key, true));
+-                for extra in extras {
+-                    self.custom_events.push((extra, true));
+-                }
+-            }
+-            if placement.passthrough && !self.in_menu {
+-                self.fingers.insert(
+-                    id,
+-                    (
+-                        Role::Look {
+-                            start: point,
+-                            since: Instant::now(),
+-                            dragged: true,
+-                            held_use: false,
+-                            committed: false,
+-                        },
+-                        point,
+-                    ),
+-                );
+-            } else {
+-                self.fingers.insert(id, (Role::Ignore, point));
+-            }
+-            return true;
+-        }
+-        false
+-    }
+-    /// Lets go of `key`, which a finger stopped holding, and of the second and third keys of the
+-    /// buttons it is the key of: unless another finger still holds it or it is latched.
+-    fn release_custom_key(&mut self, key: String) {
+-        if self.custom_fingers.values().any(|k| *k == key) || self.latched_custom.contains(&key) {
+-            return;
+-        }
+-        let mut extra_tokens = Vec::new();
+-        for btn in &self.settings.custom_buttons {
+-            if btn.key == key {
 -                for extra in [&btn.second_key, &btn.third_key] {
-+                for extra in [&btn.second_key, &btn.third_key, &btn.fourth_key] {
-                     if !extra.is_empty()
-                         && CustomButton::valid_token(extra)
-                         && extra != "key.keyboard.unknown"
+-                    if !extra.is_empty()
+-                        && CustomButton::valid_token(extra)
+-                        && extra != "key.keyboard.unknown"
+-                        && !self.latched_custom.contains(extra)
+-                        && !extra_tokens.contains(extra)
+-                    {
+-                        extra_tokens.push(extra.clone());
++        }
++    }
++    fn imported_apply_local(&mut self, token: &str) {
++        let visible_before: Vec<_> = (0..self.settings.custom_buttons.len())
++            .map(|i| self.custom_visible_for_state(i, self.in_menu)).collect();
++        if token == "action:horizon.toggle_controls" {
++            self.hide_non_always_visible = !self.hide_non_always_visible;
++            if self.hide_non_always_visible { self.clear(); }
++        } else {
++            for (prefix, mode) in [("switch_layer:", 0), ("toggle_drawer:", 0), ("show_layer:", 1), ("hide_layer:", 2)] {
++                if let Some(ids) = token.strip_prefix(&format!("action:horizon.{prefix}")) {
++                    let ids: Vec<_> = ids.split(',').map(str::trim).filter(|id| !id.is_empty()).collect();
++                    let any_visible = self.settings.custom_buttons.iter()
++                        .any(|b| ids.contains(&b.layer_id.as_str()) && !b.hidden);
++                    let hidden = match mode { 1 => false, 2 => true, _ => any_visible };
++                    for b in &mut self.settings.custom_buttons {
++                        if ids.contains(&b.layer_id.as_str()) { b.hidden = hidden; }
+                     }
+                 }
+             }
+         }
+-        self.custom_events.push((key, false));
+-        for extra in extra_tokens {
+-            self.custom_events.push((extra, false));
+-        }
++        // A button disappearing while held must not leave its keys or mouse pressed.
++        let release: Vec<_> = self.imported_pressed_buttons.iter()
++            .filter(|(_, index)| !self.custom_visible_for_state(**index, self.in_menu))
++            .map(|(id, _)| *id).collect();
++        for id in release { self.imported_release(id); self.fingers.insert(id, (Role::Ignore, [0.0; 2])); }
++        let hidden_tokens: Vec<_> = self.settings.custom_buttons.iter().enumerate()
++            .filter(|(i, _)| visible_before[*i] && !self.custom_visible_for_state(*i, self.in_menu))
++            .flat_map(|(_, b)| b.active_tokens()).collect();
++        for token in hidden_tokens {
++            if self.latched_custom.remove(&token)
++                && !self.custom_fingers.values().any(|held| held.contains(&token)) {
++                self.custom_events.push((token, false));
++            }
++        }
++    }
++    fn imported_activate(&mut self, id: u64, index: usize, point: [f32; 2]) -> bool {
++        let tokens = self.settings.custom_buttons[index].active_tokens();
++        if tokens.is_empty() { return false; }
++        let placement = self.custom_placement(index);
++        self.clicked = true;
++        for token in tokens.iter().filter(|t| Self::imported_local(t)) { self.imported_apply_local(token); }
++        let tokens: Vec<_> = tokens.into_iter().filter(|t| !Self::imported_local(t)).collect();
++        let latchable: Vec<_> = tokens.iter().filter(|t| !Self::imported_instant(t)).cloned().collect();
++        let turn_on = !latchable.iter().all(|t| self.latched_custom.contains(t));
++        let mut owned = Vec::new();
++        for token in tokens {
++            if Self::imported_instant(&token) {
++                self.custom_events.push((token.clone(), true));
++                self.custom_events.push((token, false));
++            } else if placement.toggleable {
++                if turn_on {
++                    if self.latched_custom.insert(token.clone()) { self.custom_events.push((token, true)); }
++                } else if self.latched_custom.remove(&token)
++                    && !self.custom_fingers.values().any(|held| held.contains(&token)) {
++                    self.custom_events.push((token, false));
++                }
++            } else {
++                let click = matches!(token.as_str(), "key.mouse.left" | "key.mouse.right" | "key.mouse.middle" | "mouse.scroll.up" | "mouse.scroll.down" | "action:key.attack" | "action:key.use" | "action:key.pickItem");
++                if click || (!self.custom_fingers.values().any(|held| held.contains(&token)) && !self.latched_custom.contains(&token)) {
++                    self.custom_events.push((token.clone(), true));
++                }
++                owned.push(token);
++            }
++        }
++        self.custom_fingers.insert(id, owned);
++        self.imported_pressed_buttons.insert(id, index);
++        if placement.passthrough && !self.in_menu {
++            self.fingers.entry(id).or_insert((Role::Look {
++                start: point, since: Instant::now(), dragged: true, held_use: false, committed: false,
++            }, point));
++        } else { self.fingers.insert(id, (Role::Ignore, point)); }
++        true
++    }
++    pub(super) fn custom_update(&mut self, id: u64, point: [f32; 2], started: bool, ended: bool) -> bool {
++        if ended {
++            let had = self.custom_fingers.contains_key(&id) || self.imported_pressed_buttons.contains_key(&id);
++            self.imported_release(id);
++            if had { self.fingers.remove(&id); }
++            return had;
++        }
++        let hit = self.custom_at(point);
++        if self.custom_fingers.contains_key(&id) {
++            let old = self.imported_pressed_buttons.get(&id).copied();
++            if let (Some(old), Some(next)) = (old, hit) {
++                let sneak = self.settings.custom_buttons[old].active_tokens().iter().any(|t|
++                    matches!(t.as_str(), "action:key.sneak" | "key.keyboard.left.shift" | "key.keyboard.right.shift"));
++                if old != next && !sneak && self.custom_placement(old).swipeable && self.custom_placement(next).swipeable {
++                    self.imported_release(id);
++                    self.fingers.remove(&id);
++                    self.imported_activate(id, next, point);
++                }
++            }
++            let passthrough = !self.in_menu && self.fingers.get(&id).is_some_and(|(r, _)| matches!(r, Role::Look { .. }));
++            return !passthrough;
++        }
++        if let Some(index) = hit && (started || self.custom_placement(index).swipeable) {
++            return self.imported_activate(id, index, point);
++        }
++        false
+     }
+     pub fn held_custom_tokens(&self) -> impl Iterator<Item = &str> {
+-        let extra_tokens = self
+-            .settings
+-            .custom_buttons
+-            .iter()
+-            .filter(|btn| {
+-                !btn.key.is_empty()
+-                    && btn.key != "key.keyboard.unknown"
+-                    && (self.custom_fingers.values().any(|k| *k == btn.key)
+-                        || self.latched_custom.contains(&btn.key))
+-            })
+-            .flat_map(|btn| [btn.second_key.as_str(), btn.third_key.as_str()])
+-            .filter(|t| {
+-                !t.is_empty() && *t != "key.keyboard.unknown" && CustomButton::valid_token(t)
+-            });
+-        self.custom_fingers
+-            .values()
+-            .chain(self.latched_custom.iter())
+-            .map(String::as_str)
+-            .chain(extra_tokens)
++        self.custom_fingers.values().flatten().chain(self.latched_custom.iter()).map(String::as_str)
+     }
+     pub fn has_pending_key_events(&self) -> bool {
+         !self.custom_events.is_empty()
+@@ -502,28 +519,11 @@
+         std::mem::take(&mut self.custom_events)
+     }
+     pub(super) fn clear_custom(&mut self) {
+-        let mut keys: std::collections::BTreeSet<_> = std::mem::take(&mut self.custom_fingers)
+-            .into_values()
+-            .collect();
+-        keys.extend(std::mem::take(&mut self.latched_custom));
+-        let mut all_tokens = keys.clone();
+-        for btn in &self.settings.custom_buttons {
+-            if keys.contains(&btn.key)
+-                || (!btn.second_key.is_empty() && keys.contains(&btn.second_key))
+-                || (!btn.third_key.is_empty() && keys.contains(&btn.third_key))
+-            {
+-                for extra in [&btn.key, &btn.second_key, &btn.third_key] {
+-                    if !extra.is_empty()
+-                        && CustomButton::valid_token(extra)
+-                        && extra != "key.keyboard.unknown"
+-                    {
+-                        all_tokens.insert(extra.clone());
+-                    }
+-                }
+-            }
+-        }
+-        self.custom_events
+-            .extend(all_tokens.into_iter().map(|k| (k, false)));
++        let mut tokens: BTreeSet<String> = std::mem::take(&mut self.custom_fingers)
++            .into_values().flatten().collect();
++        tokens.extend(std::mem::take(&mut self.latched_custom));
++        self.imported_pressed_buttons.clear();
++        self.custom_events.extend(tokens.into_iter().map(|t| (t, false)));
+     }
+     pub(super) fn draw_custom(&self, b: &mut HudBatch, a: &HudAtlas) {
+         let hud_scale = if self.editor.is_some() {
+@@ -546,7 +546,7 @@
+             }
+             let [nx, ny, nw, nh] = p.rect(self.aspect());
+             let rect = [nx * b.width, ny * b.height, nw * b.width, nh * b.height];
+-            let held = self.custom_fingers.values().any(|key| *key == button.key);
++            let held = self.custom_fingers.values().any(|keys| keys.contains(&button.key));
+             let toggled = self.latched_custom.contains(&button.key);
+             let pressed = held || toggled;
+             let base_opacity = if self.editor.is_some() {
 --- a/crates/sunrise-client-render/src/android_controls/layout.rs
 +++ b/crates/sunrise-client-render/src/android_controls/layout.rs
 @@ -932,6 +932,7 @@
@@ -918,11 +1482,53 @@
              }
              for p in &mut button.layouts {
                  p.sanitize();
-@@ -1595,6 +1596,7 @@
+@@ -1595,8 +1596,11 @@
                  key: k1.into(),
                  second_key: k2.into(),
                  third_key: String::new(),
 +                fourth_key: String::new(),
                  custom_label: label.into(),
                  always_visible: in_menu,
++                layer_id: String::new(),
++                hidden: false,
                  layouts: [p; 3],
+             }
+         };
+--- a/crates/sunrise-client-render/src/android_controls.rs
++++ b/crates/sunrise-client-render/src/android_controls.rs
+@@ -205,7 +205,9 @@
+     pub editor: Option<editor::Editor>,
+     fingers: BTreeMap<u64, (Role, [f32; 2])>,
+     passthrough_fingers: BTreeSet<u64>,
+-    custom_fingers: BTreeMap<u64, String>,
++    custom_fingers: BTreeMap<u64, Vec<String>>,
++    imported_pressed_buttons: BTreeMap<u64, usize>,
++    pub hide_non_always_visible: bool,
+     latched_custom: BTreeSet<String>,
+     latched_controls: u16,
+     custom_events: Vec<(String, bool)>,
+@@ -258,6 +260,8 @@
+             fingers: BTreeMap::new(),
+             passthrough_fingers: BTreeSet::new(),
+             custom_fingers: BTreeMap::new(),
++            imported_pressed_buttons: BTreeMap::new(),
++            hide_non_always_visible: false,
+             latched_custom: BTreeSet::new(),
+             latched_controls: 0,
+             custom_events: Vec::new(),
+@@ -473,6 +477,7 @@
+     }
+ 
+     pub fn visible_for_state(&self, c: Control, in_menu: bool) -> bool {
++        if self.hide_non_always_visible && self.editor.is_none() { return false; }
+         if !self.visible(c) {
+             return false;
+         }
+@@ -493,6 +498,7 @@
+         }
+     }
+     pub fn visible(&self, c: Control) -> bool {
++        if self.hide_non_always_visible && self.editor.is_none() { return false; }
+         if c == Control::Shield && !self.shield_available && self.editor.is_none() {
+             return false;
+         }
