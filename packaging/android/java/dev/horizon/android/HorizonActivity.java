@@ -780,6 +780,12 @@ public final class HorizonActivity extends android.app.NativeActivity {
         return false;
     }
 
+    /** Stock Starling storage policy: shared Starling when allowed, private files otherwise. */
+    public String starlingGameDirectory() {
+        String shared = io.github.juanluci.starling.StarlingActivity.sharedFolder(this);
+        return shared != null ? shared : getFilesDir().getAbsolutePath();
+    }
+
     /** Launch Starling in process `:rust` using the launcher-selected profile directory. */
     public boolean launchRust(final String storageFolder, final String playerFolder) {
         try {

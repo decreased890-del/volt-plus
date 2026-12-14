@@ -43,3 +43,23 @@ claimed. Real imported presets, hardware interaction and device sessions still
 need validation.
 
 No PR, release or prerelease. Upstream TLS/build-std settings remain unchanged.
+
+## Screenshot / persistence / recording follow-up
+- Browse no longer paints the entire viewport blue. It uses an open left rail,
+  neutral translucent content panel, plain selected navigation and separate help footer.
+- Control Hub uses the same split-panel composition rather than a centered modal shell.
+  On-device visual comparison is still required; no pixel-identical claim is made.
+- Launcher performance overrides are fingerprinted. Existing settings are adopted on
+  upgrade; the same launcher configuration cannot rewrite in-game values every start.
+  Generic handoff file seeding no longer overwrites existing engine preferences.
+- Android game paths now use stock Starling's shared-folder permission policy:
+  shared storage/Starling when permitted, otherwise application-private files. Profiles
+  remain isolated. Missing preference files are copied once, never overwritten;
+  old worlds are not moved/deleted. Private bootstrap/account data stays private.
+- Record adds consent-based silent display capture, quality heights 480/720/1080/1440
+  and FPS targets 30/60/90/120/144, rejecting unsupported encoder combinations.
+  Output is Movies/Volt Plus on Android 10+, app Movies on Android 8/9. Capture stops
+  when the game leaves the foreground; partial/invalid output is removed.
+- Recording WITHOUT visible controls is NOT implemented: it requires a separate
+  game-only render/capture path. This recorder includes the controls and is not a
+  Vulkan render tap. Selected FPS is a target, not a performance guarantee.

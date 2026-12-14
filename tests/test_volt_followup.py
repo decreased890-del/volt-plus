@@ -74,3 +74,33 @@ class FollowupContracts(unittest.TestCase):
         self.assertIn('sync_appearance_to_rust(&handoff.private_home, &handoff.game_home, &profile_key)?;', HANDOFF)
         self.assertIn('"ely{uuid}"', HANDOFF)
         self.assertIn('"offline:{sanitized_offline}"', HANDOFF)
+
+    def test_startup_does_not_reapply_or_overwrite_game_preferences(self):
+        catalog = (ROOT / 'crates/horizon-client/src/android/catalog.rs').read_text()
+        self.assertIn('.volt-applied-overrides.json', catalog)
+        early = catalog[catalog.index('pub fn apply_experimental_to_game'):]
+        self.assertLess(early.index('Some(overrides.as_str())'), early.index('Settings::load(&options_path)'))
+        self.assertIn('if options_path.is_file() && !marker.exists()', early)
+        self.assertIn('if to.exists() { continue; }', HANDOFF)
+        self.assertIn('starling_game_directory()', catalog)
+        self.assertIn('if !destination.exists()', catalog)
+
+    def test_browse_uses_reference_composition_not_full_blue_fill(self):
+        self.assertNotIn('+        ui.fill(0.0, 0.0, w, h, color::hex(0x38_47_62', PATCH)
+        self.assertIn('Find, install and manage content for your game.', PATCH)
+        self.assertIn('r[0]+18.0', PATCH)
+
+    def test_recording_requires_consent_and_cleans_partial_outputs(self):
+        java = ROOT / 'packaging/android/starling-runtime/java/io/github/juanluci/starling'
+        ui = (java / 'GameRecording.java').read_text()
+        service = (java / 'GameRecordingService.java').read_text()
+        manifest = (ROOT / 'packaging/android/starling-runtime/AndroidManifest.xml').read_text()
+        for choices in ['"480", "720", "1080", "1440"', '"30", "60", "90", "120", "144"']:
+            self.assertIn(choices, ui)
+        self.assertIn('createScreenCaptureIntent()', ui)
+        self.assertIn('areSizeAndRateSupported', service)
+        self.assertIn('IS_PENDING, 0', service)
+        self.assertIn('else if (!valid) getContentResolver().delete', service)
+        self.assertIn('Control-free capture is not supported', ui)
+        self.assertIn('FOREGROUND_SERVICE_MEDIA_PROJECTION', manifest)
+        self.assertIn('GameRecordingService.finishNow()', (java / 'StarlingActivity.java').read_text())

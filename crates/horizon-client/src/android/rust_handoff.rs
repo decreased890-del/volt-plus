@@ -102,6 +102,9 @@ fn sync_horizon_files_to_rust(dir: &Path) {
         let from = entry.path();
         let to = dir.join(format!("sunrise{rest}"));
         if from.is_file() {
+            // Existing engine preferences are authoritative after first launch.
+            // Graphics overrides changed in the launcher are explicitly staged by catalog.rs.
+            if to.exists() { continue; }
             let _ = std::fs::copy(&from, &to);
         } else if matches!(rest, "-mods" | "-native-mods") {
             if std::fs::create_dir_all(&to).is_ok()

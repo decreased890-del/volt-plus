@@ -360,6 +360,25 @@ impl Config {
     }
     pub fn game_home(&self, home: &Path) -> PathBuf {
         // Legacy modpack selections are ignored; their files remain untouched.
+        #[cfg(target_os = "android")]
+        if let Some(root) = crate::platform::starling_game_directory() {
+            let target = if self.profile == 0 { root } else {
+                root.join("profiles").join(format!("profile-{}", self.profile))
+            };
+            // Non-destructive preference adoption when leaving the old private profile.
+            // Never move worlds, expose account files, or overwrite an existing Starling setting.
+            let previous = self.profile_home(home);
+            if target != previous && !target.join(".volt-preferences-adopted").exists()
+                && std::fs::create_dir_all(&target).is_ok() {
+                for name in ["options.txt", "sunrise.txt", "horizon-graphics.txt", "sunrise-graphics.txt",
+                    "horizon-touch.json", "sunrise-touch.json", "horizon-extras.txt", "sunrise-extras.txt"] {
+                    let destination = target.join(name);
+                    if !destination.exists() { let _ = std::fs::copy(previous.join(name), destination); }
+                }
+                let _ = std::fs::write(target.join(".volt-preferences-adopted"), b"1");
+            }
+            return target;
+        }
         self.profile_home(home)
     }
     pub fn touch_name_changed(&mut self) {
@@ -404,6 +423,36 @@ impl Config {
         let game = self.game_home(home);
         let _ = std::fs::create_dir_all(&game);
         let options_path = game.join("options.txt");
+        horizon_client::ui_theme::motion::set_game_animations_disabled(self.disable_game_animations);
+        horizon_client::android_runtime::configure_shader_compat(self.shader_compatibility);
+        let overrides = serde_json::json!({
+            "disable_game_animations": self.disable_game_animations,
+            "shader_compatibility": self.shader_compatibility,
+            "shader_pack_guard": self.shader_pack_guard,
+            "super_perf_mode": self.super_perf_mode,
+            "battery_perf_mode": self.battery_perf_mode,
+            "max_fps_mode": self.max_fps_mode,
+            "fast_chunk_upload": self.fast_chunk_upload,
+            "discord_overlay_mode": self.discord_overlay_mode,
+            "render_scale": self.render_scale,
+            "renderer": self.renderer,
+            "gesture_controls": self.gesture_controls,
+            "zero_latency_touch": self.zero_latency_touch,
+        }).to_string();
+        let marker = game.join(".volt-applied-overrides.json");
+        if options_path.is_file() && !marker.exists() {
+            // Upgrade: adopt existing game settings, never reset them to launcher defaults.
+            let _ = std::fs::write(&marker, &overrides);
+            return;
+        }
+        if options_path.is_file() && std::fs::read_to_string(&marker).ok().as_deref() == Some(overrides.as_str()) {
+            return;
+        }
+        // Preserve in-game graphics fields when changing a launcher override, too.
+        let engine_graphics = game.join("sunrise-graphics.txt");
+        if engine_graphics.is_file() {
+            let _ = std::fs::copy(&engine_graphics, game.join("horizon-graphics.txt"));
+        }
         let mut settings = horizon_client::settings::Settings::load(&options_path);
         horizon_client::ui_theme::motion::set_game_animations_disabled(
             self.disable_game_animations,
@@ -513,6 +562,10 @@ impl Config {
         touch_cfg.zero_latency_touch = self.zero_latency_touch;
         let _ = touch_cfg.save_to(&touch_path);
         let _ = std::fs::copy(&touch_path, game.join("sunrise-touch.json"));
+        // Mark only after all launcher overrides have been applied. Future starts leave
+        // the game's own values alone until these launcher switches change.
+        let part = marker.with_extension("partial");
+        if std::fs::write(&part, overrides).is_ok() { let _ = std::fs::rename(part, marker); }
     }
 }
 pub const CATALOG_PAGE_SIZE: usize = 10;

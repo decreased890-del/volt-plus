@@ -76,6 +76,7 @@ public class StarlingActivity extends NativeActivity {
     /** Game directory selected by the Volt Plus launcher for this profile. */
     public static final String EXTRA_GAME_FOLDER = "dev.horizon.android.GAME_FOLDER";
 
+    private GameRecording gameRecording;
     private DisplayPreferences displayPreferences;
     private static final int PICK_FILE = 1;
     /** Horizon Android's folder picked: its worlds and packs come over (SunriseImport). */
@@ -166,7 +167,7 @@ public class StarlingActivity extends NativeActivity {
     /** Shared storage's Starling folder when the player allowed the app to use it, else null:
      *  StarlingDev for Starling Dev (build_apk.py --dev) and StarlingPreview for Starling Preview
      *  (--preview), which keep out of the release's. */
-    static String sharedFolder(Context context) {
+    public static String sharedFolder(Context context) {
         boolean allowed = Build.VERSION.SDK_INT >= 30
                 ? Environment.isExternalStorageManager()
                 : context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -241,6 +242,7 @@ public class StarlingActivity extends NativeActivity {
         onStorage(gameFolder());
         super.onCreate(savedInstanceState);
         displayPreferences = new DisplayPreferences(this);
+        gameRecording = new GameRecording(this);
         // Made here, on the UI thread: the game reads and writes it from its own.
         clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         // As games do: watching, a controller or a benchmark can go minutes without a touch.
@@ -512,6 +514,10 @@ public class StarlingActivity extends NativeActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == GameRecording.REQUEST) {
+            if (gameRecording != null) gameRecording.result(resultCode, data);
+            return;
+        }
         if (requestCode == PICK_FILE && resultCode == RESULT_OK && data != null
                 && data.getData() != null) {
             // The game shows the copy arriving in its inbox, then the import.
@@ -526,8 +532,16 @@ public class StarlingActivity extends NativeActivity {
     }
 
     @Override
+    protected void onStop() {
+        GameRecordingService.finishNow();
+        stopService(new Intent(this, GameRecordingService.class));
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         // The world was saved when the game left the screen (game/saving.rs, save_for_background).
+        GameRecordingService.finishNow();
         android.os.Process.killProcess(android.os.Process.myPid());
         super.onDestroy();
     }

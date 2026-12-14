@@ -873,3 +873,12 @@ pub fn read_apk_asset(name: &str) -> Option<Vec<u8>> {
         asset.buffer().ok().map(|b| b.to_vec())
     })
 }
+
+/// Uses exactly the stock Starling shared-directory/permission policy.
+pub fn starling_game_directory() -> Option<std::path::PathBuf> {
+    with_context(|env, activity| {
+        let value = env.call_method(activity, "starlingGameDirectory", "()Ljava/lang/String;", &[])?.l()?;
+        let text: String = env.get_string(&value.into())?.into();
+        Ok(std::path::PathBuf::from(text))
+    })
+}

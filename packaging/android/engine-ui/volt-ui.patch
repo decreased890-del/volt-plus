@@ -396,11 +396,12 @@
  fn hub_metrics(w: f32, h: f32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32) {
 -    let dw = (w - 16.0).clamp(352.0, 610.0);
 -    let dh = (h - 12.0).clamp(264.0, 420.0);
-+    let dw = (w - 20.0).clamp(352.0, 1000.0);
-+    let dh = (h - 20.0).clamp(264.0, 600.0);
++    let dw = (w - 40.0).max(352.0);
++    let dh = (h - 30.0).max(264.0);
      let dx = (w - dw) * 0.5;
      let dy = (h - dh) * 0.5;
-     let side_w = (dw * 0.25).clamp(114.0, 148.0);
+-    let side_w = (dw * 0.25).clamp(114.0, 148.0);
++    let side_w = (dw * 0.235).clamp(114.0, 260.0);
      let cx = dx + side_w + 16.0;
      let cw = dw - side_w - 32.0;
      let body_top = dy + 54.0;
@@ -439,10 +440,10 @@
 -        let accent_fg = theme.accent_text;
 -        let text_c = theme.text_primary;
 -        let muted_c = theme.text_muted;
-+        let surface_bg = rgba(64, 77, 101, 205);
++        let surface_bg = rgba(28, 33, 43, 175);
 +        let sidebar_bg = rgba(53, 67, 91, 145);
-+        let card_bg = rgba(82, 92, 111, 100);
-+        let card_sel = rgba(150, 166, 193, 110);
++        let card_bg = rgba(82, 92, 111, 0);
++        let card_sel = rgba(190, 200, 218, 45);
 +        let border_c = rgba(187, 199, 217, 80);
 +        let accent = rgba(228, 233, 241, 255);
 +        let accent_hi = rgba(255, 255, 255, 255);
@@ -461,7 +462,33 @@
                      bx + (bw - 22.0) * 0.5,
                      by + (bh - 22.0) * 0.5,
                      22.0,
-@@ -2988,7 +2976,7 @@
+@@ -2952,21 +2940,16 @@
+         }
+ 
+         // Backdrop scrim & Modal Shell with expressive entrance slide
+-        let scrim_a = (185.0 * open_ease.clamp(0.35, 1.0)).round() as u8;
++        let scrim_a = (40.0 * open_ease.clamp(0.35, 1.0)).round() as u8;
+         ui.fill(0.0, 0.0, w, h, rgba(6, 5, 14, scrim_a));
+         let (dw, dh, dx, dy_base, side_w, cx, cw, body_top_base, body_h) = hub_metrics(w, h);
+         let slide_y = (1.0 - open_ease) * 18.0;
+         let dy = dy_base + slide_y;
+         let body_top = body_top_base + slide_y;
+ 
+-        ui.rounded(dx + 2.0, dy + 6.0, dw, dh, 20.0, rgba(0, 0, 0, 170));
+-        ui.rounded(dx, dy, dw, dh, 20.0, surface_bg);
+-
+-        // Left Sidebar Background & Vertical Divider
+-        ui.rounded(dx + 2.0, dy + 48.0, side_w, dh - 50.0, 16.0, sidebar_bg);
+-        ui.fill(dx + side_w, dy + 48.0, 1.0, dh - 48.0, border_c);
+-        ui.fill(dx, dy + 47.0, dw, 1.0, border_c);
+-        ui.stroke_rounded(dx, dy, dw, dh, 20.0, 1.4, border_c);
++        ui.fill(dx + side_w + 4.0, dy, dw-side_w-4.0, dh-72.0, surface_bg);
++        ui.fill(dx + side_w + 4.0, dy+dh-62.0, dw-side_w-4.0, 62.0, rgba(18,23,32,185));
++        ui.fill(cx, dy + 47.0, cw, 1.0, border_c);
+ 
+         // Top Header Bar with Active Control System Mode Badge
+         ui.rounded(dx + 14.0, dy + 9.0, 30.0, 30.0, 9.0, card_sel);
+@@ -2988,7 +2971,7 @@
              dx + 52.0,
              dy + 8.0,
              text_c,
@@ -470,25 +497,47 @@
          );
          // The line under the title gives way to the Launcher button on a narrow hub.
          if hub_launcher_button(dx, dy, dw).is_none_or(|r| r[0] >= dx + HUB_LINE_END) {
-@@ -3027,7 +3015,7 @@
+@@ -3027,8 +3010,8 @@
          }
  
          // "Done" Button in top-right
 -        let done_r = [dx + dw - 76.0, dy + 10.0, 62.0, 28.0];
+-        ui.rounded(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, card_bg);
 +        let done_r = [dx + 10.0, dy + dh - 38.0, side_w - 20.0, 28.0];
-         ui.rounded(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, card_bg);
++        ui.rounded(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, rgba(100, 104, 112, 255));
          ui.border(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, border_c);
          ui.centered_fit(Face::SemiBold, 11.0, done_r, text_c, "Done");
-@@ -3047,7 +3035,7 @@
+ 
+@@ -3046,15 +3029,15 @@
+             let active = self.hub_tab == ti as u8;
              let tr = [dx + 10.0, ty, side_w - 18.0, 34.0];
              if active {
-                 ui.rounded(tr[0], tr[1], tr[2], tr[3], 10.0, accent);
+-                ui.rounded(tr[0], tr[1], tr[2], tr[3], 10.0, accent);
 -                ui.rounded(tr[0] - 4.0, tr[1] + 7.0, 3.0, 20.0, 1.5, accent_hi);
++                ui.fill(tr[0], tr[1], tr[2], tr[3], card_sel);
 +                ui.fill(tr[0] - 4.0, tr[1] + 2.0, 3.0, 30.0, accent_hi);
              }
              let fg = if active { text_c } else { muted_c };
-             ui.icon(ic, tr[0] + 9.0, tr[1] + 9.0, 15.0, fg);
-@@ -4055,6 +4043,18 @@
+-            ui.icon(ic, tr[0] + 9.0, tr[1] + 9.0, 15.0, fg);
++            let _ = ic;
+             ui.text(
+                 if active { Face::SemiBold } else { Face::Medium },
+                 10.6,
+-                tr[0] + 29.0,
++                tr[0] + 12.0,
+                 tr[1] + 8.0,
+                 fg,
+                 lbl,
+@@ -3085,7 +3068,7 @@
+                                right_badge: Option<&str>| {
+             let row_h = 46.0;
+             ui.rounded(cx, ry, cw, row_h, 11.0, card_bg);
+-            ui.border(cx, ry, cw, row_h, 11.0, border_c);
++            ui.fill(cx, ry+row_h, cw, 0.7, border_c);
+             ui.text(Face::SemiBold, 11.0, cx + 14.0, ry + 6.0, text_c, title);
+             ui.text(Face::Regular, 9.2, cx + 14.0, ry + 24.0, muted_c, sub);
+             if let Some(state) = on {
+@@ -4055,6 +4038,18 @@
              ui.rounded(track_x, track_y, 3.0, track_h, 1.5, rgba(255, 255, 255, 24));
              ui.rounded(track_x, thumb_y, 3.0, thumb_h, 1.5, accent_hi);
          }
@@ -613,19 +662,27 @@
              self.client.inv_clicks = Default::default();
 --- a/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
-@@ -29,8 +29,10 @@
+@@ -29,14 +29,16 @@
  // system's smallest finger target, 48 dp, is about 78 of them.
  const MARGIN: f32 = 16.0;
  /// What's above and below the list.
 -const HEAD_H: f32 = 158.0;
 -const FOOT_H: f32 = 78.0;
-+const HEAD_H: f32 = 76.0;
-+const SIDE_W: f32 = 300.0;
++const HEAD_H: f32 = 98.0;
++const SIDE_W: f32 = 360.0;
 +const LIST_X: f32 = SIDE_W + 24.0;
-+const FOOT_H: f32 = 140.0;
++const FOOT_H: f32 = 164.0;
  /// A row and the gap under it: three and a half rows show on a phone.
- const ROW_H: f32 = 132.0;
+-const ROW_H: f32 = 132.0;
++const ROW_H: f32 = 104.0;
  const ROW_GAP: f32 = 12.0;
+ /// A row's button.
+ const ROW_BUTTON_W: f32 = 190.0;
+-const ROW_BUTTON_H: f32 = 80.0;
++const ROW_BUTTON_H: f32 = 56.0;
+ /// The line at the end of the list.
+ const END_H: f32 = 96.0;
+ const CLEAR_W: f32 = 96.0;
 @@ -183,11 +185,14 @@
  /// A button's look: filled with the accent when `lit`.
  fn plate(ui: &mut Ui<'_>, rect: [f32; 4], text: &str, lit: bool) {
@@ -643,7 +700,7 @@
      label(ui, rect, ink, text);
  }
  
-@@ -351,7 +356,7 @@
+@@ -351,15 +356,16 @@
      drawn: &mut Vec<([f32; 4], Act)>,
  ) {
      let (top, bottom) = (HEAD_H, ui.h - FOOT_H);
@@ -652,16 +709,17 @@
      let text_w = row_w - ROW_BUTTON_W - 44.0;
      let rows = shared.feed.rows();
      let scrolled = card.list.offset;
-@@ -359,7 +364,7 @@
+     for i in list::rows_shown(scrolled, bottom - top, ROW_H, rows.len()) {
          let project = &rows[i];
          let y = top + i as f32 * ROW_H - scrolled;
++        if y < top || y + ROW_H > bottom { continue; }
          let row = ROW_H - ROW_GAP;
 -        ui.rounded(MARGIN, y, row_w, row, 12.0, color::raised());
-+        ui.rounded(LIST_X, y, row_w, row, 12.0, color::raised());
++        ui.fill(LIST_X + 18.0, y + row, row_w - 42.0, 1.0, color::hex(0xaa_b6_cc, 42));
          let title = if starling_catalog::is_native_mod(project) {
              format!("{} (native mod)", project.title)
          } else {
-@@ -369,7 +374,7 @@
+@@ -369,7 +375,7 @@
          ui.text(
              Face::Semibold,
              TITLE_TEXT,
@@ -670,16 +728,17 @@
              y + 8.0,
              color::text(),
              &title,
-@@ -380,7 +385,7 @@
+@@ -380,15 +386,15 @@
              ui.text(
                  Face::Regular,
                  BODY_TEXT,
 -                MARGIN + 14.0,
 +                LIST_X + 14.0,
                  line_y,
-                 color::MUTED,
+-                color::MUTED,
++                color::hex(0xcc_cc_cc, 255),
                  &line,
-@@ -388,7 +393,7 @@
+             );
              line_y += BODY_LINE;
          }
          let rect = [
@@ -688,7 +747,16 @@
              y + (row - ROW_BUTTON_H) / 2.0,
              ROW_BUTTON_W,
              ROW_BUTTON_H,
-@@ -439,12 +444,12 @@
+@@ -426,7 +432,7 @@
+     }
+ 
+     let y = top + content_h(rows.len()) - END_H - scrolled;
+-    if y >= bottom {
++    if y < top || y + END_H > bottom {
+         return;
+     }
+     let (line, ink) = match shared.feed.tail() {
+@@ -439,12 +445,12 @@
      let lines = fitted_lines(ui, Face::Regular, BODY_TEXT, text_w, 2, &line);
      let mut line_y = y + (END_H - lines.len() as f32 * BODY_LINE) / 2.0;
      for line in lines {
@@ -703,7 +771,7 @@
              y + (END_H - ROW_BUTTON_H) / 2.0,
              ROW_BUTTON_W,
              ROW_BUTTON_H,
-@@ -458,94 +463,28 @@
+@@ -458,94 +464,32 @@
  
  /// The title, Close, the three shelves and the search box.
  fn draw_head(ui: &mut Ui<'_>, card: &Catalog, edge: f32, drawn: &mut Vec<([f32; 4], Act)>) {
@@ -784,14 +852,15 @@
 -        let end = search[0] + 16.0 + ui.measure(Face::Regular, BODY_TEXT, &typed);
 -        ui.fill(end + 1.0, search[1] + 18.0, 2.0, 36.0, color::ACCENT);
 -    }
-+    ui.text(Face::Semibold, TITLE_TEXT, MARGIN, 26.0, color::text(), "Browse");
++    ui.text(Face::Semibold, TITLE_TEXT, 54.0, 28.0, color::text(), "Browse");
 +    let height = ui.h;
-+    button(ui, [MARGIN, height - 64.0, SIDE_W - 2.0*MARGIN, 48.0], "Done", false, Act::Close, drawn);
-+    let search = [MARGIN, 86.0, SIDE_W - 2.0*MARGIN, 52.0];
++    button(ui, [54.0, height - 68.0, SIDE_W - 66.0, 48.0], "Done", false, Act::Close, drawn);
++    let search = [54.0, 90.0, SIDE_W - 66.0, 42.0];
++    ui.fill(search[0]-1.0, search[1]-1.0, search[2]+2.0, search[3]+2.0, color::hex(0xaa_aa_aa, 255));
 +    ui.fill(search[0], search[1], search[2], search[3], color::hex(0x00_00_00, 230));
 +    let typed = if card.query.is_empty() { "Search..." } else { card.query.as_str() };
 +    let typed = fitted(ui, Face::Regular, BODY_TEXT, search[2] - 24.0 - CLEAR_W, typed);
-+    ui.text(Face::Regular, BODY_TEXT, search[0]+10.0, search[1]+10.0, color::text(), &typed);
++    ui.text(Face::Regular, BODY_TEXT, search[0]+10.0, search[1]+8.0, color::text(), &typed);
      if !card.query.is_empty() {
 -        let clear = [
 -            search[0] + search[2] - CLEAR_W,
@@ -800,23 +869,54 @@
 -            search[3],
 -        ];
 -        label(ui, clear, color::MUTED, "Clear");
+-        drawn.push((clear, Act::Clear));
 +        let clear = [search[0]+search[2]-CLEAR_W, search[1], CLEAR_W, search[3]];
-+        label(ui, clear, color::text(), "Clear");
-         drawn.push((clear, Act::Clear));
++        label(ui, clear, color::text(), "Clear"); drawn.push((clear, Act::Clear));
      }
      drawn.push((search, Act::Search));
 +    for (i, (shelf, name)) in SHELVES.into_iter().enumerate() {
-+        let r = [MARGIN, 170.0+i as f32*58.0, SIDE_W-2.0*MARGIN, 50.0];
-+        if card.shelf == shelf { ui.fill(r[0]-4.0, r[1], 3.0, r[3], color::text()); }
-+        button(ui, r, name, card.shelf == shelf, Act::Shelf(shelf), drawn);
++        let r = [54.0, 166.0+i as f32*48.0, SIDE_W-66.0, 44.0];
++        if card.shelf == shelf {
++            ui.fill(r[0], r[1], r[2], r[3], color::hex(0xee_ee_ff, 36));
++            ui.fill(r[0], r[1], 4.0, r[3], color::text());
++        }
++        ui.text(Face::Regular, BODY_TEXT, r[0]+18.0, r[1]+9.0, color::text(), name);
++        drawn.push((r, Act::Shelf(shelf)));
 +    }
 +    let title = SHELVES.iter().find(|(s, _)| *s == card.shelf).map_or("Browse", |(_, n)| *n);
-+    ui.text(Face::Semibold, TITLE_TEXT, LIST_X+14.0, 26.0, color::text(), title);
-+    ui.fill(LIST_X, 67.0, edge-LIST_X, 2.0, color::hex(0xaa_b6_cc, 100));
++    ui.text(Face::Semibold, TITLE_TEXT, LIST_X+28.0, 44.0, color::text(), title);
++    ui.fill(LIST_X+20.0, 84.0, edge-LIST_X-40.0, 2.0, color::hex(0xaa_b6_cc, 75));
  }
  
  /// The versions toggle on its shelf, and what an install says.
-@@ -595,13 +534,13 @@
+@@ -556,7 +500,7 @@
+     edge: f32,
+     drawn: &mut Vec<([f32; 4], Act)>,
+ ) {
+-    let foot = ui.h - FOOT_H + 7.0;
++    let foot = ui.h - FOOT_H + 90.0;
+     let mut right = edge;
+     if card.shelf == Shelf::Mods {
+         let on = auto_updates_on(&card.home);
+@@ -569,7 +513,7 @@
+         right -= width;
+         button(
+             ui,
+-            [right, foot, width, 64.0],
++            [right, foot, width, 46.0],
+             name,
+             on,
+             Act::AutoUpdate,
+@@ -587,7 +531,7 @@
+         right -= width;
+         button(
+             ui,
+-            [right, foot, width, 64.0],
++            [right, foot, width, 46.0],
+             name,
+             card.everything,
+             Act::Everything,
+@@ -595,13 +539,13 @@
          );
          right -= 12.0;
      }
@@ -834,7 +934,7 @@
      } else if let Some((notice, failed)) = &card.notice {
          let ink = if *failed {
              color::DANGER
-@@ -610,7 +549,7 @@
+@@ -610,7 +554,7 @@
          };
          let mut y = foot;
          for line in fitted_lines(ui, Face::Regular, BODY_TEXT, status_w, 2, notice) {
@@ -843,7 +943,7 @@
              y += BODY_LINE;
          }
      }
-@@ -1041,14 +980,17 @@
+@@ -1041,14 +985,18 @@
          }
          let shared = card.shared.lock().unwrap_or_else(PoisonError::into_inner);
          let mut ui = Ui::new(&self.client.gui.atlas, batch, (-1.0, -1.0));
@@ -852,19 +952,21 @@
          let edge = w - MARGIN - if card.typing { w * NAV_BAR_SHARE } else { 0.0 };
          let mut drawn = Vec::new();
 -        ui.fill(0.0, 0.0, w, h, color::bg());
-+        ui.fill(0.0, 0.0, w, h, color::hex(0x38_47_62, 210));
-+        ui.fill(LIST_X, HEAD_H, edge-LIST_X, h-HEAD_H-FOOT_H, color::hex(0x2b_36_4d, 180));
++        // Keep the game/menu backdrop visible, like the native Minecraft settings screen.
++        ui.fill(0.0, 0.0, w, h, color::hex(0x10_15_20, 40));
++        ui.fill(LIST_X, 20.0, edge-LIST_X, h-FOOT_H-20.0, color::hex(0x1c_21_2b, 175));
++        ui.fill(LIST_X, h-FOOT_H+10.0, edge-LIST_X, FOOT_H-30.0, color::hex(0x12_17_20, 185));
++        let title = SHELVES.iter().find(|(s, _)| *s == card.shelf).map_or("Browse", |(_, n)| *n);
++        ui.text(Face::Semibold, TITLE_TEXT, LIST_X+28.0, h-FOOT_H+26.0, color::text(), title);
++        ui.text(Face::Regular, BODY_TEXT, LIST_X+28.0, h-FOOT_H+60.0, color::hex(0xcc_cc_cc, 255), "Find, install and manage content for your game.");
          draw_list(&mut ui, card, &shared, edge, &mut drawn);
-         // The rows go under these two.
+-        // The rows go under these two.
 -        ui.fill(0.0, 0.0, w, HEAD_H, color::bg());
 -        ui.fill(0.0, h - FOOT_H, w, FOOT_H, color::bg());
-+        ui.fill(0.0, 0.0, w, HEAD_H, color::hex(0x38_47_62, 245));
-+        ui.fill(0.0, h - FOOT_H, w, FOOT_H, color::hex(0x38_47_62, 245));
-+        ui.fill(MARGIN, HEAD_H, SIDE_W-2.0*MARGIN, h-HEAD_H-FOOT_H, color::hex(0x38_47_62, 245));
          draw_head(&mut ui, card, edge, &mut drawn);
          draw_foot(&mut ui, card, &shared, edge, &mut drawn);
          if let Some(project) = &card.removing {
-@@ -1073,7 +1015,7 @@
+@@ -1073,7 +1021,7 @@
          let card = &mut self.client.catalog;
          let tapped = match touch.phase {
              TouchPhase::Started => {
