@@ -1079,18 +1079,6 @@
          _ => {
              if let Some(name) = token.strip_prefix("action:") {
                  let tr = crate::text::Text::translate(name, &[]).plain();
-@@ -188,9 +267,9 @@
- 
- pub fn choices(raw_keys: bool) -> Vec<(String, String)> {
-     if raw_keys {
--        crate::keybinds::keyboard_keys()
-+        crate::keybinds::available_keys()
-             .iter()
--            .map(|name| ((*name).into(), friendly_token_name(name)))
-+            .map(|(name, _)| ((*name).into(), friendly_token_name(name)))
-             .collect()
-     } else {
-         crate::keybinds::MAPPINGS
 @@ -227,8 +306,8 @@
              && self.custom_at(point).is_none()
              && let Some(token) = self.control_at(point).and_then(Self::inventory_token)
