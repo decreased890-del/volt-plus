@@ -161,7 +161,7 @@ impl OptionsUi {
                     tr("options.online"),
                     Act::Push(Page::Online),
                 ));
-                let mut entries = vec![
+                let entries = [
                     // Everywhere for the layers and Main Hand; `skin_page` adds the name and skin.
                     ("options.skinCustomisation", Some(Page::Skin)),
                     ("options.sounds", Some(Page::Sound)),
@@ -170,15 +170,23 @@ impl OptionsUi {
                     ("options.chat", Some(Page::Chat)),
                     ("options.resourcepack", Some(Page::Packs)),
                     ("options.accessibility", Some(Page::Accessibility)),
+                    // Volt + settings and the game's Mods page, after the standard options.
+                    ("sunrise.pages.open.sunrise_settings", Some(Page::Sunrise)),
+                    ("sunrise.pages.open.mods", Some(Page::NativeGame)),
                 ];
-                if sunrise_extras() {
-                    entries.extend([
-                        ("sunrise.pages.open.sunrise_settings", Some(Page::Sunrise)),
-                        ("sunrise.pages.open.mods", Some(Page::NativeGame)),
-                    ]);
+                // Without the extras, keep vanilla's Telemetry Data slot and omit the two
+                // optional pages at the end.
+                let plain;
+                let entries: &[_] = if sunrise_extras() {
+                    &entries
                 } else {
-                    entries.push(("options.telemetry", None));
-                }
+                    plain = [
+                        &entries[..entries.len() - 2],
+                        &[("options.telemetry", None)],
+                    ]
+                    .concat();
+                    &plain
+                };
                 let entries = with_diagnostics(entries);
                 let rows = entries.len().div_ceil(2) as f32;
                 let gy = (61.0 + 30.0f32).min(h - 33.0 - rows * 24.0);

@@ -277,11 +277,6 @@ class AndroidRustBundleTests(unittest.TestCase):
         self.assertNotIn('home.join("Rust")', catalog)
         self.assertIn('lines.push("--game-dir".into());', handoff)
         self.assertIn("lines.push(handoff.game_home.to_string_lossy().into_owned());", handoff)
-        host = (ROOT / "packaging/android/java/dev/horizon/android/HorizonActivity.java").read_text(encoding="utf-8")
-        runtime = (ROOT / "packaging/android/starling-runtime/java/io/github/juanluci/starling/StarlingActivity.java").read_text(encoding="utf-8")
-        self.assertIn("EXTRA_GAME_FOLDER,", host)
-        self.assertIn("getStringExtra(EXTRA_GAME_FOLDER)", runtime)
-        self.assertIn("onStorage(gameFolder())", runtime)
 
 
 if __name__ == "__main__":

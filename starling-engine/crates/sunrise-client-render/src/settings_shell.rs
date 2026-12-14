@@ -242,7 +242,7 @@ pub(crate) fn mark(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, title
     let (x, y) = (cols.side_x, cols.side_y);
     style::fill(batch, atlas, [x, y + 2.0, 6.0, 6.0], style::accent());
     let brand = Text::literal(if cfg!(target_os = "android") {
-        "Nemesis"
+        "Volt +"
     } else {
         "Sunrise"
     });

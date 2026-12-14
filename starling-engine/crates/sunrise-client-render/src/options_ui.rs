@@ -8777,25 +8777,26 @@ mod tests {
         );
     }
 
-    /// OptionsScreen's Video Settings button opens VideoSettingsScreen, not Sunrise's graphics
-    /// settings, which are Sunrise Settings' first pages.
+    /// The Options screen hides Video Settings and Credits & Attribution, and names the graphics
+    /// page Volt + Settings. The underlying video page remains available internally.
     #[test]
-    fn sunrise_settings_opens_on_graphics_and_video_settings_opens_vanilla() {
+    fn options_root_hides_video_and_credits_and_labels_volt_settings() {
         let s = Settings::default();
         let mut ui = OptionsUi::default();
         let (widgets, _, _, _) = ui.layout(&s, 427.0, 240.0);
-        let video = widgets.iter().find(|w| match &w.kind {
-            WKind::Button { label, .. } => label.plain() == lang::get("options.video"),
-            _ => false,
-        });
-        let Some(Widget {
-            kind: WKind::Button { act, .. },
-            ..
-        }) = video
-        else {
-            panic!("no Video Settings button");
-        };
-        assert!(matches!(act, Act::Push(Page::Video)), "{act:?}");
+        assert!(!widgets.iter().any(|w| matches!(
+            &w.kind,
+            WKind::Button { label, .. } if label.plain() == lang::get("options.video")
+        )));
+        assert!(!widgets.iter().any(|w| matches!(
+            &w.kind,
+            WKind::Button { label, .. } if label.plain() == lang::get("options.credits_and_attribution")
+        )));
+        assert!(widgets.iter().any(|w| matches!(
+            &w.kind,
+            WKind::Button { label, .. } if label.plain() == lang::get("sunrise.pages.open.sunrise_settings")
+        )));
+        assert_eq!(lang::get("sunrise.pages.settings"), "Volt + Settings");
         // Nothing of Sunrise's graphics screen sits on vanilla's.
         ui.show(Page::Video);
         let (widgets, _, _, _) = ui.layout(&s, 427.0, 4000.0);
