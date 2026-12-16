@@ -102,7 +102,11 @@ class VoltUiTests(unittest.TestCase):
                          'pub fn set_fire_overlay_style(', 'OpenModsHudEditor',
                          'fn draw_compass_strip(', 'pub fn handle_hud_editor_touch(',
                          'pub fn handle_zoom_pill_touch(',
-                         'self.client.settings.touch = self.client.mobile.controls.settings.clone();']:
+                         'self.client.settings.touch = self.client.mobile.controls.settings.clone();',
+                         'Now: Volt %s from the APK, without native mods.',
+                         'Now: Volt %s from the APK, with native mods: %s.',
+                         'Now: Volt %s with %s, compiled %s.',
+                         'earlier install of Volt']:
             self.assertIn(expected, patch)
         for unwanted in ['LauncherActivity', 'access_token', 'refresh_token',
                          '--- a/crates/sunrise-client-render/src/options_ui/layout.rs',

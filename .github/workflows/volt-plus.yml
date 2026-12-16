@@ -305,11 +305,11 @@ jobs:
           for source, dest in [('LICENSE', 'LICENSE.txt'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')]:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({'commit': sha, 'abi': abi, 'profile': 'release',
-              'version': '1.2', 'channel': 'release',
+              'version': '1.2.1', 'channel': 'release',
               'package': 'vp.net.voltplus', 'experimental': False,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'}, indent=2) + '\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.2 build.\n\n'
+              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.2.1 build.\n\n'
                   'Download the APK artifact below. In-place updates require the same application ID, signing certificate and a lower installed version code.\n')
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -397,7 +397,7 @@ jobs:
           "$tools/apksigner" verify --verbose --print-certs "$apk"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
           grep -q "package: name='vp.net.voltplus'" "$RUNNER_TEMP/apk-badging.txt"
-          grep -q "versionName='1.2'" "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "versionName='1.2.1'" "$RUNNER_TEMP/apk-badging.txt"
           grep -q "arm64-v8a" "$RUNNER_TEMP/apk-badging.txt"
           grep -q "armeabi-v7a" "$RUNNER_TEMP/apk-badging.txt"
           cat "$RUNNER_TEMP/apk-badging.txt"
@@ -429,7 +429,7 @@ jobs:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({
               'commit': os.environ['GITHUB_SHA'], 'abi': 'universal', 'profile': 'release',
-              'version': '1.2', 'channel': 'release',
+              'version': '1.2.1', 'channel': 'release',
               'package': 'vp.net.voltplus', 'experimental': False,
               'sha256': digest,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}',
@@ -486,7 +486,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh run download "$GITHUB_RUN_ID" --pattern 'volt-plus-*' --dir apks --repo "$GITHUB_REPOSITORY"
-      - name: Prepare Release 1.2 assets and checksums
+      - name: Prepare Release 1.2.1 assets and checksums
         run: |
           python3 - <<'PY'
           import hashlib, os, shutil
@@ -513,17 +513,14 @@ jobs:
           shutil.copyfile('THIRD_PARTY_NOTICES.md', out / 'THIRD_PARTY_NOTICES.md')
 
           notes = "\n".join([
-              "## Volt Launcher Plus 1.2",
+              "## Volt Launcher Plus 1.2.1",
               "",
               "Official signed Android Release (`vp.net.voltplus`) for **Minecraft: Java Edition 26.3**, powered by the bundled **Rust** engine (`v0.9.1`).",
               "",
-              "### What's New in 1.2",
-              "- **Control Studio & Built-In Mods:** Added the **Music's** and **Mods** tabs with 50 reworked built-in client mods, engine hooks (fullbright, no fog, zoom sensitivity, auto-sprint, fire overlay, reach/hit, and touch hooks), and a live drag-and-drop **Edit HUD** editor with snap guides.",
-              "- **Official Modrinth Logos:** Built-in mods fetch official project icons directly from Modrinth at runtime with local caching and bundled fallback artwork.",
-              "- **Controls Studio Preset Fix:** Unified touch-layout persistence on `volt-touch.json` so activating a preset reliably updates the `Active` highlight and syncs immediately between the launcher and in-game Rust runtime.",
-              "- **Bundled Rust Engine & Direct Play:** Launches directly into the patched Rust `v0.9.1` engine with Volt UI, plus a dual-engine fallback on `arm64-v8a` for active native mods (with a one-tap **Return to Volt UI** banner in the launcher).",
-              "- **Recorder, Capes & Controls:** Added in-game screen recorder audio modes (including in-game audio and mic + audio), animated wavey capes, slidable touch controls, hotbar gestures (slide, hold to drop, double-tap to swap offhand), and the revamped Discover/Browse experience.",
-              "- **Rust Branding & Settings Polish:** Renamed user-facing runtime labels to **Rust**, consolidated config files under `volt-*`, and hardened atomic settings persistence and update checks.",
+              "### What's New in 1.2.1",
+              "- **Mods Screen Version Label:** Updated the in-game Mods header (`Now: Volt 1.2.1 from the APK...`, compiled/native-mod variants, outdated-build notice, and mismatched-build message) across all bundled locales to display **Volt** and the installed Volt version.",
+              "- **Consistent Volt Build Prompts:** Aligned remaining translated build-server tooltips and GPU driver permission warnings with **Volt**.",
+              "- Includes everything from **Volt Launcher Plus 1.2** (Control Studio Music's & 50 reworked built-in mods with official Modrinth logos, live Edit HUD editor, Controls Studio preset selection fix, recorder audio modes, wavey capes, slidable controls, hotbar gestures, dual-engine native-mod runtime, and Rust runtime naming).",
               "",
               "### Downloads",
               "- **`Volt-Plus-arm64-v8a.apk`** — Recommended for modern 64-bit Android devices",
@@ -540,21 +537,21 @@ jobs:
               *sums,
               "```",
           ])
-          assert 'starling' not in notes.lower(), 'Release notes must refer to the runtime as Rust'
+          assert 'starling' not in notes.lower(), 'Release notes must not mention the legacy name'
           Path('release-notes.md').write_text(notes + '\n', encoding='utf-8')
           PY
-      - name: Publish GitHub Release v1.2
+      - name: Publish GitHub Release v1.2.1
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo '::error::Release v1.2 already exists; refusing to overwrite it.'
+          if gh release view v1.2.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo '::error::Release v1.2.1 already exists; refusing to overwrite it.'
             exit 1
           fi
-          gh release create v1.2 release-assets/* \
+          gh release create v1.2.1 release-assets/* \
             --target "$GITHUB_SHA" \
             --latest \
-            --title "Volt Launcher Plus 1.2" \
+            --title "Volt Launcher Plus 1.2.1" \
             --notes-file release-notes.md \
             --repo "$GITHUB_REPOSITORY"
 

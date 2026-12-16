@@ -157,8 +157,8 @@ def main() -> int:
 
     manifest = {
         "status": "pending_deploy",
-        "tag_name": "v1.2",
-        "version": "1.2",
+        "tag_name": "v1.2.1",
+        "version": "1.2.1",
         "name": "Volt Plus Release",
         "published_at": "",
         "notes": "Official signed Release APK builds (64-bit arm64-v8a, 32-bit armeabi-v7a, and Universal).",
