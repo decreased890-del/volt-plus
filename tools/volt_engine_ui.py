@@ -1,6 +1,7 @@
 """The reviewed Volt UI patch on pinned Starling v0.9.1, with upstream TLS/std setup."""
 import hashlib
 import importlib.util
+import os
 import re
 import shlex
 from pathlib import Path, PurePosixPath
@@ -53,8 +54,32 @@ def prepare_source(cache):
                     continue
                 bundle.extract(member, scratch)
         extracted = Path(scratch) / source.name
-        subprocess.run(['git', 'apply', '--check', str(PATCH)], cwd=extracted, check=True)
-        subprocess.run(['git', 'apply', str(PATCH)], cwd=extracted, check=True)
+        # Isolate `git apply` from the surrounding Volt Plus repository: when run inside
+        # an ignored subdirectory without a `.git`, `git apply` treats `diff --git` paths
+        # as relative to the parent repo root and silently skips every file outside `cwd`.
+        apply_env = {k: v for k, v in os.environ.items() if k not in ('GIT_DIR', 'GIT_WORK_TREE')}
+        apply_env['GIT_CEILING_DIRECTORIES'] = str(extracted.resolve().parent)
+        apply_env['LC_ALL'] = 'C'
+        patch_path = str(PATCH.resolve())
+        subprocess.run(['git', 'apply', '--check', patch_path], cwd=extracted, env=apply_env, check=True)
+        applied = subprocess.run(
+            ['git', 'apply', '--verbose', patch_path],
+            cwd=extracted,
+            env=apply_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        expected_files = PATCH.read_text(encoding='utf-8').count('\n--- a/') + (
+            1 if PATCH.read_text(encoding='utf-8').startswith('--- a/') else 0
+        )
+        applied_files = sum(
+            1 for line in applied.stderr.splitlines() if line.startswith('Applied patch ')
+        )
+        if expected_files == 0 or applied_files != expected_files:
+            raise RuntimeError(
+                f'Expected git apply to patch {expected_files} files, applied {applied_files}'
+            )
         mark = extracted / 'crates/sunrise-client/assets/volt/volt-mark.rgba'
         mark.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(MARK, mark)
