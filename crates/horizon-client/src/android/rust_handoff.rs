@@ -60,8 +60,10 @@ pub fn sync_control_settings(home: &Path) -> Result<(), String> {
         Some((bytes, meta.modified().ok()?))
     };
     let (source, target) = match (read(&launcher), read(&game)) {
+        // Tie-break in favor of `sunrise-touch.json` (the live game engine) because Android
+        // FUSE/sdcardfs filesystems can truncate mtimes to 1-2 second granularity.
         (Some((left, lt)), Some((right, rt))) if left != right => {
-            if rt > lt { (right, launcher) } else { (left, game) }
+            if rt >= lt { (right, launcher) } else { (left, game) }
         }
         (Some((left, _)), None) => (left, game),
         (None, Some((right, _))) => (right, launcher),
@@ -88,33 +90,42 @@ pub fn sync_control_settings(home: &Path) -> Result<(), String> {
     std::fs::rename(part, target).map_err(|e| e.to_string())
 }
 
-/// Pull `sunrise-graphics.txt` into `horizon-graphics.txt` whenever the bundled game
-/// engine wrote a newer copy (or `horizon-graphics.txt` does not exist yet), so launcher
-/// reads reflect the player's latest in-game graphics settings.
+/// Pull `sunrise-graphics.txt` (and companion `sunrise-{extras,controller,mods,player}.txt`
+/// files) into their `horizon-*` mirrors whenever the bundled game engine wrote a copy with a
+/// newer or equal timestamp (or the launcher copy does not exist yet), so launcher reads always
+/// reflect the player's latest in-game settings.
 pub fn sync_graphics_to_launcher(dir: &Path) {
-    let engine = dir.join("sunrise-graphics.txt");
-    let launcher = dir.join("horizon-graphics.txt");
-    let Ok(engine_meta) = std::fs::metadata(&engine) else {
-        return;
-    };
-    if !engine_meta.is_file() {
-        return;
-    }
-    let should_copy = match (
-        engine_meta.modified().ok(),
-        std::fs::metadata(&launcher).ok().and_then(|m| m.modified().ok()),
-    ) {
-        (Some(et), Some(lt)) => et > lt,
-        (_, None) => true,
-        _ => false,
-    };
-    if should_copy
-        && let Ok(bytes) = std::fs::read(&engine)
-        && std::fs::read(&launcher).ok().as_deref() != Some(bytes.as_slice())
-    {
-        let part = launcher.with_extension("handoff.partial");
-        if std::fs::write(&part, &bytes).is_ok() {
-            let _ = std::fs::rename(part, &launcher);
+    for suffix in [
+        "graphics.txt",
+        "extras.txt",
+        "controller.txt",
+        "mods.txt",
+        "player.txt",
+    ] {
+        let engine = dir.join(format!("sunrise-{suffix}"));
+        let launcher = dir.join(format!("horizon-{suffix}"));
+        let Ok(engine_meta) = std::fs::metadata(&engine) else {
+            continue;
+        };
+        if !engine_meta.is_file() || engine_meta.len() == 0 {
+            continue;
+        }
+        let should_copy = match (
+            engine_meta.modified().ok(),
+            std::fs::metadata(&launcher).ok().and_then(|m| m.modified().ok()),
+        ) {
+            (Some(et), Some(lt)) => et >= lt,
+            (_, None) => true,
+            _ => false,
+        };
+        if should_copy
+            && let Ok(bytes) = std::fs::read(&engine)
+            && std::fs::read(&launcher).ok().as_deref() != Some(bytes.as_slice())
+        {
+            let part = launcher.with_extension("handoff.partial");
+            if std::fs::write(&part, &bytes).is_ok() {
+                let _ = std::fs::rename(part, &launcher);
+            }
         }
     }
 }
@@ -174,20 +185,35 @@ pub fn merge_graphics_changes(engine_path: &Path, before: &str, after: &str) {
 }
 
 /// Save launcher-edited `options.txt` and its companion files without touching
-/// `horizon-touch.json`, and merge only the graphics keys that actually changed into
-/// `sunrise-graphics.txt` so Starling-only keys and untouched in-game settings stay intact.
+/// `horizon-touch.json`. Both `options.txt` and `sunrise-graphics.txt` are updated via
+/// atomic diff-only key merges so Starling-only keys, untouched in-game settings, and
+/// files containing unfamiliar lines are never reset or overwritten.
 pub fn save_launcher_options(path: &Path, settings: &horizon_client::settings::Settings) {
     let dir = path.parent();
+    if let Some(dir) = dir {
+        sync_graphics_to_launcher(dir);
+    }
     let before = dir
         .and_then(|d| {
-            std::fs::read_to_string(d.join("horizon-graphics.txt"))
-                .or_else(|_| std::fs::read_to_string(d.join("sunrise-graphics.txt")))
+            std::fs::read_to_string(d.join("sunrise-graphics.txt"))
+                .or_else(|_| std::fs::read_to_string(d.join("horizon-graphics.txt")))
                 .ok()
         })
         .map(|raw| horizon_client::graphics::Graphics::parse(&raw).serialize())
         .unwrap_or_default();
     let after = settings.horizon.serialize();
-    settings.save_without_touch(path);
+    let existing_options = path.is_file()
+        && std::fs::metadata(path).is_ok_and(|m| m.len() > 0);
+    if existing_options {
+        let before_options = horizon_client::settings::Settings::load(path).serialize();
+        let after_options = settings.serialize();
+        merge_graphics_changes(path, &before_options, &after_options);
+        if let Some(dir) = dir {
+            settings.save_companions_without_touch(dir);
+        }
+    } else {
+        settings.save_without_touch(path);
+    }
     if let Some(dir) = dir {
         merge_graphics_changes(&dir.join("sunrise-graphics.txt"), &before, &after);
     }
@@ -371,7 +397,7 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
                     if frames > 1 && img.height() >= frames {
                         let frame_h = (img.height() / frames).max(1);
                         let mut first = None;
-                        for fi in 0..frames.min(64) {
+                        for fi in 0..frames.min(128) {
                             let cropped = image::imageops::crop_imm(
                                 &img,
                                 0,
@@ -392,8 +418,14 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
                         normalize_frame(img)
                     }
                 })
-                .unwrap_or(raw_bytes);
-            let id = format!("{:x}", Sha256::digest(&normalized_bytes));
+                .unwrap_or_else(|| raw_bytes.clone());
+            // Hash the full sheet for animated capes so two animated capes sharing frame 0
+            // never collide on the same `<id>.png` / `<id>_f*.png` cache key.
+            let id = if extra_frames.len() > 1 {
+                format!("{:x}", Sha256::digest(&raw_bytes))
+            } else {
+                format!("{:x}", Sha256::digest(&normalized_bytes))
+            };
             let game_images = game_home.join("game-wardrobe").join("images");
             let priv_images = private_home.join("game-wardrobe").join("images");
             let _ = std::fs::create_dir_all(&priv_images);
@@ -673,7 +705,9 @@ pub fn launch(handoff: &RustHandoff) -> Result<(), String> {
         &handoff.offline_name,
     )?;
 
+    let _ = crate::game_launch::ensure_game_home(&handoff.game_home);
     sync_control_settings(&handoff.game_home)?;
+    sync_graphics_to_launcher(&handoff.game_home);
     sync_horizon_files_to_rust(&handoff.private_home);
     sync_horizon_files_to_rust(&handoff.game_home);
 

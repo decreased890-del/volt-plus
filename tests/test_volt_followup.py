@@ -46,10 +46,12 @@ class FollowupContracts(unittest.TestCase):
         launcher = (ROOT / 'crates/horizon-client/src/android/launcher.rs').read_text()
         self.assertLess(launcher.index('rust_handoff::sync_control_settings(&game_home)'),
                         launcher.index('let touch_file = game_home.join("horizon-touch.json")'))
-        self.assertIn('if rt > lt', HANDOFF)
+        self.assertIn('if rt >= lt', HANDOFF)
+        self.assertIn('et >= lt', HANDOFF)
         self.assertIn('"-launcher.json" | "-touch.json"', HANDOFF)
         self.assertIn('sync_control_settings(&handoff.game_home)?;', HANDOFF)
         self.assertIn('target.with_extension("handoff.partial")', HANDOFF)
+        self.assertIn('horizon-touch.json', PATCH)
 
     def test_directory_provider_and_open_folder_share_player_path(self):
         host = (ROOT / 'packaging/android/java/dev/horizon/android/HorizonActivity.java').read_text()
@@ -86,17 +88,40 @@ class FollowupContracts(unittest.TestCase):
         self.assertIn('starling_game_directory()', catalog)
         self.assertIn('if !destination.exists()', catalog)
 
-    def test_recording_requires_consent_and_cleans_partial_outputs(self):
+    def test_recording_uses_hardware_surface_and_saves_to_recordings_folder(self):
         java = ROOT / 'packaging/android/starling-runtime/java/io/github/juanluci/starling'
-        ui = (java / 'GameRecording.java').read_text()
+        rec = (java / 'GameRecording.java').read_text()
         service = (java / 'GameRecordingService.java').read_text()
+        activity = (java / 'StarlingActivity.java').read_text()
         manifest = (ROOT / 'packaging/android/starling-runtime/AndroidManifest.xml').read_text()
-        for choices in ['"480", "720", "1080", "1440"', '"30", "60", "90", "120", "144"']:
-            self.assertIn(choices, ui)
-        self.assertIn('createScreenCaptureIntent()', ui)
-        self.assertIn('areSizeAndRateSupported', service)
-        self.assertIn('IS_PENDING, 0', service)
-        self.assertIn('else if (!valid) getContentResolver().delete', service)
-        self.assertIn('Control-free capture is not supported', ui)
+        for q in ['480', '720', '1080', '1440']:
+            self.assertIn(q, rec)
+        for fps in ['30', '60', '90', '120', '144']:
+            self.assertIn(fps, rec)
+        self.assertIn('createInputSurface()', rec)
+        self.assertIn('MediaMuxer', rec)
+        self.assertIn('recordingsDir', rec)
+        self.assertIn('GameRecording.recordingsDir(this)', service)
+        self.assertNotIn('Control-free capture is not supported', rec)
         self.assertIn('FOREGROUND_SERVICE_MEDIA_PROJECTION', manifest)
-        self.assertIn('GameRecordingService.finishNow()', (java / 'StarlingActivity.java').read_text())
+        self.assertIn('GameRecording.stopNow()', activity)
+        self.assertIn('GameRecordingService.finishNow()', activity)
+        self.assertIn('public android.view.Surface recordingSurface()', activity)
+        self.assertIn('pub struct RecordTarget', PATCH)
+        self.assertIn('controls_range', PATCH)
+        self.assertIn('mobile_detach_recorder', PATCH)
+
+    def test_animated_capes_browse_icons_and_slidable_controls(self):
+        skins = (ROOT / 'launcher/src/skins.rs').read_text()
+        pt = (ROOT / 'crates/horizon-core/src/player_texture.rs').read_text()
+        touch_ui = (ROOT / 'crates/horizon-client/src/touch_ui.rs').read_text()
+        skin_online = (ROOT / 'crates/horizon-client/src/android/skin_online.rs').read_text()
+        self.assertIn('MAX_CAPE_IMPORT_BYTES', skins)
+        self.assertIn('read_cape_file', skins)
+        self.assertIn('MAX_CAPE_FRAMES: usize = 128', pt)
+        self.assertIn('content_hash', skin_online)
+        self.assertIn('Slidable', touch_ui)
+        self.assertIn('draw_wavey_cape', PATCH)
+        self.assertIn('tick_animated_cape', PATCH)
+        self.assertIn('catalog_fetch_visible_icons', PATCH)
+        self.assertIn('fn image_raw(', PATCH)

@@ -1,5 +1,48 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/hud_room/starling.rs b/crates/sunrise-client-gameplay/src/game/interface/hud_room/starling.rs
+index cc24ffe..53b7302 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/hud_room/starling.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/hud_room/starling.rs
+@@ -114,7 +114,9 @@ impl crate::game::ClientGame<'_> {
+         self.draw_link_prompt(batch);
+         area.finish(batch);
+ 
++        let controls_start = batch.vertices.len() as u32;
+         self.draw_touch(batch);
++        batch.controls_range = controls_start..batch.vertices.len() as u32;
+ 
+         let area = self.interface_area(batch);
+         self.draw_chat_bar(batch);
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs b/crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
+index be9332e..bcc25cf 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
+@@ -724,6 +724,8 @@ impl Loading {
+                 Event::Close => {
+                     self.menu.options_open = false;
+                     self.menu.dragging = false;
++                    #[cfg(target_os = "android")]
++                    let _ = self.settings.touch.save();
+                     self.save_menu_settings();
+                 }
+                 Event::Language(code) => {
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen/starling.rs b/crates/sunrise-client-gameplay/src/game/runtime/loading_screen/starling.rs
+index 404a96e..ba279cc 100644
+--- a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen/starling.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/loading_screen/starling.rs
+@@ -74,6 +74,11 @@ impl Loading {
+     pub(super) fn suspended(&mut self) {
+         #[cfg(target_os = "android")]
+         {
++            self.settings
++                .save(&sunrise_gameplay_common::game::options_path());
++            if self.menu.options_open {
++                let _ = self.settings.touch.save();
++            }
+             crate::diagnostics::heartbeat("suspended", || serde_json::json!({}));
+             crate::diagnostics::request_flush();
+         }
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
-index 9101805..ac0aa1b 100644
+index 9101805..3b24558 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 @@ -15,6 +15,15 @@ use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
@@ -29,7 +72,107 @@ index 9101805..ac0aa1b 100644
      hardware_keys: std::collections::HashSet<KeyCode>,
      pub touch_shield: bool,
      pub touch_aim: Option<[f32; 2]>,
-@@ -275,19 +288,7 @@ impl crate::game::ClientGame<'_> {
+@@ -30,7 +43,11 @@ pub(super) struct MobileControls {
+     frame_at: Option<Instant>,
+     was_in_menu: Option<bool>,
+     /// The options changed the touch settings since they were last written (`mobile_options_apply`).
+-    touch_unsaved: bool,
++    pub touch_unsaved: bool,
++    record_next_serial: u64,
++    record_prefs_loaded: bool,
++    record_last_poll: Option<Instant>,
++    record_pending_window: Option<(u64, [u32; 2], i32, bool)>,
+ }
+ 
+ /// Whether the touch controls draw: their menu state `drawn` is this frame's `now` (not one
+@@ -270,24 +287,94 @@ impl crate::game::ClientGame<'_> {
+         self.client.mobile.controls.open_editor();
+         self.capture(false);
+     }
++    pub(in crate::game) fn mobile_detach_recorder(&mut self) {
++        self.client.mobile.record_pending_window = None;
++        if let Some(r) = self.client.renderer.0.as_mut() {
++            let prev = r.set_record_window(0, [0, 0], 0, false, 0);
++            sunrise_client::android::release_recording_window(prev);
++        }
++    }
++
+     pub(in crate::game) fn mobile_frame(&mut self, events: &dyn super::event_loop::EventLoopCtl) {
+         self.mobile_init();
++        self.tick_animated_cape();
++        if !self.client.mobile.record_prefs_loaded {
++            self.client.mobile.record_prefs_loaded = true;
++            if let Some((q, fps, with_controls)) = sunrise_client::android::recording_prefs() {
++                self.client.mobile.ui.record.quality = q.clamp(480, 1440);
++                self.client.mobile.ui.record.fps = fps.clamp(30, 144);
++                self.client.mobile.ui.record.with_controls = with_controls;
++            }
++        }
++        if let Some((serial, size, fps, with_controls)) = self.client.mobile.record_pending_window
++            && self.client.renderer.0.is_some()
++        {
++            let win = sunrise_client::android::recording_native_window();
++            if win != 0 {
++                self.client.mobile.record_pending_window = None;
++                let attached = if let Some(r) = self.client.renderer.0.as_mut() {
++                    let prev = r.set_record_window(win, size, fps.max(1) as u32, with_controls, serial);
++                    sunrise_client::android::release_recording_window(prev);
++                    r.record_serial() == serial
++                } else {
++                    false
++                };
++                if !attached {
++                    sunrise_client::android::release_recording_window(win);
++                    let _ = sunrise_client::android::stop_recording();
++                    self.client.mobile.ui.record.active = false;
++                    self.client.mobile.ui.record.status =
++                        "Could not attach encoder surface".into();
++                }
++            }
++        }
++        let poll_due = (self.client.mobile.ui.record.active
++            || self.client.mobile.ui.floating_menu)
++            && self
++                .client
++                .mobile
++                .record_last_poll
++                .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(250));
++        if poll_due {
++            self.client.mobile.record_last_poll = Some(Instant::now());
++            let raw = sunrise_client::android::recording_status();
++            let mut parts = raw.split(';');
++            let phase = parts.next().unwrap_or("idle");
++            if phase == "recording" {
++                let ms = parts.next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
++                let sz = parts.next().unwrap_or("");
++                let fps = parts.next().and_then(|s| s.parse::<i32>().ok()).unwrap_or(self.client.mobile.ui.record.fps);
++                let wc = parts.next().map_or(self.client.mobile.ui.record.with_controls, |s| s == "1");
++                let rec = &mut self.client.mobile.ui.record;
++                rec.active = true;
++                rec.elapsed_ms = ms;
++                if !sz.is_empty() {
++                    rec.size_label = sz.to_string();
++                }
++                rec.fps = fps;
++                rec.with_controls = wc;
++            } else {
++                let was_active = self.client.mobile.ui.record.active;
++                let msg = parts.next().unwrap_or("").to_string();
++                if was_active {
++                    self.mobile_detach_recorder();
++                    self.client.mobile.ui.record.active = false;
++                    if !msg.is_empty() {
++                        self.client.mobile.ui.record.status = if phase == "saved" {
++                            format!("Saved to {msg}")
++                        } else {
++                            msg
++                        };
++                    }
++                } else if phase == "error" && !msg.is_empty() {
++                    self.client.mobile.ui.record.status = msg;
++                }
++            }
++        }
          self.client.mobile.ui.hub_visible = self.client.mobile.controls.settings.show_control_hub;
          self.client.mobile.ui.pause_in_background =
              self.client.settings.file.bool("pauseOnLostFocus");
@@ -50,7 +193,7 @@ index 9101805..ac0aa1b 100644
          self.android_poll_keyboard();
          let now = Instant::now();
          let dt = self
-@@ -310,6 +311,27 @@ impl crate::game::ClientGame<'_> {
+@@ -310,6 +397,27 @@ impl crate::game::ClientGame<'_> {
              self.android_release_touch_keys(true);
              self.client.pad.set_touch_state(Default::default());
          }
@@ -78,7 +221,7 @@ index 9101805..ac0aa1b 100644
          let shown = self.touch_shown() || self.client.settings.keypad.enabled;
          let context_use = self.touch_context_use();
          let rocket_boost = self.mobile_rocket_boost();
-@@ -625,6 +647,59 @@ impl crate::game::ClientGame<'_> {
+@@ -625,6 +733,59 @@ impl crate::game::ClientGame<'_> {
                  return;
              }
          }
@@ -138,7 +281,7 @@ index 9101805..ac0aa1b 100644
          if self.client.mobile.controls.consume_ignored(
              t.id,
              matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled),
-@@ -654,7 +729,16 @@ impl crate::game::ClientGame<'_> {
+@@ -654,7 +815,16 @@ impl crate::game::ClientGame<'_> {
              )
          {
              self.selected = slot;
@@ -156,7 +299,7 @@ index 9101805..ac0aa1b 100644
              return;
          }
          if !self.client.captured && self.client.focused {
-@@ -817,6 +901,15 @@ impl crate::game::ClientGame<'_> {
+@@ -817,6 +987,15 @@ impl crate::game::ClientGame<'_> {
      }
      fn android_poll_keyboard(&mut self) {
          self.android_custom_events();
@@ -172,7 +315,7 @@ index 9101805..ac0aa1b 100644
          self.android_sync_pointer();
          if let Some(ed) = &mut self.client.mobile.controls.editor
              && std::mem::take(&mut ed.keyboard_request)
-@@ -982,6 +1075,23 @@ impl crate::game::ClientGame<'_> {
+@@ -982,6 +1161,23 @@ impl crate::game::ClientGame<'_> {
      pub(super) fn android_dispatch_custom_token(&mut self, name: &str, down: bool) {
          self.client.last_input = Instant::now();
          self.client.pad.in_use = true;
@@ -196,7 +339,7 @@ index 9101805..ac0aa1b 100644
          if down && !self.pad_in_menu() && !self.client.captured && self.client.focused {
              self.capture(true);
          }
-@@ -1074,6 +1184,18 @@ impl crate::game::ClientGame<'_> {
+@@ -1074,6 +1270,18 @@ impl crate::game::ClientGame<'_> {
              }
              return;
          }
@@ -215,7 +358,7 @@ index 9101805..ac0aa1b 100644
          if name == "mouse.scroll.up" || name == "mouse.scroll.down" {
              if down {
                  // The wheel's direction, as MouseHandler.onScroll gives it: only its sign counts
-@@ -1903,11 +2025,14 @@ impl crate::game::ClientGame<'_> {
+@@ -1903,11 +2111,14 @@ impl crate::game::ClientGame<'_> {
                  }
                  InGameMenuAction::ForceKill => {
                      let _ = self.client.mobile.controls.settings.save();
@@ -230,7 +373,77 @@ index 9101805..ac0aa1b 100644
                      #[cfg(target_os = "android")]
                      crate::ha_launcher::back_to_launcher();
                      if self.client.title.0.is_some() || self.player.is_none() {
-@@ -2152,6 +2277,10 @@ impl crate::game::ClientGame<'_> {
+@@ -1986,6 +2197,69 @@ impl crate::game::ClientGame<'_> {
+                         sunrise_client::options_file::V::Bool(next),
+                     );
+                     self.client.settings.save(&Self::options_path());
++                }
++                InGameMenuAction::SetRecordQuality(q) => {
++                    if !self.client.mobile.ui.record.active {
++                        self.client.mobile.ui.record.quality = q.clamp(480, 1440);
++                    }
++                }
++                InGameMenuAction::SetRecordFps(fps) => {
++                    if !self.client.mobile.ui.record.active {
++                        self.client.mobile.ui.record.fps = fps.clamp(30, 144);
++                    }
++                }
++                InGameMenuAction::SetRecordWithControls(with_controls) => {
++                    if !self.client.mobile.ui.record.active {
++                        self.client.mobile.ui.record.with_controls = with_controls;
++                    }
++                }
++                InGameMenuAction::ToggleRecording => {
++                    if self.client.mobile.ui.record.active {
++                        self.mobile_detach_recorder();
++                        let res = sunrise_client::android::stop_recording();
++                        let mut parts = res.splitn(2, ';');
++                        let tag = parts.next().unwrap_or("idle");
++                        let detail = parts.next().unwrap_or("").to_string();
++                        let rec = &mut self.client.mobile.ui.record;
++                        rec.active = false;
++                        rec.status = if tag == "saved" && !detail.is_empty() {
++                            format!("Saved to {detail}")
++                        } else if !detail.is_empty() {
++                            detail
++                        } else {
++                            "Recording stopped".into()
++                        };
++                    } else {
++                        let q = self.client.mobile.ui.record.quality;
++                        let fps = self.client.mobile.ui.record.fps;
++                        let wc = self.client.mobile.ui.record.with_controls;
++                        let res = sunrise_client::android::start_recording(q, fps, wc);
++                        let mut parts = res.split(';');
++                        if parts.next() == Some("ok") {
++                            let sz = parts.next().unwrap_or("1280x720");
++                            let actual_fps = parts.next().and_then(|s| s.parse::<i32>().ok()).unwrap_or(fps);
++                            let (rw, rh) = sz
++                                .split_once('x')
++                                .and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)))
++                                .unwrap_or((1280, 720));
++                            self.client.mobile.record_next_serial =
++                                self.client.mobile.record_next_serial.wrapping_add(1).max(1);
++                            let serial = self.client.mobile.record_next_serial;
++                            self.client.mobile.record_pending_window =
++                                Some((serial, [rw, rh], actual_fps, wc));
++                            let rec = &mut self.client.mobile.ui.record;
++                            rec.active = true;
++                            rec.elapsed_ms = 0;
++                            rec.size_label = sz.to_string();
++                            rec.fps = actual_fps;
++                            rec.status.clear();
++                            self.client.mobile.ui.floating_menu = false;
++                        } else {
++                            let msg = parts.next().unwrap_or("Could not start recording").to_string();
++                            self.client.mobile.ui.record.active = false;
++                            self.client.mobile.ui.record.status = msg;
++                        }
++                    }
+                     self.client.mobile.ui.pause_in_background = next;
+                 }
+                 InGameMenuAction::SendCustomInput(token) => {
+@@ -2152,6 +2426,10 @@ impl crate::game::ClientGame<'_> {
          self.debug_key(key, KeyAction::Release);
      }
      pub(super) fn android_release_touch_keys(&mut self, cancelled: bool) {
@@ -242,18 +455,901 @@ index 9101805..ac0aa1b 100644
          if cancelled && matches!(self.client.screen, Screen::Inventory | Screen::Creative) {
              self.client.inv_clicks = Default::default();
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs b/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
-index 4b396a0..45db3d5 100644
+index 4b396a0..19adc0e 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
-@@ -465,7 +465,7 @@ fn draw_head(ui: &mut Ui<'_>, card: &Catalog, edge: f32, drawn: &mut Vec<([f32;
-         MARGIN,
-         8.0,
-         color::text(),
+@@ -11,7 +11,8 @@ use starling_catalog::{
+     list::{self, Ask, Feed, Scroller, Tail},
+ };
+ use std::cell::RefCell;
+-use std::collections::HashSet;
++use std::collections::{HashMap, HashSet, VecDeque};
++use std::hash::{Hash as _, Hasher as _};
+ use std::sync::{Arc, Mutex, PoisonError};
+ use std::time::{Duration, Instant};
+ use sunrise_client::{
+@@ -27,25 +28,27 @@ const SHELVES: [(Shelf, &str); 3] = [
+ ];
+ // In UI units: a landscape phone's short side is 700 of them (`density`), about 0.1 mm each. The
+ // system's smallest finger target, 48 dp, is about 78 of them.
+-const MARGIN: f32 = 16.0;
++const MARGIN: f32 = 22.0;
+ /// What's above and below the list.
+-const HEAD_H: f32 = 158.0;
+-const FOOT_H: f32 = 78.0;
+-/// A row and the gap under it: three and a half rows show on a phone.
+-const ROW_H: f32 = 132.0;
+-const ROW_GAP: f32 = 12.0;
++const HEAD_H: f32 = 152.0;
++const FOOT_H: f32 = 76.0;
++/// A row and the gap under it: matches the Volt obsidian catalog layout.
++const ROW_H: f32 = 148.0;
++const ROW_GAP: f32 = 14.0;
++const ICON_SIZE: f32 = 88.0;
+ /// A row's button.
+-const ROW_BUTTON_W: f32 = 190.0;
+-const ROW_BUTTON_H: f32 = 80.0;
++const ROW_BUTTON_W: f32 = 192.0;
++const ROW_BUTTON_H: f32 = 58.0;
+ /// The line at the end of the list.
+ const END_H: f32 = 96.0;
+-const CLEAR_W: f32 = 96.0;
+-/// Text sizes: about the system's 16 and 14 sp.
+-const TITLE_TEXT: f32 = 26.0;
+-const BODY_TEXT: f32 = 22.0;
+-const BUTTON_TEXT: f32 = 22.0;
++const CLEAR_W: f32 = 90.0;
++/// Text sizes: crisp obsidian hierarchy.
++const TITLE_TEXT: f32 = 25.0;
++const BODY_TEXT: f32 = 20.0;
++const META_TEXT: f32 = 17.5;
++const BUTTON_TEXT: f32 = 20.5;
+ /// A line of `BODY_TEXT` (`Ui::text`).
+-const BODY_LINE: f32 = 32.0;
++const BODY_LINE: f32 = 27.0;
+ /// The next page is asked for when the end of the list is this close to what shows.
+ const NEAR_END: f32 = 3.0 * ROW_H;
+ /// What the screen leaves free while typing: the system's navigation bar comes back with the
+@@ -82,6 +85,8 @@ enum Act {
+     CancelRemove,
+ }
+ 
++type DecodedIcon = Arc<(u64, u32, u32, Vec<u8>)>;
++
+ #[derive(Default)]
+ struct Shared {
+     /// The list: the searches' threads add to it.
+@@ -96,6 +101,12 @@ struct Shared {
+     updates: HashSet<String>,
+     /// What the start's automatic update did, for the screen to say (once).
+     auto_report: Option<Vec<String>>,
++    /// Decoded rounded-square project icons keyed by URL (`None` = unavailable/failed).
++    icons: HashMap<String, Option<DecodedIcon>>,
++    icon_order: VecDeque<String>,
++    icon_inflight: HashSet<String>,
++    icon_queue: VecDeque<String>,
++    icon_workers: usize,
+ }
+ 
+ #[derive(Default)]
+@@ -244,10 +255,168 @@ fn auto_updates_on(home: &std::path::Path) -> bool {
+     !home.join(AUTO_UPDATES_OFF).exists()
+ }
+ 
+-/// An installed row's button area: the word Installed over a Remove button.
++/// Obsidian + brushed-silver palette for the in-game Browse screen.
++mod pal {
++    const fn hex(c: u32, a: u8) -> u32 {
++        (a as u32) << 24 | (c & 0xff) << 16 | (c >> 8 & 0xff) << 8 | (c >> 16 & 0xff)
++    }
++    pub const BG: u32 = hex(0x09_0B_0F, 255);
++    pub const CARD: u32 = hex(0x0E_11_17, 255);
++    pub const CARD_BORDER: u32 = hex(0x23_29_34, 255);
++    pub const SURFACE: u32 = hex(0x0F_13_1A, 255);
++    pub const PILL_BG: u32 = hex(0x14_18_20, 255);
++    pub const PILL_BORDER: u32 = hex(0x2B_31_3D, 255);
++    pub const RULE: u32 = hex(0x1C_21_2B, 255);
++    pub const SILVER: u32 = hex(0xDD_E3_EB, 255);
++    pub const SILVER_INK: u32 = hex(0x0B_0E_12, 255);
++    pub const TEXT: u32 = hex(0xEE_F2_F7, 255);
++    pub const BODY: u32 = hex(0xA9_B2_C0, 255);
++    pub const MUTED: u32 = hex(0x8C_95_A4, 255);
++    pub const EMERALD_BG: u32 = hex(0x0D_24_1C, 255);
++    pub const EMERALD_BORDER: u32 = hex(0x1F_5E_46, 255);
++    pub const EMERALD_INK: u32 = hex(0x34_D3_99, 255);
++    pub const AMBER_BG: u32 = hex(0x28_1D_0D, 255);
++    pub const AMBER_BORDER: u32 = hex(0x6B_4B_1A, 255);
++    pub const AMBER_INK: u32 = hex(0xE6_A2_36, 255);
++    pub const CORAL_BG: u32 = hex(0x18_10_13, 255);
++    pub const CORAL_BORDER: u32 = hex(0xC8_61_66, 255);
++    pub const CORAL_INK: u32 = hex(0xF0_A5_A8, 255);
++}
++
++fn format_downloads(n: u64) -> String {
++    if n >= 1_000_000 {
++        format!("{:.1}M downloads", n as f64 / 1_000_000.0)
++    } else if n >= 1_000 {
++        format!("{:.1}K downloads", n as f64 / 1_000.0)
++    } else {
++        format!("{n} downloads")
++    }
++}
++
++fn monogram(title: &str) -> String {
++    let mut out = String::with_capacity(2);
++    for word in title.split_whitespace() {
++        if let Some(ch) = word.chars().find(|c| c.is_alphanumeric()) {
++            out.extend(ch.to_uppercase());
++            if out.chars().count() >= 2 {
++                break;
++            }
++        }
++    }
++    if out.is_empty() {
++        "V+".into()
++    } else {
++        out
++    }
++}
++
++fn icon_key(url: &str) -> u64 {
++    let mut h = std::collections::hash_map::DefaultHasher::new();
++    "volt-catalog-icon".hash(&mut h);
++    url.hash(&mut h);
++    h.finish()
++}
++
++fn downscale_and_round_icon(w: u32, h: u32, rgba: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
++    if w == 0 || h == 0 || rgba.len() != (w as usize) * (h as usize) * 4 {
++        return None;
++    }
++    let tw = 64u32;
++    let th = 64u32;
++    let mut out = vec![0u8; (tw * th * 4) as usize];
++    let r = 12.0f32;
++    for y in 0..th {
++        let sy = ((y as f32 + 0.5) * h as f32 / th as f32).min(h as f32 - 1.0) as u32;
++        for x in 0..tw {
++            let sx = ((x as f32 + 0.5) * w as f32 / tw as f32).min(w as f32 - 1.0) as u32;
++            let si = ((sy * w + sx) * 4) as usize;
++            let di = ((y * tw + x) * 4) as usize;
++            let px = x as f32 + 0.5;
++            let py = y as f32 + 0.5;
++            let dx = (r - px).max(px - (tw as f32 - r)).max(0.0);
++            let dy = (r - py).max(py - (th as f32 - r)).max(0.0);
++            let dist = dx.hypot(dy);
++            let cov = (r + 0.5 - dist).clamp(0.0, 1.0);
++            out[di] = rgba[si];
++            out[di + 1] = rgba[si + 1];
++            out[di + 2] = rgba[si + 2];
++            out[di + 3] = (rgba[si + 3] as f32 * cov).round() as u8;
++        }
++    }
++    Some((tw, th, out))
++}
++
++fn load_icon_blocking(home: &std::path::Path, url: &str) -> Option<DecodedIcon> {
++    let bytes = if let Ok(path) = starling_catalog::browser::images::fetch(home, url, 64) {
++        std::fs::read(path).ok()
++    } else {
++        None
++    }
++    .or_else(|| {
++        let resp = ureq::get(url)
++            .timeout(Duration::from_secs(6))
++            .call()
++            .ok()?;
++        let mut buf = Vec::new();
++        use std::io::Read as _;
++        resp.into_reader().take(2 * 1024 * 1024).read_to_end(&mut buf).ok()?;
++        Some(buf)
++    })?;
++    let (w, h, rgba) = sunrise_client::hud::decode_image_bytes(&bytes).ok()?;
++    let (tw, th, rounded) = downscale_and_round_icon(w, h, &rgba)?;
++    Some(Arc::new((icon_key(url), tw, th, rounded)))
++}
++
++fn pill_button_sz(
++    ui: &mut Ui<'_>,
++    rect: [f32; 4],
++    size: f32,
++    fill: u32,
++    border: u32,
++    ink: u32,
++    text: &str,
++) {
++    let rad = (rect[3] * 0.5).min(24.0);
++    ui.rounded(rect[0], rect[1], rect[2], rect[3], rad, fill);
++    if border >> 24 != 0 {
++        ui.border(rect[0], rect[1], rect[2], rect[3], rad, border);
++    }
++    let width = ui.measure(Face::Semibold, size, text);
++    ui.text_line(
++        Face::Semibold,
++        size,
++        rect[3],
++        rect[0] + (rect[2] - width) / 2.0,
++        rect[1],
++        ink,
++        text,
++    );
++}
++
++fn pill_button(
++    ui: &mut Ui<'_>,
++    rect: [f32; 4],
++    fill: u32,
++    border: u32,
++    ink: u32,
++    text: &str,
++) {
++    pill_button_sz(ui, rect, BUTTON_TEXT, fill, border, ink, text);
++}
++
++fn draw_tag(ui: &mut Ui<'_>, x: f32, y: f32, h: f32, fill: u32, border: u32, ink: u32, text: &str) -> f32 {
++    let w = ui.measure(Face::Semibold, 14.5, text) + 20.0;
++    let r = h * 0.5;
++    ui.rounded(x, y, w, h, r, fill);
++    ui.border(x, y, w, h, r, border);
++    ui.text_line(Face::Semibold, 14.5, h, x + 10.0, y, ink, text);
++    w
++}
++
++/// An installed row's button area: Installed/Update over a coral-bordered Remove pill.
+ fn installed_parts(rect: [f32; 4]) -> ([f32; 4], [f32; 4]) {
+-    let state = [rect[0], rect[1] - 14.0, rect[2], 30.0];
+-    let remove = [rect[0], rect[1] + 20.0, rect[2], rect[3] - 10.0];
++    let state = [rect[0], rect[1] - 18.0, rect[2], 42.0];
++    let remove = [rect[0], rect[1] + 32.0, rect[2], 44.0];
+     (state, remove)
+ }
+ 
+@@ -352,73 +521,165 @@ fn draw_list(
+ ) {
+     let (top, bottom) = (HEAD_H, ui.h - FOOT_H);
+     let row_w = edge - MARGIN;
+-    let text_w = row_w - ROW_BUTTON_W - 44.0;
++    let icon_pad = 18.0;
++    let text_x = MARGIN + icon_pad + ICON_SIZE + 18.0;
++    let text_w = (row_w - (icon_pad + ICON_SIZE + 18.0) - ROW_BUTTON_W - 36.0).max(120.0);
+     let rows = shared.feed.rows();
+     let scrolled = card.list.offset;
+     for i in list::rows_shown(scrolled, bottom - top, ROW_H, rows.len()) {
+         let project = &rows[i];
+         let y = top + i as f32 * ROW_H - scrolled;
+         let row = ROW_H - ROW_GAP;
+-        ui.rounded(MARGIN, y, row_w, row, 12.0, color::raised());
+-        let title = if starling_catalog::is_native_mod(project) {
+-            format!("{} (native mod)", project.title)
++        ui.rounded(MARGIN, y, row_w, row, 18.0, pal::CARD);
++        ui.border(MARGIN, y, row_w, row, 18.0, pal::CARD_BORDER);
++
++        // Rounded-square official project icon (or crisp monogram while loading).
++        let ix = MARGIN + icon_pad;
++        let iy = y + (row - ICON_SIZE) * 0.5;
++        ui.rounded(ix, iy, ICON_SIZE, ICON_SIZE, 16.0, pal::PILL_BG);
++        let mut drew_icon = false;
++        if let Some(url) = project.icon.as_deref()
++            && let Some(Some(decoded)) = shared.icons.get(url)
++        {
++            drew_icon = ui.image_tinted(
++                ix + 1.0,
++                iy + 1.0,
++                ICON_SIZE - 2.0,
++                ICON_SIZE - 2.0,
++                decoded.0,
++                decoded.1,
++                decoded.2,
++                &decoded.3,
++                0xFFFF_FFFF,
++            );
++        }
++        if !drew_icon {
++            let mg = monogram(&project.title);
++            let mw = ui.measure(Face::Semibold, 24.0, &mg);
++            ui.text_line(
++                Face::Semibold,
++                24.0,
++                ICON_SIZE,
++                ix + (ICON_SIZE - mw) * 0.5,
++                iy,
++                pal::SILVER,
++                &mg,
++            );
++        }
++        ui.border(ix, iy, ICON_SIZE, ICON_SIZE, 16.0, pal::CARD_BORDER);
++
++        // Title
++        let title = fitted(ui, Face::Semibold, TITLE_TEXT, text_w, &project.title);
++        ui.text(Face::Semibold, TITLE_TEXT, text_x, y + 14.0, pal::TEXT, &title);
++
++        // Meta row: author · downloads + inline source / Native mod pill
++        let meta_y = y + 46.0;
++        let meta = if project.author.is_empty() {
++            if project.downloads > 0 {
++                format_downloads(project.downloads)
++            } else {
++                String::new()
++            }
++        } else if project.downloads > 0 {
++            format!("{} · {}", project.author, format_downloads(project.downloads))
+         } else {
+-            project.title.clone()
++            project.author.clone()
+         };
+-        let title = fitted(ui, Face::Semibold, TITLE_TEXT, text_w, &title);
+-        ui.text(
+-            Face::Semibold,
+-            TITLE_TEXT,
+-            MARGIN + 14.0,
+-            y + 8.0,
+-            color::text(),
+-            &title,
+-        );
+-        let about = starling_catalog::caution(project).unwrap_or_else(|| project.summary.clone());
+-        let mut line_y = y + 46.0;
+-        for line in fitted_lines(ui, Face::Regular, BODY_TEXT, text_w, 2, &about) {
+-            ui.text(
+-                Face::Regular,
+-                BODY_TEXT,
+-                MARGIN + 14.0,
+-                line_y,
+-                color::MUTED,
+-                &line,
++        let kind_word = match card.shelf {
++            Shelf::Mods => "Mod",
++            Shelf::ResourcePacks => "Pack",
++            Shelf::ShaderPacks => "Shader",
++        };
++        let is_native = starling_catalog::is_native_mod(project);
++        let source_tag = format!("{} · {}", project.source.label(), kind_word);
++        let tag_w_est = ui.measure(Face::Semibold, 14.5, &source_tag) + 28.0
++            + if is_native {
++                ui.measure(Face::Semibold, 14.5, "Native mod") + 28.0
++            } else {
++                0.0
++            };
++        let mut mx = text_x;
++        if !meta.is_empty() {
++            let meta_fit = fitted(ui, Face::Regular, META_TEXT, (text_w - tag_w_est - 8.0).max(80.0), &meta);
++            ui.text_line(Face::Regular, META_TEXT, 24.0, mx, meta_y, pal::MUTED, &meta_fit);
++            mx += ui.measure(Face::Regular, META_TEXT, &meta_fit) + 12.0;
++        }
++        if mx + 80.0 < text_x + text_w {
++            mx += draw_tag(
++                ui,
++                mx,
++                meta_y,
++                24.0,
++                pal::EMERALD_BG,
++                pal::EMERALD_BORDER,
++                pal::EMERALD_INK,
++                &source_tag,
++            ) + 8.0;
++        }
++        if is_native && mx + 90.0 < text_x + text_w {
++            draw_tag(
++                ui,
++                mx,
++                meta_y,
++                24.0,
++                pal::AMBER_BG,
++                pal::AMBER_BORDER,
++                pal::AMBER_INK,
++                "Native mod",
+             );
++        }
++
++        // Summary (or caution line in amber)
++        let caution = starling_catalog::caution(project);
++        let (about, about_ink) = match caution {
++            Some(c) => (c, pal::AMBER_INK),
++            None => (project.summary.clone(), pal::BODY),
++        };
++        let mut line_y = y + 76.0;
++        for line in fitted_lines(ui, Face::Regular, BODY_TEXT, text_w, 2, &about) {
++            ui.text(Face::Regular, BODY_TEXT, text_x, line_y, about_ink, &line);
+             line_y += BODY_LINE;
+         }
++
++        // Right action column
+         let rect = [
+-            MARGIN + row_w - ROW_BUTTON_W - 16.0,
+-            y + (row - ROW_BUTTON_H) / 2.0,
++            MARGIN + row_w - ROW_BUTTON_W - 18.0,
++            y + (row - ROW_BUTTON_H) * 0.5,
+             ROW_BUTTON_W,
+             ROW_BUTTON_H,
+         ];
+         if shared.installing.as_deref() == Some(project.title.as_str()) {
+-            label(ui, rect, color::MUTED, "Installing");
++            pill_button(ui, rect, pal::PILL_BG, pal::PILL_BORDER, pal::MUTED, "Installing...");
+         } else if card.installed.contains(&project.id) {
+             let (state, remove) = installed_parts(rect);
+             if shared.updates.contains(&project.id) {
+-                plate(ui, state, "Update", true);
++                pill_button(ui, state, pal::SILVER, 0, pal::SILVER_INK, "Update");
+                 if let Some(part) = list::shown_part(state, top, bottom) {
+                     drawn.push((part, Act::Update(i)));
+                 }
+             } else {
+-                label(ui, state, color::MUTED, "Installed");
++                pill_button(
++                    ui,
++                    state,
++                    pal::EMERALD_BG,
++                    pal::EMERALD_BORDER,
++                    pal::EMERALD_INK,
++                    "Installed",
++                );
+             }
+-            ui.rounded(
+-                remove[0],
+-                remove[1],
+-                remove[2],
+-                remove[3],
+-                10.0,
+-                color::hover(),
++            pill_button(
++                ui,
++                remove,
++                pal::CORAL_BG,
++                pal::CORAL_BORDER,
++                pal::CORAL_INK,
++                "Remove",
+             );
+-            label(ui, remove, color::text(), "Remove");
+             if let Some(part) = list::shown_part(remove, top, bottom) {
+                 drawn.push((part, Act::Remove(i)));
+             }
+         } else {
+-            plate(ui, rect, "Install", true);
++            pill_button(ui, rect, pal::SILVER, 0, pal::SILVER_INK, "Install");
+             if let Some(part) = list::shown_part(rect, top, bottom) {
+                 drawn.push((part, Act::Install(i)));
+             }
+@@ -430,125 +691,160 @@ fn draw_list(
+         return;
+     }
+     let (line, ink) = match shared.feed.tail() {
+-        Tail::Loading => (loading_line(card.shelf, rows.is_empty()), color::MUTED),
+-        Tail::More => (loading_line(card.shelf, false), color::MUTED),
+-        Tail::End if rows.is_empty() => ("Nothing found.".to_owned(), color::MUTED),
+-        Tail::End => ("That's all of them.".to_owned(), color::MUTED),
+-        Tail::Failed(why) => (why.clone(), color::text()),
++        Tail::Loading => (loading_line(card.shelf, rows.is_empty()), pal::MUTED),
++        Tail::More => (loading_line(card.shelf, false), pal::MUTED),
++        Tail::End if rows.is_empty() => ("Nothing found.".to_owned(), pal::MUTED),
++        Tail::End => ("That's all of them.".to_owned(), pal::MUTED),
++        Tail::Failed(why) => (why.clone(), pal::TEXT),
+     };
+     let lines = fitted_lines(ui, Face::Regular, BODY_TEXT, text_w, 2, &line);
+     let mut line_y = y + (END_H - lines.len() as f32 * BODY_LINE) / 2.0;
+     for line in lines {
+-        ui.text(Face::Regular, BODY_TEXT, MARGIN + 14.0, line_y, ink, &line);
++        ui.text(Face::Regular, BODY_TEXT, MARGIN + 18.0, line_y, ink, &line);
+         line_y += BODY_LINE;
+     }
+     if matches!(shared.feed.tail(), Tail::Failed(_)) {
+         let rect = [
+-            MARGIN + row_w - ROW_BUTTON_W - 16.0,
++            MARGIN + row_w - ROW_BUTTON_W - 18.0,
+             y + (END_H - ROW_BUTTON_H) / 2.0,
+             ROW_BUTTON_W,
+             ROW_BUTTON_H,
+         ];
+-        plate(ui, rect, "Try again", false);
++        pill_button(ui, rect, pal::PILL_BG, pal::PILL_BORDER, pal::TEXT, "Try again");
+         if let Some(part) = list::shown_part(rect, top, bottom) {
+             drawn.push((part, Act::Retry));
+         }
+     }
+ }
+ 
+-/// The title, Close, the three shelves and the search box.
+-fn draw_head(ui: &mut Ui<'_>, card: &Catalog, edge: f32, drawn: &mut Vec<([f32; 4], Act)>) {
++/// The title, Close, unified segmented shelves and pill search box.
++fn draw_head(
++    ui: &mut Ui<'_>,
++    card: &Catalog,
++    row_count: usize,
++    edge: f32,
++    drawn: &mut Vec<([f32; 4], Act)>,
++) {
++    // V+ brushed-silver monogram + Browse + count pill
++    let bx = MARGIN;
++    let by = 14.0;
++    ui.rounded(bx, by, 44.0, 44.0, 12.0, pal::PILL_BG);
++    ui.border(bx, by, 44.0, 44.0, 12.0, pal::PILL_BORDER);
++    let vw = ui.measure(Face::Semibold, 19.0, "V+");
++    ui.text_line(Face::Semibold, 19.0, 44.0, bx + (44.0 - vw) * 0.5, by, pal::SILVER, "V+");
++
++    let tx = bx + 58.0;
+     ui.text_line(
+         Face::Semibold,
+-        TITLE_TEXT,
+-        62.0,
+-        MARGIN,
+-        8.0,
+-        color::text(),
 -        "Catalog",
+-    );
+-    button(
+-        ui,
+-        [edge - 130.0, 8.0, 130.0, 62.0],
+-        "Close",
+-        false,
+-        Act::Close,
+-        drawn,
++        29.0,
++        48.0,
++        tx,
++        12.0,
++        pal::TEXT,
 +        "Browse",
      );
-     button(
++    let count_lbl = if row_count == 0 {
++        "Catalog".to_string()
++    } else {
++        format!("{row_count} shown")
++    };
++    let cx = tx + ui.measure(Face::Semibold, 29.0, "Browse") + 14.0;
++    let cw = ui.measure(Face::Regular, 16.0, &count_lbl) + 22.0;
++    ui.rounded(cx, 20.0, cw, 30.0, 15.0, pal::PILL_BG);
++    ui.border(cx, 20.0, cw, 30.0, 15.0, pal::CARD_BORDER);
++    ui.text_line(Face::Regular, 16.0, 30.0, cx + 11.0, 20.0, pal::MUTED, &count_lbl);
+ 
+-    const SHELF_Y: f32 = 78.0;
+-    const SHELF_H: f32 = 72.0;
+-    let mut x = MARGIN;
+-    for (shelf, name) in SHELVES {
+-        let width = ui.measure(Face::Semibold, BUTTON_TEXT, name) + 44.0;
+-        button(
+-            ui,
+-            [x, SHELF_Y, width, SHELF_H],
++    let close_rect = [edge - 128.0, 11.0, 128.0, 50.0];
++    pill_button(ui, close_rect, pal::PILL_BG, pal::PILL_BORDER, pal::TEXT, "Close");
++    drawn.push((close_rect, Act::Close));
++
++    // Unified pill segmented shelf track + pill search box
++    const SHELF_Y: f32 = 74.0;
++    const SHELF_H: f32 = 62.0;
++    const PAD: f32 = 5.0;
++    let widths: [f32; 3] = SHELVES.map(|(_, name)| ui.measure(Face::Semibold, 19.5, name) + 38.0);
++    let track_w = widths.iter().sum::<f32>() + PAD * 2.0 + 4.0;
++    ui.rounded(MARGIN, SHELF_Y, track_w, SHELF_H, SHELF_H * 0.5, pal::SURFACE);
++    ui.border(MARGIN, SHELF_Y, track_w, SHELF_H, SHELF_H * 0.5, pal::CARD_BORDER);
++
++    let mut x = MARGIN + PAD;
++    for (idx, (shelf, name)) in SHELVES.into_iter().enumerate() {
++        let w = widths[idx];
++        let seg = [x, SHELF_Y + PAD, w, SHELF_H - PAD * 2.0];
++        let active = card.shelf == shelf;
++        if active {
++            ui.rounded(seg[0], seg[1], seg[2], seg[3], seg[3] * 0.5, pal::SILVER);
++        }
++        let nw = ui.measure(Face::Semibold, 19.5, name);
++        ui.text_line(
++            Face::Semibold,
++            19.5,
++            seg[3],
++            seg[0] + (seg[2] - nw) * 0.5,
++            seg[1],
++            if active { pal::SILVER_INK } else { pal::MUTED },
+             name,
+-            card.shelf == shelf,
+-            Act::Shelf(shelf),
+-            drawn,
+         );
+-        x += width + 8.0;
++        drawn.push((seg, Act::Shelf(shelf)));
++        x += w + 2.0;
+     }
+-    let search = [x + 4.0, SHELF_Y, (edge - x - 4.0).max(120.0), SHELF_H];
+-    ui.rounded(
++
++    let search = [
++        MARGIN + track_w + 14.0,
++        SHELF_Y,
++        (edge - (MARGIN + track_w + 14.0)).max(150.0),
++        SHELF_H,
++    ];
++    ui.rounded(search[0], search[1], search[2], search[3], SHELF_H * 0.5, pal::SURFACE);
++    ui.border(
+         search[0],
+         search[1],
+         search[2],
+         search[3],
+-        10.0,
+-        color::raised(),
++        SHELF_H * 0.5,
++        if card.typing { pal::SILVER } else { pal::CARD_BORDER },
+     );
+-    if card.typing {
+-        ui.border(
+-            search[0],
+-            search[1],
+-            search[2],
+-            search[3],
+-            10.0,
+-            color::ACCENT,
+-        );
+-    }
++    // Crisp minimal magnifier glyph drawn with geometry
++    let gx = search[0] + 22.0;
++    let gy = search[1] + SHELF_H * 0.5 - 9.0;
++    ui.border(gx, gy, 15.0, 15.0, 7.5, pal::MUTED);
++    ui.rounded(gx + 12.0, gy + 12.0, 6.0, 2.5, 1.0, pal::MUTED);
++
++    let placeholder = match card.shelf {
++        Shelf::Mods => "Search mods...",
++        Shelf::ResourcePacks => "Search resource packs...",
++        Shelf::ShaderPacks => "Search shader packs...",
++    };
+     let (typed, ink) = if card.query.is_empty() && !card.typing {
+-        ("Search...", color::MUTED)
++        (placeholder, pal::MUTED)
+     } else {
+-        (card.query.as_str(), color::text())
++        (card.query.as_str(), pal::TEXT)
+     };
++    let text_left = search[0] + 50.0;
+     let typed = fitted(
          ui,
+         Face::Regular,
+         BODY_TEXT,
+-        search[2] - 32.0 - CLEAR_W,
++        (search[2] - 66.0 - if card.query.is_empty() { 0.0 } else { CLEAR_W }).max(40.0),
+         typed,
+     );
+-    ui.text_line(
+-        Face::Regular,
+-        BODY_TEXT,
+-        search[3],
+-        search[0] + 16.0,
+-        search[1],
+-        ink,
+-        &typed,
+-    );
++    ui.text_line(Face::Regular, BODY_TEXT, search[3], text_left, search[1], ink, &typed);
+     if card.typing {
+-        let end = search[0] + 16.0 + ui.measure(Face::Regular, BODY_TEXT, &typed);
+-        ui.fill(end + 1.0, search[1] + 18.0, 2.0, 36.0, color::ACCENT);
++        let end = text_left + ui.measure(Face::Regular, BODY_TEXT, &typed);
++        ui.fill(end + 2.0, search[1] + 16.0, 2.0, 30.0, pal::SILVER);
+     }
+     if !card.query.is_empty() {
+-        let clear = [
+-            search[0] + search[2] - CLEAR_W,
+-            search[1],
+-            CLEAR_W,
+-            search[3],
+-        ];
+-        label(ui, clear, color::MUTED, "Clear");
++        let clear = [search[0] + search[2] - CLEAR_W - 6.0, search[1] + 8.0, CLEAR_W, search[3] - 16.0];
++        pill_button(ui, clear, pal::PILL_BG, pal::CARD_BORDER, pal::MUTED, "Clear");
+         drawn.push((clear, Act::Clear));
+     }
+     drawn.push((search, Act::Search));
++
++    // Hairline bottom divider
++    ui.fill(0.0, HEAD_H - 1.0, ui.w, 1.0, pal::RULE);
+ }
+ 
+-/// The versions toggle on its shelf, and what an install says.
++/// The hairline footer with status left and right pill toggle.
+ fn draw_foot(
+     ui: &mut Ui<'_>,
+     card: &Catalog,
+@@ -556,7 +852,9 @@ fn draw_foot(
+     edge: f32,
+     drawn: &mut Vec<([f32; 4], Act)>,
+ ) {
+-    let foot = ui.h - FOOT_H + 7.0;
++    let foot_top = ui.h - FOOT_H;
++    ui.fill(0.0, foot_top, ui.w, 1.0, pal::RULE);
++    let foot = foot_top + 13.0;
+     let mut right = edge;
+     if card.shelf == Shelf::Mods {
+         let on = auto_updates_on(&card.home);
+@@ -565,54 +863,59 @@ fn draw_foot(
+         } else {
+             "Update mods automatically: Off"
+         };
+-        let width = ui.measure(Face::Semibold, BUTTON_TEXT, name) + 44.0;
++        let width = ui.measure(Face::Semibold, 18.5, name) + 40.0;
+         right -= width;
+-        button(
+-            ui,
+-            [right, foot, width, 64.0],
+-            name,
+-            on,
+-            Act::AutoUpdate,
+-            drawn,
+-        );
+-        right -= 12.0;
+-    }
+-    if card.shelf == Shelf::ResourcePacks {
++        let rect = [right, foot, width, 50.0];
++        if on {
++            pill_button_sz(ui, rect, 18.5, pal::SILVER, 0, pal::SILVER_INK, name);
++        } else {
++            pill_button_sz(ui, rect, 18.5, pal::PILL_BG, pal::PILL_BORDER, pal::TEXT, name);
++        }
++        drawn.push((rect, Act::AutoUpdate));
++        right -= 14.0;
++    } else if card.shelf == Shelf::ResourcePacks {
+         let name = if card.everything {
+             "Other game versions: On"
+         } else {
+             "Other game versions: Off"
+         };
+-        let width = ui.measure(Face::Semibold, BUTTON_TEXT, name) + 44.0;
++        let width = ui.measure(Face::Semibold, 18.5, name) + 40.0;
+         right -= width;
+-        button(
+-            ui,
+-            [right, foot, width, 64.0],
+-            name,
+-            card.everything,
+-            Act::Everything,
+-            drawn,
+-        );
+-        right -= 12.0;
++        let rect = [right, foot, width, 50.0];
++        if card.everything {
++            pill_button_sz(ui, rect, 18.5, pal::SILVER, 0, pal::SILVER_INK, name);
++        } else {
++            pill_button_sz(ui, rect, 18.5, pal::PILL_BG, pal::PILL_BORDER, pal::TEXT, name);
++        }
++        drawn.push((rect, Act::Everything));
++        right -= 14.0;
++    } else {
++        let name = "Modrinth · Shaders";
++        let width = ui.measure(Face::Semibold, 17.0, name) + 32.0;
++        right -= width;
++        let rect = [right, foot + 5.0, width, 40.0];
++        pill_button_sz(ui, rect, 17.0, pal::EMERALD_BG, pal::EMERALD_BORDER, pal::EMERALD_INK, name);
++        right -= 14.0;
+     }
+     let status_w = (right - MARGIN).max(0.0);
+     if shared.installing.is_some() {
+-        let line = fitted(ui, Face::Regular, BODY_TEXT, status_w, &shared.line);
+-        ui.text(Face::Regular, BODY_TEXT, MARGIN, foot, color::text(), &line);
+-        ui.rounded(MARGIN, foot + 38.0, status_w, 12.0, 6.0, color::raised());
++        let line = fitted(ui, Face::Regular, 18.5, status_w, &shared.line);
++        ui.text(Face::Regular, 18.5, MARGIN, foot, pal::TEXT, &line);
++        ui.rounded(MARGIN, foot + 30.0, status_w, 10.0, 5.0, pal::PILL_BG);
+         let done = (status_w * shared.fraction.clamp(0.0, 1.0)).max(12.0);
+-        ui.rounded(MARGIN, foot + 38.0, done, 12.0, 6.0, color::ACCENT);
++        ui.rounded(MARGIN, foot + 30.0, done, 10.0, 5.0, pal::SILVER);
+     } else if let Some((notice, failed)) = &card.notice {
+-        let ink = if *failed {
+-            color::DANGER
+-        } else {
+-            color::text()
++        let ink = if *failed { pal::CORAL_INK } else { pal::MUTED };
++        let line = fitted(ui, Face::Regular, 18.5, status_w, notice);
++        ui.text_line(Face::Regular, 18.5, 50.0, MARGIN, foot, ink, &line);
++    } else {
++        let hint = match card.shelf {
++            Shelf::Mods => "Browse Sunrise & Modrinth mods — install directly into Volt.",
++            Shelf::ResourcePacks => "Browse & install resource packs directly into resourcepacks/.",
++            Shelf::ShaderPacks => "Browse & install shader packs directly into shaderpacks/.",
+         };
+-        let mut y = foot;
+-        for line in fitted_lines(ui, Face::Regular, BODY_TEXT, status_w, 2, notice) {
+-            ui.text(Face::Regular, BODY_TEXT, MARGIN, y, ink, &line);
+-            y += BODY_LINE;
+-        }
++        let line = fitted(ui, Face::Regular, 17.5, status_w, hint);
++        ui.text_line(Face::Regular, 17.5, 50.0, MARGIN, foot, pal::MUTED, &line);
+     }
+ }
+ 
+@@ -850,6 +1153,77 @@ impl crate::game::ClientGame<'_> {
+     }
+ 
+     /// While the screen is open: the list inside its ends, and its next page once the end is near.
++    fn catalog_fetch_visible_icons(&mut self) {
++        const MAX_WORKERS: usize = 4;
++        const MAX_CACHED_ICONS: usize = 48;
++        let (view, _) = self.catalog_list_size();
++        let offset = self.client.catalog.list.offset;
++        let shared = self.client.catalog.shared.clone();
++        let home = Self::game_dir();
++        let spawn_count = {
++            let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);
++            let rows = s.feed.rows();
++            let mut urls = Vec::new();
++            let shown = list::rows_shown(offset, view + ROW_H * 4.0, ROW_H, rows.len());
++            for i in shown {
++                if let Some(url) = rows.get(i).and_then(|p| p.icon.as_deref())
++                    && !url.is_empty()
++                    && !s.icons.contains_key(url)
++                    && !s.icon_inflight.contains(url)
++                {
++                    urls.push(url.to_string());
++                }
++            }
++            for url in urls {
++                if s.icon_inflight.insert(url.clone()) {
++                    s.icon_queue.push_back(url);
++                }
++            }
++            let mut to_spawn = 0usize;
++            while s.icon_workers < MAX_WORKERS && !s.icon_queue.is_empty() {
++                s.icon_workers += 1;
++                to_spawn += 1;
++            }
++            to_spawn
++        };
++        for _ in 0..spawn_count {
++            let worker = shared.clone();
++            let worker_home = home.clone();
++            let res = std::thread::Builder::new()
++                .name("catalog icon".into())
++                .spawn(move || {
++                    loop {
++                        let next_url = {
++                            let mut s = worker.lock().unwrap_or_else(PoisonError::into_inner);
++                            match s.icon_queue.pop_front() {
++                                Some(u) => u,
++                                None => {
++                                    s.icon_workers = s.icon_workers.saturating_sub(1);
++                                    break;
++                                }
++                            }
++                        };
++                        let decoded = load_icon_blocking(&worker_home, &next_url);
++                        let mut s = worker.lock().unwrap_or_else(PoisonError::into_inner);
++                        s.icon_inflight.remove(&next_url);
++                        if !s.icons.contains_key(&next_url) {
++                            while s.icon_order.len() >= MAX_CACHED_ICONS {
++                                if let Some(old) = s.icon_order.pop_front() {
++                                    s.icons.remove(&old);
++                                }
++                            }
++                            s.icon_order.push_back(next_url.clone());
++                        }
++                        s.icons.insert(next_url, decoded);
++                    }
++                });
++            if res.is_err() {
++                let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);
++                s.icon_workers = s.icon_workers.saturating_sub(1);
++            }
++        }
++    }
++
+     fn catalog_keep_up(&mut self) {
+         let (view, content) = self.catalog_list_size();
+         let card = &mut self.client.catalog;
+@@ -886,6 +1260,7 @@ impl crate::game::ClientGame<'_> {
+         }
+         if self.client.catalog.shown {
+             self.catalog_keep_up();
++            self.catalog_fetch_visible_icons();
+         }
+         self.catalog_auto_update();
+         self.catalog_check_files();
+@@ -1044,12 +1419,12 @@ impl crate::game::ClientGame<'_> {
+         let (w, h) = (ui.w, ui.h);
+         let edge = w - MARGIN - if card.typing { w * NAV_BAR_SHARE } else { 0.0 };
+         let mut drawn = Vec::new();
+-        ui.fill(0.0, 0.0, w, h, color::bg());
++        ui.fill(0.0, 0.0, w, h, pal::BG);
+         draw_list(&mut ui, card, &shared, edge, &mut drawn);
+         // The rows go under these two.
+-        ui.fill(0.0, 0.0, w, HEAD_H, color::bg());
+-        ui.fill(0.0, h - FOOT_H, w, FOOT_H, color::bg());
+-        draw_head(&mut ui, card, edge, &mut drawn);
++        ui.fill(0.0, 0.0, w, HEAD_H, pal::BG);
++        ui.fill(0.0, h - FOOT_H, w, FOOT_H, pal::BG);
++        draw_head(&mut ui, card, shared.feed.rows().len(), edge, &mut drawn);
+         draw_foot(&mut ui, card, &shared, edge, &mut drawn);
+         if let Some(project) = &card.removing {
+             draw_confirm(&mut ui, &project.title, &mut drawn);
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs b/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
 index 6653811..84b2537 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
@@ -2177,24 +3273,200 @@ index 0a72527..9bd39bb 100644
              .title
              .0
              .as_ref()
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/own_skin/wardrobe.rs b/crates/sunrise-client-gameplay/src/game/starling/own_skin/wardrobe.rs
+index fe41a66..627375d 100644
+--- a/crates/sunrise-client-gameplay/src/game/starling/own_skin/wardrobe.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/own_skin/wardrobe.rs
+@@ -31,6 +31,9 @@ pub(super) struct Wardrobe {
+     profile: Option<Option<String>>,
+     cape: CapeChoice,
+     cape_image: Option<Vec<u8>>,
++    cape_frames: Vec<Vec<u8>>,
++    cape_frame_shown: Option<usize>,
++    cape_anim_origin: Option<std::time::Instant>,
+     uploaded: bool,
+     account_worker: Option<(Option<String>, Receiver<Result<AccountCapes, String>>)>,
+     account_image: Option<Vec<u8>>,
+@@ -407,7 +410,14 @@ impl crate::game::ClientGame<'_> {
+         self.client.chat_ui.options.discard_wardrobe_changes();
+         self.client.chat_ui.options.wardrobe_account_busy =
+             self.client.own_skin.wardrobe.account_worker.is_some();
+-        let choice = CapeChoice::load(&Self::player_dir(), key.as_deref()).unwrap_or_default();
++        let mut choice = CapeChoice::load(&Self::player_dir(), key.as_deref()).unwrap_or_default();
++        if matches!(choice, CapeChoice::Account)
++            && key.is_some()
++            && let Ok(fallback) = CapeChoice::load(&Self::player_dir(), None)
++            && !matches!(fallback, CapeChoice::Account)
++        {
++            choice = fallback;
++        }
+         let image = Self::cape_image(&choice).ok().flatten();
+         self.set_wardrobe_cape(key, choice, image);
+         true
+@@ -419,14 +429,43 @@ impl crate::game::ClientGame<'_> {
+         choice: CapeChoice,
+         image: Option<Vec<u8>>,
+     ) {
++        let frames = Self::cape_anim_frames(&choice);
++        let fallback_image = image.or_else(|| frames.first().cloned());
+         let wardrobe = &mut self.client.own_skin.wardrobe;
+         wardrobe.profile = Some(key);
+         wardrobe.cape = choice.clone();
+-        wardrobe.cape_image = image;
++        wardrobe.cape_image = fallback_image;
++        wardrobe.cape_frames = frames;
++        wardrobe.cape_frame_shown = None;
++        wardrobe.cape_anim_origin = None;
+         wardrobe.uploaded = false;
+         self.client.chat_ui.options.wardrobe_cape = choice;
+     }
+ 
++    pub(in crate::game) fn tick_animated_cape(&mut self) {
++        self.ensure_wardrobe_profile();
++        if !matches!(self.client.own_skin.wardrobe.cape, CapeChoice::Local(_)) {
++            return;
++        }
++        let cape_enabled = self.client.settings.file.model_customisation() & 1 != 0;
++        if !cape_enabled {
++            return;
++        }
++        let should_update = !self.client.own_skin.wardrobe.cape_frames.is_empty()
++            || !self.client.own_skin.wardrobe.uploaded
++            || self
++                .client
++                .player_model
++                .as_ref()
++                .is_some_and(|p| p.cape.as_deref() != Some(LOCAL_CAPE));
++        if should_update {
++            let cape = self.wardrobe_cape(None);
++            if let Some(player) = self.client.player_model.as_mut() {
++                player.cape = cape;
++            }
++        }
++    }
++
+     pub(in crate::game) fn choose_own_cape(&mut self, choice: CapeChoice) {
+         let key = sunrise_client::accounts::player_key();
+         let result = Self::cape_image(&choice).and_then(|image| {
+@@ -467,6 +506,26 @@ impl crate::game::ClientGame<'_> {
+             CapeChoice::Account => account.or_else(|| self.account_cape_preview()),
+             CapeChoice::Hidden => None,
+             CapeChoice::Local(_) => {
++                let frame_count = self.client.own_skin.wardrobe.cape_frames.len();
++                if frame_count > 1 {
++                    let origin = *self
++                        .client
++                        .own_skin
++                        .wardrobe
++                        .cape_anim_origin
++                        .get_or_insert_with(std::time::Instant::now);
++                    let fi = ((origin.elapsed().as_secs_f32() * 10.0) as usize) % frame_count;
++                    if !self.client.own_skin.wardrobe.uploaded
++                        || self.client.own_skin.wardrobe.cape_frame_shown != Some(fi)
++                        || !self.show_skin(LOCAL_CAPE)
++                    {
++                        let frame = self.client.own_skin.wardrobe.cape_frames[fi].clone();
++                        self.store_skin(LOCAL_CAPE.into(), frame);
++                        self.client.own_skin.wardrobe.uploaded = true;
++                        self.client.own_skin.wardrobe.cape_frame_shown = Some(fi);
++                    }
++                    return self.show_skin(LOCAL_CAPE).then(|| LOCAL_CAPE.into());
++                }
+                 if !self.client.own_skin.wardrobe.uploaded || !self.show_skin(LOCAL_CAPE) {
+                     let image = self.client.own_skin.wardrobe.cape_image.clone()?;
+                     self.store_skin(LOCAL_CAPE.into(), image);
+@@ -507,12 +566,64 @@ impl crate::game::ClientGame<'_> {
+         let CapeChoice::Local(id) = choice else {
+             return Ok(None);
+         };
+-        let path = Library::image(&Self::wardrobe_root(), id)?;
++        let path = Self::find_cape_image_path(id)?;
+         Self::decode_cape(&path).map(Some)
+     }
+ 
++    fn find_cape_image_path(id: &str) -> Result<PathBuf, String> {
++        let primary = Library::image(&Self::wardrobe_root(), id)?;
++        if primary.is_file() {
++            return Ok(primary);
++        }
++        if let Some(home) = std::env::var_os("SUNRISE_HOME") {
++            let alt = PathBuf::from(home).join("game-wardrobe").join("images").join(format!("{id}.png"));
++            if alt.is_file() {
++                return Ok(alt);
++            }
++        }
++        Ok(primary)
++    }
++
++    fn cape_anim_frames(choice: &CapeChoice) -> Vec<Vec<u8>> {
++        let CapeChoice::Local(id) = choice else {
++            return Vec::new();
++        };
++        let mut dirs = vec![Self::wardrobe_root().join("images")];
++        if let Some(home) = std::env::var_os("SUNRISE_HOME") {
++            let alt = PathBuf::from(home).join("game-wardrobe").join("images");
++            if !dirs.contains(&alt) {
++                dirs.push(alt);
++            }
++        }
++        for dir in dirs {
++            let meta = dir.join(format!("{id}_frames.txt"));
++            let Ok(text) = std::fs::read_to_string(&meta) else {
++                continue;
++            };
++            let count = text.trim().parse::<usize>().unwrap_or(0).min(128);
++            if count < 2 {
++                continue;
++            }
++            let mut frames = Vec::with_capacity(count);
++            for fi in 0..count {
++                let fp = dir.join(format!("{id}_f{fi}.png"));
++                if let Ok(rgba) = Self::decode_cape(&fp) {
++                    frames.push(rgba);
++                }
++            }
++            if frames.len() >= 2 {
++                return frames;
++            }
++        }
++        Vec::new()
++    }
++
+     fn decode_cape(path: &std::path::Path) -> Result<Vec<u8>, String> {
+-        let image = skins::read_cape(&skins::read_file(path)?)?;
++        let bytes = std::fs::read(path).map_err(|_| "Could not read this cape".to_string())?;
++        if bytes.len() > 16 * 1024 * 1024 {
++            return Err("Cape file is too large".into());
++        }
++        let image = skins::read_cape(&bytes)?;
+         sunrise_client::skins::process_cape(image.width(), image.height(), image.as_raw())
+             .ok_or_else(|| "Could not read this cape".into())
+     }
 diff --git a/crates/sunrise-client-gameplay/src/game/world/saving_client/starling.rs b/crates/sunrise-client-gameplay/src/game/world/saving_client/starling.rs
-index 7a392bc..88e5193 100644
+index 7a392bc..95b06f4 100644
 --- a/crates/sunrise-client-gameplay/src/game/world/saving_client/starling.rs
 +++ b/crates/sunrise-client-gameplay/src/game/world/saving_client/starling.rs
-@@ -40,7 +40,20 @@ impl crate::game::ClientGame<'_> {
+@@ -40,7 +40,27 @@ impl crate::game::ClientGame<'_> {
      /// nothing waits for them, neither the window nor Android's UI thread behind it. The log says
      /// when they are written.
      pub(in crate::game) fn save_for_background(&mut self) {
 -        if !std::mem::replace(&mut self.client.saved_for_background, true)
 +        let first_leave = !std::mem::replace(&mut self.client.saved_for_background, true);
-+        if first_leave
-+            && matches!(
++        if first_leave {
++            #[cfg(target_os = "android")]
++            self.mobile_detach_recorder();
++            if matches!(
 +                self.client.screen,
 +                sunrise_gameplay_common::game::Screen::Options
-+            )
-+        {
-+            #[cfg(target_os = "android")]
-+            self.mobile_options_apply(true);
++            ) {
++                #[cfg(target_os = "android")]
++                self.mobile_options_apply(true);
++            } else {
++                #[cfg(target_os = "android")]
++                if std::mem::take(&mut self.client.mobile.touch_unsaved) {
++                    let _ = self.client.mobile.controls.settings.save();
++                }
++            }
 +            self.client
 +                .settings
 +                .save(&sunrise_gameplay_common::game::options_path());
@@ -2203,8 +3475,28 @@ index 7a392bc..88e5193 100644
              && self.client.title.0.is_none()
              && self.client.pending_save.0.is_none()
              && self.client.integrated_starting.is_none()
+diff --git a/crates/sunrise-client-gameplay/src/game/world/world_session.rs b/crates/sunrise-client-gameplay/src/game/world/world_session.rs
+index cd2fb18..1688abe 100644
+--- a/crates/sunrise-client-gameplay/src/game/world/world_session.rs
++++ b/crates/sunrise-client-gameplay/src/game/world/world_session.rs
+@@ -331,6 +331,15 @@ impl crate::game::ClientGame<'_> {
+         if self.client.saved_for_exit {
+             return Ok(());
+         }
++        #[cfg(target_os = "android")]
++        if self.client.mobile.loaded {
++            if std::mem::take(&mut self.client.mobile.touch_unsaved) {
++                let _ = self.client.mobile.controls.settings.save();
++            }
++        }
++        self.client
++            .settings
++            .save(&sunrise_gameplay_common::game::options_path());
+         self.client_logging_out();
+         if self.client.title.0.is_some() {
+             self.client.saved_for_exit = true;
 diff --git a/crates/sunrise-client-render/src/android_controls.rs b/crates/sunrise-client-render/src/android_controls.rs
-index c5b4da8..cdbaa99 100644
+index c5b4da8..59f1e21 100644
 --- a/crates/sunrise-client-render/src/android_controls.rs
 +++ b/crates/sunrise-client-render/src/android_controls.rs
 @@ -205,7 +205,9 @@ pub struct TouchControls {
@@ -2243,8 +3535,78 @@ index c5b4da8..cdbaa99 100644
          if c == Control::Shield && !self.shield_available && self.editor.is_none() {
              return false;
          }
+@@ -1085,6 +1091,69 @@ impl TouchControls {
+                 .is_some_and(|c| self.placement(c).passthrough);
+         let attack_look =
+             self.settings.attack_button_look && self.crosshair() && !self.inventory_mode;
++        if let Some(cur_role) = self.fingers.get(&id).map(|(r, _)| *r)
++            && matches!(cur_role, Role::Button(_) | Role::Shield)
++        {
++            // Slide between swipeable built-in buttons (excluding Move / Look).
++            let prev_swipeable = match cur_role {
++                Role::Shield => self.placement(Control::Shield).swipeable,
++                Role::Button(b) => Control::ALL
++                    .iter()
++                    .copied()
++                    .any(|c| c != Control::Move && Self::button(c) == Some(b) && self.placement(c).swipeable),
++                _ => false,
++            };
++            if prev_swipeable
++                && let Some(next) = self.control_at(point)
++                && next != Control::Move
++                && self.placement(next).swipeable
++            {
++                let switched = match (next, cur_role) {
++                        (Control::Shield, Role::Shield) => false,
++                        (Control::Shield, _) => {
++                            if let Some((r, prev)) = self.fingers.get_mut(&id) {
++                                *r = Role::Shield;
++                                *prev = point;
++                            }
++                            self.pending.triggers[0] = 1.0;
++                            self.clicked = true;
++                            true
++                        }
++                        (Control::Offhand, _) => {
++                            if let Some((r, prev)) = self.fingers.get_mut(&id) {
++                                *r = Role::Ignore;
++                                *prev = point;
++                            }
++                            self.custom_events.push(("action:key.swapOffhand".into(), true));
++                            self.custom_events.push(("action:key.swapOffhand".into(), false));
++                            self.clicked = true;
++                            true
++                        }
++                        (c, cur) => {
++                            if let Some(nb) = Self::button(c)
++                                && !matches!(cur, Role::Button(ob) if ob == nb)
++                            {
++                                if let Some((r, prev)) = self.fingers.get_mut(&id) {
++                                    *r = Role::Button(nb);
++                                    *prev = point;
++                                }
++                                match nb {
++                                    Button::LeftTrigger => self.pending.triggers[0] = 1.0,
++                                    Button::RightTrigger => self.pending.triggers[1] = 1.0,
++                                    _ => self.pending.set(nb, true),
++                                }
++                                self.clicked = true;
++                                true
++                            } else {
++                                false
++                            }
++                        }
++                    };
++                if switched {
++                    return [0.0; 2];
++                }
++            }
++        }
+         if let Some((role, previous)) = self.fingers.get_mut(&id) {
+             let delta = if let Role::Look {
+                 start,
 diff --git a/crates/sunrise-client-render/src/android_controls/custom.rs b/crates/sunrise-client-render/src/android_controls/custom.rs
-index c6d8d26..74bc98e 100644
+index c6d8d26..459a090 100644
 --- a/crates/sunrise-client-render/src/android_controls/custom.rs
 +++ b/crates/sunrise-client-render/src/android_controls/custom.rs
 @@ -13,19 +13,38 @@ pub struct CustomButton {
@@ -2472,7 +3834,7 @@ index c6d8d26..74bc98e 100644
          } else {
              p.visible_in_game
          }
-@@ -307,193 +391,129 @@ impl TouchControls {
+@@ -307,193 +391,172 @@ impl TouchControls {
                  && layout::contains(self.custom_placement(i).rect(self.aspect()), point)
          })
      }
@@ -2720,19 +4082,44 @@ index c6d8d26..74bc98e 100644
 -                        && extra != "key.keyboard.unknown"
 -                        && !self.latched_custom.contains(extra)
 -                        && !extra_tokens.contains(extra)
--                    {
--                        extra_tokens.push(extra.clone());
--                    }
 +        let hit = self.custom_at(point);
 +        if self.custom_fingers.contains_key(&id) {
 +            let old = self.imported_pressed_buttons.get(&id).copied();
-+            if let (Some(old), Some(next)) = (old, hit) {
++            if let Some(old) = old {
 +                let sneak = self.settings.custom_buttons[old].active_tokens().iter().any(|t|
 +                    matches!(t.as_str(), "action:key.sneak" | "key.keyboard.left.shift" | "key.keyboard.right.shift"));
-+                if old != next && !sneak && self.custom_placement(old).swipeable && self.custom_placement(next).swipeable {
-+                    self.imported_release(id);
-+                    self.fingers.remove(&id);
-+                    self.imported_activate(id, next, point);
++                if !sneak && self.custom_placement(old).swipeable {
++                    if let Some(next) = hit {
++                        if old != next && self.custom_placement(next).swipeable {
++                            self.imported_release(id);
++                            self.fingers.remove(&id);
++                            self.imported_activate(id, next, point);
++                        }
++                    } else if let Some(next_builtin) = self.control_at(point)
++                        && next_builtin != Control::Move
++                        && self.placement(next_builtin).swipeable
+                     {
+-                        extra_tokens.push(extra.clone());
++                        let new_role = if next_builtin == Control::Shield {
++                            self.pending.triggers[0] = 1.0;
++                            Some(Role::Shield)
++                        } else if let Some(nb) = Self::button(next_builtin) {
++                            match nb {
++                                Button::LeftTrigger => self.pending.triggers[0] = 1.0,
++                                Button::RightTrigger => self.pending.triggers[1] = 1.0,
++                                _ => self.pending.set(nb, true),
++                            }
++                            Some(Role::Button(nb))
++                        } else {
++                            None
++                        };
++                        if let Some(r) = new_role {
++                            self.imported_release(id);
++                            self.fingers.insert(id, (r, point));
++                            self.clicked = true;
++                            return true;
++                        }
+                     }
                  }
              }
 +            let passthrough = !self.in_menu && self.fingers.get(&id).is_some_and(|(r, _)| matches!(r, Role::Look { .. }));
@@ -2741,8 +4128,24 @@ index c6d8d26..74bc98e 100644
 -        self.custom_events.push((key, false));
 -        for extra in extra_tokens {
 -            self.custom_events.push((extra, false));
-+        if let Some(index) = hit && (started || self.custom_placement(index).swipeable) {
-+            return self.imported_activate(id, index, point);
++        if let Some(index) = hit {
++            let allow_slide = !started
++                && self.custom_placement(index).swipeable
++                && match self.fingers.get(&id).map(|(r, _)| *r) {
++                    Some(Role::Move(_)) => false,
++                    Some(Role::Shield) => self.placement(Control::Shield).swipeable,
++                    Some(Role::Button(b)) => Control::ALL
++                        .iter()
++                        .copied()
++                        .any(|c| c != Control::Move && Self::button(c) == Some(b) && self.placement(c).swipeable),
++                    Some(Role::Look { .. } | Role::Ignore) | None => true,
++                };
++            if started || allow_slide {
++                if !started {
++                    self.fingers.remove(&id);
++                }
++                return self.imported_activate(id, index, point);
++            }
          }
 +        false
      }
@@ -2770,7 +4173,7 @@ index c6d8d26..74bc98e 100644
      }
      pub fn has_pending_key_events(&self) -> bool {
          !self.custom_events.is_empty()
-@@ -502,28 +522,11 @@ impl TouchControls {
+@@ -502,28 +565,11 @@ impl TouchControls {
          std::mem::take(&mut self.custom_events)
      }
      pub(super) fn clear_custom(&mut self) {
@@ -2804,7 +4207,7 @@ index c6d8d26..74bc98e 100644
      }
      pub(super) fn draw_custom(&self, b: &mut HudBatch, a: &HudAtlas) {
          let hud_scale = if self.editor.is_some() {
-@@ -546,7 +549,7 @@ impl TouchControls {
+@@ -546,7 +592,7 @@ impl TouchControls {
              }
              let [nx, ny, nw, nh] = p.rect(self.aspect());
              let rect = [nx * b.width, ny * b.height, nw * b.width, nh * b.height];
@@ -2814,10 +4217,24 @@ index c6d8d26..74bc98e 100644
              let pressed = held || toggled;
              let base_opacity = if self.editor.is_some() {
 diff --git a/crates/sunrise-client-render/src/android_controls/layout.rs b/crates/sunrise-client-render/src/android_controls/layout.rs
-index 6e298e3..91bc4cd 100644
+index 6e298e3..794e9c5 100644
 --- a/crates/sunrise-client-render/src/android_controls/layout.rs
 +++ b/crates/sunrise-client-render/src/android_controls/layout.rs
-@@ -932,6 +932,7 @@ impl Settings {
+@@ -773,6 +773,13 @@ impl Settings {
+         let mut s: Self = std::fs::read(path)
+             .ok()
+             .and_then(|b| serde_json::from_slice(&b).ok())
++            .or_else(|| {
++                let fallback = path.with_file_name("horizon-touch.json");
++                (fallback != path)
++                    .then(|| std::fs::read(&fallback).ok())
++                    .flatten()
++                    .and_then(|b| serde_json::from_slice(&b).ok())
++            })
+             .unwrap_or_default();
+         s.sanitize();
+         if s.control_style == ControlStyle::GoyControl && s.custom_buttons.is_empty() {
+@@ -932,6 +939,7 @@ impl Settings {
                  // Enforce strict single-binding exclusivity in MCPE mode (Keyboard OR Mouse)
                  button.second_key.clear();
                  button.third_key.clear();
@@ -2825,7 +4242,7 @@ index 6e298e3..91bc4cd 100644
              }
              for p in &mut button.layouts {
                  p.sanitize();
-@@ -1595,8 +1596,11 @@ impl Settings {
+@@ -1595,8 +1603,11 @@ impl Settings {
                  key: k1.into(),
                  second_key: k2.into(),
                  third_key: String::new(),
@@ -2837,6 +4254,643 @@ index 6e298e3..91bc4cd 100644
                  layouts: [p; 3],
              }
          };
+diff --git a/crates/sunrise-client-render/src/gfx/draw_frame.rs b/crates/sunrise-client-render/src/gfx/draw_frame.rs
+index 683bd98..858d8c0 100644
+--- a/crates/sunrise-client-render/src/gfx/draw_frame.rs
++++ b/crates/sunrise-client-render/src/gfx/draw_frame.rs
+@@ -114,6 +114,23 @@ impl Renderer {
+         if self.suspended {
+             return Ok(false);
+         }
++        #[cfg(target_os = "android")]
++        {
++            self.record_frame = None;
++            if let Some((surface, size, fps, with_controls)) = self.record_pending.take() {
++                self.record = readback::RecordTarget::new(
++                    &self.adapter,
++                    &self.device,
++                    surface,
++                    size,
++                    fps,
++                    with_controls,
++                );
++                if self.record.is_none() {
++                    self.record_serial = 0;
++                }
++            }
++        }
+         let started = Instant::now();
+         let Some(AcquiredFrame {
+             fg_frames,
+diff --git a/crates/sunrise-client-render/src/gfx/frame/acquire.rs b/crates/sunrise-client-render/src/gfx/frame/acquire.rs
+index 9111212..0702240 100644
+--- a/crates/sunrise-client-render/src/gfx/frame/acquire.rs
++++ b/crates/sunrise-client-render/src/gfx/frame/acquire.rs
+@@ -137,11 +137,12 @@ impl Renderer {
+                     None => self.offscreen.clone().ok_or("no offscreen target")?,
+                 };
+                 self.readback
+-                    .target(
++                    .ensure_readable_target(
+                         &self.device,
+                         &image,
+                         self.output.frame.format,
+                         self.screenshot.is_some(),
++                        self.is_recording(),
+                     )
+                     .unwrap_or(image)
+             }
+diff --git a/crates/sunrise-client-render/src/gfx/frame/submit.rs b/crates/sunrise-client-render/src/gfx/frame/submit.rs
+index 67b7b2c..4c46aed 100644
+--- a/crates/sunrise-client-render/src/gfx/frame/submit.rs
++++ b/crates/sunrise-client-render/src/gfx/frame/submit.rs
+@@ -58,6 +58,13 @@ impl Renderer {
+                 .take()
+                 .and_then(|request| self.take_readback(request, &mut encoder, shown_texture))
+         });
++        #[cfg(target_os = "android")]
++        if self.record_frame.is_none()
++            && let Some(rec) = &mut self.record
++            && (rec.with_controls || self.hdr.as_ref().is_some_and(|h| h.layered()))
++        {
++            self.record_frame = rec.capture(&self.device, &mut encoder, shown_texture);
++        }
+         self.uploads.finish(&encoder);
+         if has_section_copies {
+             self.section_copy_bytes = 0;
+@@ -114,7 +121,12 @@ impl Renderer {
+         // Frame generation presents its own frames (`frame_gen.present` below).
+         // A `screenshot-sequence` frame is submitted here, so it can wait for it to
+         // finish.
++        #[cfg(target_os = "android")]
++        let has_record_frame = self.record_frame.is_some();
++        #[cfg(not(target_os = "android"))]
++        let has_record_frame = false;
+         let (encoder, surface_frame, after) = if readback.is_none()
++            && !has_record_frame
+             && frame.pack.frame_timing.is_none()
+             && fg_frames.is_none()
+             && hdr_readback.is_none()
+@@ -270,6 +282,10 @@ impl Renderer {
+         } else if let Some((real, generated)) = fg_frames {
+             self.present_generated(real, generated, fg_made);
+         }
++        #[cfg(target_os = "android")]
++        if let Some(rec_frame) = self.record_frame.take() {
++            self.queue.present(rec_frame);
++        }
+         if self.surface.is_none() {
+             // No swapchain paces offscreen frames: keep two on the GPU at most.
+             self.in_flight.push_back(submission);
+diff --git a/crates/sunrise-client-render/src/gfx/overlay.rs b/crates/sunrise-client-render/src/gfx/overlay.rs
+index f5ef293..878666b 100644
+--- a/crates/sunrise-client-render/src/gfx/overlay.rs
++++ b/crates/sunrise-client-render/src/gfx/overlay.rs
+@@ -442,16 +442,75 @@ impl Renderer {
+         } else if let Some(blur) = &mut self.menu_blur {
+             blur.release();
+         }
+-        self.hud.draw_range(
+-            encoder,
+-            hud_target,
+-            coverage.as_ref(),
+-            &self.depth,
+-            frame.hud,
+-            [self.config.width, self.config.height],
+-            blur_at..frame.hud.vertices.len() as u32,
+-            timing.as_mut(),
+-        );
++        let total_verts = frame.hud.vertices.len() as u32;
++        #[cfg(target_os = "android")]
++        let split_for_record = overlay.real
++            && !layered
++            && self.record.as_ref().is_some_and(|r| !r.with_controls);
++        #[cfg(not(target_os = "android"))]
++        let split_for_record = false;
++        if split_for_record {
++            let cs = frame.hud.controls_range.start.clamp(blur_at, total_verts);
++            let ce = frame.hud.controls_range.end.clamp(cs, total_verts);
++            if cs > blur_at {
++                self.hud.draw_range(
++                    encoder,
++                    hud_target,
++                    coverage.as_ref(),
++                    &self.depth,
++                    frame.hud,
++                    [self.config.width, self.config.height],
++                    blur_at..cs,
++                    timing.as_mut(),
++                );
++            }
++            if total_verts > ce {
++                self.hud.draw_range(
++                    encoder,
++                    hud_target,
++                    coverage.as_ref(),
++                    &self.depth,
++                    frame.hud,
++                    [self.config.width, self.config.height],
++                    ce..total_verts,
++                    timing.as_mut(),
++                );
++            }
++            #[cfg(target_os = "android")]
++            {
++                let src = if layered {
++                    self.hdr.as_ref().and_then(|h| h.hud()).unwrap_or(target_texture)
++                } else {
++                    target_texture
++                };
++                if let Some(rec) = &mut self.record {
++                    self.record_frame = rec.capture(&self.device, encoder, src);
++                }
++            }
++            if ce > cs {
++                self.hud.draw_range(
++                    encoder,
++                    hud_target,
++                    coverage.as_ref(),
++                    &self.depth,
++                    frame.hud,
++                    [self.config.width, self.config.height],
++                    cs..ce,
++                    timing.as_mut(),
++                );
++            }
++        } else {
++            self.hud.draw_range(
++                encoder,
++                hud_target,
++                coverage.as_ref(),
++                &self.depth,
++                frame.hud,
++                [self.config.width, self.config.height],
++                blur_at..total_verts,
++                timing.as_mut(),
++            );
++        }
+         if overlay.real {
+             self.own_timing = timing;
+         }
+diff --git a/crates/sunrise-client-render/src/gfx/overlay/starling.rs b/crates/sunrise-client-render/src/gfx/overlay/starling.rs
+index 9fc00a1..2ccea42 100644
+--- a/crates/sunrise-client-render/src/gfx/overlay/starling.rs
++++ b/crates/sunrise-client-render/src/gfx/overlay/starling.rs
+@@ -38,16 +38,46 @@ impl Renderer {
+         if let Some(blur) = &self.menu_blur {
+             blur.draw_kept(&self.device, &self.queue, &mut encoder, &view_target);
+         }
+-        self.hud.draw_range(
+-            &mut encoder,
+-            &view_target,
+-            None,
+-            &self.depth,
+-            frame.hud,
+-            size,
+-            frame.hud.blur_at..frame.hud.vertices.len() as u32,
+-            None,
+-        );
++        let total_verts = frame.hud.vertices.len() as u32;
++        #[cfg(target_os = "android")]
++        let split_for_record = self.record.as_ref().is_some_and(|r| !r.with_controls);
++        #[cfg(not(target_os = "android"))]
++        let split_for_record = false;
++        if split_for_record {
++            let base = frame.hud.blur_at.min(total_verts);
++            let cs = frame.hud.controls_range.start.clamp(base, total_verts);
++            let ce = frame.hud.controls_range.end.clamp(cs, total_verts);
++            if cs > base {
++                self.hud.draw_range(&mut encoder, &view_target, None, &self.depth, frame.hud, size, base..cs, None);
++            }
++            if total_verts > ce {
++                self.hud.draw_range(&mut encoder, &view_target, None, &self.depth, frame.hud, size, ce..total_verts, None);
++            }
++            #[cfg(target_os = "android")]
++            if let Some(rec) = &mut self.record {
++                self.record_frame = rec.capture(&self.device, &mut encoder, target_texture);
++            }
++            if ce > cs {
++                self.hud.draw_range(&mut encoder, &view_target, None, &self.depth, frame.hud, size, cs..ce, None);
++            }
++        } else {
++            self.hud.draw_range(
++                &mut encoder,
++                &view_target,
++                None,
++                &self.depth,
++                frame.hud,
++                size,
++                frame.hud.blur_at..total_verts,
++                None,
++            );
++            #[cfg(target_os = "android")]
++            if let Some(rec) = &mut self.record
++                && rec.with_controls
++            {
++                self.record_frame = rec.capture(&self.device, &mut encoder, target_texture);
++            }
++        }
+         self.uploads.finish(&encoder);
+         if has_section_copies {
+             self.section_copy_bytes = 0;
+@@ -73,6 +103,10 @@ impl Renderer {
+                 self.configure_surface();
+             }
+         }
++        #[cfg(target_os = "android")]
++        if let Some(rec_frame) = self.record_frame.take() {
++            self.queue.present(rec_frame);
++        }
+         if self.surface.is_none() {
+             self.in_flight.push_back(submission);
+             if !self.paced_elsewhere {
+diff --git a/crates/sunrise-client-render/src/gfx/readback.rs b/crates/sunrise-client-render/src/gfx/readback.rs
+index 48912e2..1a586e8 100644
+--- a/crates/sunrise-client-render/src/gfx/readback.rs
++++ b/crates/sunrise-client-render/src/gfx/readback.rs
+@@ -22,6 +22,43 @@ impl Readback {
+     /// `surface`, in the frame's `format`: `None` unless that differs from the
+     /// swapchain's, or the frame is read back (`screenshot`) and the image
+     /// cannot be copied from.
++    /// Like [`Self::target`], and also allocates the internal readable/sampleable texture when
++    /// recording is active on a swapchain that lacks `TEXTURE_BINDING`.
++    pub fn ensure_readable_target(
++        &mut self,
++        device: &wgpu::Device,
++        surface: &wgpu::Texture,
++        format: wgpu::TextureFormat,
++        screenshot: bool,
++        recording: bool,
++    ) -> Option<wgpu::Texture> {
++        let need_copy = screenshot
++            || (recording && !surface.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING));
++        if recording && !surface.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING) {
++            if self
++                .texture
++                .as_ref()
++                .is_none_or(|t| t.size() != surface.size() || t.format() != format)
++            {
++                self.texture = Some(device.create_texture(&wgpu::TextureDescriptor {
++                    label: Some("Sunrise screenshot frame"),
++                    size: surface.size(),
++                    mip_level_count: 1,
++                    sample_count: 1,
++                    dimension: wgpu::TextureDimension::D2,
++                    format,
++                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
++                        | wgpu::TextureUsages::COPY_SRC
++                        | wgpu::TextureUsages::TEXTURE_BINDING,
++                    view_formats: &[],
++                }));
++            }
++            self.drawn = true;
++            return self.texture.clone();
++        }
++        self.target(device, surface, format, need_copy)
++    }
++
+     pub fn target(
+         &mut self,
+         device: &wgpu::Device,
+@@ -174,6 +211,146 @@ impl Readback {
+     }
+ }
+ 
++/// Hardware-encoded `MediaCodec` input `Surface` wrapped as a secondary `wgpu::Surface` so each
++/// recorded frame is a single GPU blit with zero CPU readback.
++#[cfg(target_os = "android")]
++pub struct RecordTarget {
++    surface: wgpu::Surface<'static>,
++    config: wgpu::SurfaceConfiguration,
++    blitter: wgpu::util::TextureBlitter,
++    format: wgpu::TextureFormat,
++    fps: u32,
++    pub with_controls: bool,
++    next_frame_at: Option<std::time::Instant>,
++    failed: bool,
++}
++
++#[cfg(target_os = "android")]
++impl RecordTarget {
++    pub fn new(
++        adapter: &wgpu::Adapter,
++        device: &wgpu::Device,
++        surface: wgpu::Surface<'static>,
++        size: [u32; 2],
++        fps: u32,
++        with_controls: bool,
++    ) -> Option<Self> {
++        let caps = surface.get_capabilities(adapter);
++        if !caps.usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT) {
++            return None;
++        }
++        let format = [
++            wgpu::TextureFormat::Rgba8Unorm,
++            wgpu::TextureFormat::Bgra8Unorm,
++            wgpu::TextureFormat::Rgba8UnormSrgb,
++            wgpu::TextureFormat::Bgra8UnormSrgb,
++        ]
++        .into_iter()
++        .find(|f| caps.formats.contains(f))
++        .or_else(|| caps.formats.first().copied())?;
++        let alpha_mode = if caps
++            .alpha_modes
++            .contains(&wgpu::CompositeAlphaMode::Opaque)
++        {
++            wgpu::CompositeAlphaMode::Opaque
++        } else {
++            caps.alpha_modes.first().copied()?
++        };
++        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
++            wgpu::PresentMode::Fifo
++        } else {
++            *caps.present_modes.first()?
++        };
++        let max_side = device.limits().max_texture_dimension_2d;
++        let width = size[0].clamp(2, max_side) & !1;
++        let height = size[1].clamp(2, max_side) & !1;
++        if width < 16 || height < 16 {
++            return None;
++        }
++        let config = wgpu::SurfaceConfiguration {
++            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
++            format,
++            width,
++            height,
++            present_mode,
++            desired_maximum_frame_latency: 2,
++            alpha_mode,
++            view_formats: vec![],
++            color_space: wgpu::SurfaceColorSpace::default(),
++        };
++        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
++        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
++        let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
++        surface.configure(device, &config);
++        let blitter = wgpu::util::TextureBlitter::new(device, format);
++        let err = pollster::block_on(oom.pop())
++            .or_else(|| pollster::block_on(internal.pop()))
++            .or_else(|| pollster::block_on(validation.pop()));
++        if let Some(err) = err {
++            log::warn!("Volt recorder: could not configure encoder surface ({err})");
++            return None;
++        }
++        Some(Self {
++            surface,
++            config,
++            blitter,
++            format,
++            fps: if fps == 0 { 60 } else { fps.clamp(30, 144) },
++            with_controls,
++            next_frame_at: None,
++            failed: false,
++        })
++    }
++
++    pub fn capture(
++        &mut self,
++        device: &wgpu::Device,
++        encoder: &mut wgpu::CommandEncoder,
++        source: &wgpu::Texture,
++    ) -> Option<wgpu::SurfaceTexture> {
++        if self.failed || !source.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING) {
++            return None;
++        }
++        let now = std::time::Instant::now();
++        let interval = std::time::Duration::from_secs_f64(1.0 / f64::from(self.fps));
++        if let Some(target) = self.next_frame_at
++            && now + std::time::Duration::from_millis(2) < target
++        {
++            return None;
++        }
++        let frame = match self.surface.get_current_texture() {
++            wgpu::CurrentSurfaceTexture::Success(frame)
++            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
++            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
++                let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
++                let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
++                let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
++                self.surface.configure(device, &self.config);
++                if let Some(err) = pollster::block_on(oom.pop())
++                    .or_else(|| pollster::block_on(internal.pop()))
++                    .or_else(|| pollster::block_on(validation.pop()))
++                {
++                    log::warn!("Volt recorder: reconfigure failed ({err})");
++                    self.failed = true;
++                }
++                return None;
++            }
++            _ => return None,
++        };
++        let next = self
++            .next_frame_at
++            .map_or(now + interval, |target| (target + interval).max(now));
++        self.next_frame_at = Some(next);
++        let src_view = source.create_view(&Default::default());
++        let dst_view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
++            format: Some(self.format),
++            ..Default::default()
++        });
++        self.blitter.copy(device, encoder, &src_view, &dst_view);
++        Some(frame)
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/sunrise-client-render/src/gfx/renderer.rs b/crates/sunrise-client-render/src/gfx/renderer.rs
+index 314e2d3..8c8d3c0 100644
+--- a/crates/sunrise-client-render/src/gfx/renderer.rs
++++ b/crates/sunrise-client-render/src/gfx/renderer.rs
+@@ -595,6 +595,17 @@ pub struct Renderer {
+     pub(crate) post_effects: Option<crate::post_chain::PostEffects>,
+     /// Where a screenshot's frame is drawn when the swapchain cannot be read back.
+     pub(crate) readback: readback::Readback,
++    /// Optional Android `MediaCodec` recorder swapchain (zero-readback GPU blit target).
++    #[cfg(target_os = "android")]
++    pub(crate) record: Option<readback::RecordTarget>,
++    #[cfg(target_os = "android")]
++    pub(crate) record_pending: Option<(wgpu::Surface<'static>, [u32; 2], u32, bool)>,
++    #[cfg(target_os = "android")]
++    pub(crate) record_frame: Option<wgpu::SurfaceTexture>,
++    #[cfg(target_os = "android")]
++    pub(crate) record_serial: u64,
++    #[cfg(target_os = "android")]
++    pub(crate) record_window: usize,
+     pub info: wgpu::AdapterInfo,
+     pub suspended: bool,
+     /// The caller waits for the GPU itself (`wait_in_flight`) once it has submitted everything.
+@@ -676,6 +687,16 @@ impl Drop for Renderer {
+     fn drop(&mut self) {
+         self.pack_loading = None;
+         self.retired_pack_builds.join_all();
++        #[cfg(target_os = "android")]
++        if self.device_lost() {
++            std::mem::forget(self.record_frame.take());
++            std::mem::forget(self.record.take());
++            std::mem::forget(self.record_pending.take());
++        } else {
++            self.record_frame = None;
++            self.record = None;
++            self.record_pending = None;
++        }
+         if !self.device_lost() {
+             return;
+         }
+@@ -688,3 +709,67 @@ impl Drop for Renderer {
+         );
+     }
+ }
++
++impl Renderer {
++    pub(crate) fn is_recording(&self) -> bool {
++        #[cfg(target_os = "android")]
++        {
++            self.record.is_some() || self.record_pending.is_some()
++        }
++        #[cfg(not(target_os = "android"))]
++        {
++            false
++        }
++    }
++
++    /// Attaches an Android `ANativeWindow` (from `MediaCodec.createInputSurface()`) for
++    /// zero-readback GPU-blit recording, or detaches it when `window == 0`. Returns the
++    /// previously held `ANativeWindow` pointer (if any) AFTER dropping its `wgpu::Surface`
++    /// so the caller can safely call `ANativeWindow_release`.
++    #[cfg(target_os = "android")]
++    pub fn set_record_window(
++        &mut self,
++        window: usize,
++        size: [u32; 2],
++        fps: u32,
++        with_controls: bool,
++        serial: u64,
++    ) -> usize {
++        self.record_frame = None;
++        self.record = None;
++        self.record_pending = None;
++        let previous = std::mem::replace(&mut self.record_window, 0);
++        self.record_serial = 0;
++        if window == 0 {
++            return previous;
++        }
++        let Some(non_null) = std::ptr::NonNull::new(window as *mut std::ffi::c_void) else {
++            return previous;
++        };
++        let handle = wgpu::rwh::RawWindowHandle::AndroidNdk(
++            wgpu::rwh::AndroidNdkWindowHandle::new(non_null),
++        );
++        let display = wgpu::rwh::RawDisplayHandle::Android(wgpu::rwh::AndroidDisplayHandle::new());
++        // SAFETY: `window` was obtained via `ANativeWindow_fromSurface` and remains alive until
++        // returned to the caller after `self.record` / `self.record_pending` are dropped above.
++        let created = unsafe {
++            self.instance
++                .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
++                    raw_display_handle: Some(display),
++                    raw_window_handle: handle,
++                })
++                .ok()
++        };
++        if let Some(surface) = created {
++            self.record_pending = Some((surface, size, fps, with_controls));
++            self.record_window = window;
++            self.record_serial = serial;
++        }
++        previous
++    }
++
++    #[cfg(target_os = "android")]
++    pub fn record_serial(&self) -> u64 {
++        self.record_serial
++    }
++}
+diff --git a/crates/sunrise-client-render/src/gfx/renderer_construction.rs b/crates/sunrise-client-render/src/gfx/renderer_construction.rs
+index 31ce55b..bb12031 100644
+--- a/crates/sunrise-client-render/src/gfx/renderer_construction.rs
++++ b/crates/sunrise-client-render/src/gfx/renderer_construction.rs
+@@ -2831,6 +2831,16 @@ impl Renderer {
+             menu_blur: None,
+             post_effects: None,
+             readback: readback::Readback::default(),
++            #[cfg(target_os = "android")]
++            record: None,
++            #[cfg(target_os = "android")]
++            record_pending: None,
++            #[cfg(target_os = "android")]
++            record_frame: None,
++            #[cfg(target_os = "android")]
++            record_serial: 0,
++            #[cfg(target_os = "android")]
++            record_window: 0,
+             info,
+             suspended: waits_for_window || !drawable_size(size.width, size.height, max_side),
+             detached: waits_for_window,
+diff --git a/crates/sunrise-client-render/src/graphics.rs b/crates/sunrise-client-render/src/graphics.rs
+index fc4a627..4f31191 100644
+--- a/crates/sunrise-client-render/src/graphics.rs
++++ b/crates/sunrise-client-render/src/graphics.rs
+@@ -1429,7 +1429,13 @@ impl Graphics {
+             }
+         }
+         text.push_str(&stores);
+-        let _ = fs::write(dir.join(FILE), text);
++        let target = dir.join(FILE);
++        let part = target.with_extension("txt.partial");
++        if fs::write(&part, &text).is_ok() {
++            let _ = fs::rename(&part, &target);
++        } else {
++            let _ = fs::write(&target, &text);
++        }
+     }
+     /// Paper white, in nits: the player's, or on Auto the desktop's SDR white as the
+     /// system `reported` it for the renderer's display, else 203 (BT.2408's reference white).
+diff --git a/crates/sunrise-client-render/src/hud/batch.rs b/crates/sunrise-client-render/src/hud/batch.rs
+index 2782012..6ed803c 100644
+--- a/crates/sunrise-client-render/src/hud/batch.rs
++++ b/crates/sunrise-client-render/src/hud/batch.rs
+@@ -123,6 +123,8 @@ pub struct HudBatch {
+     pub game_time: f32,
+     /// Screen's first vertex: the preceding HUD is part of its blurred background.
+     pub blur_at: u32,
++    /// Vertex range of on-display touch controls & overlay (excluded when recording without controls).
++    pub controls_range: std::ops::Range<u32>,
+     /// Player object profiles encountered while painting text this frame.
+     pub inline_profiles: Vec<std::sync::Arc<serde_json::Value>>,
+ }
+@@ -136,6 +138,7 @@ struct HudTail {
+     end_portal: EndPortalFill,
+     glint_alpha: f32,
+     blur_at: u32,
++    controls_range: std::ops::Range<u32>,
+ }
+ 
+ struct HudDrawRollback<'a> {
+@@ -158,6 +161,7 @@ impl Drop for HudDrawRollback<'_> {
+         self.batch.end_portal = tail.end_portal;
+         self.batch.glint_alpha = tail.glint_alpha;
+         self.batch.blur_at = tail.blur_at;
++        self.batch.controls_range = tail.controls_range;
+     }
+ }
+ 
+@@ -279,6 +283,7 @@ impl HudBatch {
+             glint_alpha: 0.75,
+             game_time: 0.0,
+             blur_at: 0,
++            controls_range: 0..0,
+             inline_profiles: Vec::new(),
+         }
+     }
+@@ -319,6 +324,7 @@ impl HudBatch {
+             end_portal: self.end_portal,
+             glint_alpha: self.glint_alpha,
+             blur_at: self.blur_at,
++            controls_range: self.controls_range.clone(),
+         };
+         let mut rollback = HudDrawRollback {
+             batch: self,
 diff --git a/crates/sunrise-client-render/src/options_ui/starling.rs b/crates/sunrise-client-render/src/options_ui/starling.rs
 index 9b9586a..4af42f3 100644
 --- a/crates/sunrise-client-render/src/options_ui/starling.rs
@@ -2849,6 +4903,29 @@ index 9b9586a..4af42f3 100644
          all.push(("starling.diagnostics.title", Some(Page::Diagnostics)));
      }
      all
+diff --git a/crates/sunrise-client-render/src/settings.rs b/crates/sunrise-client-render/src/settings.rs
+index b4a075d..c84ef0d 100644
+--- a/crates/sunrise-client-render/src/settings.rs
++++ b/crates/sunrise-client-render/src/settings.rs
+@@ -655,7 +655,17 @@ impl Settings {
+     }
+     pub fn save(&self, path: &Path) {
+         self.describe_for_crashes();
+-        if let Err(e) = fs::write(path, self.serialize()) {
++        if let Some(dir) = path.parent()
++            && !dir.as_os_str().is_empty()
++        {
++            let _ = fs::create_dir_all(dir);
++        }
++        let serialized = self.serialize();
++        let part = path.with_extension("txt.partial");
++        let write_res = fs::write(&part, &serialized)
++            .and_then(|()| fs::rename(&part, path))
++            .or_else(|_| fs::write(path, &serialized));
++        if let Err(e) = write_res {
+             log::warn!("Sunrise: options.txt is not saved: {e}");
+         }
+         if let Some(dir) = path.parent() {
 diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise-client-render/src/settings_shell.rs
 index a7fa05f..5148ae9 100644
 --- a/crates/sunrise-client-render/src/settings_shell.rs
@@ -2958,7 +5035,7 @@ index 6fa4c01..7927010 100644
 +  "Catalog": "Browse"
  }
 diff --git a/crates/sunrise-client/src/android.rs b/crates/sunrise-client/src/android.rs
-index 0a5c666..0315c5a 100644
+index 0a5c666..760e043 100644
 --- a/crates/sunrise-client/src/android.rs
 +++ b/crates/sunrise-client/src/android.rs
 @@ -78,6 +78,18 @@ pub unsafe fn on_create(
@@ -2980,6 +5057,231 @@ index 0a5c666..0315c5a 100644
              // SAFETY: see above.
              let entry = unsafe { std::mem::transmute::<*mut std::ffi::c_void, OnCreate>(entry) };
              return unsafe { entry(activity, saved, saved_size) };
+@@ -674,20 +686,58 @@ pub fn install_update(name: &str) -> bool {
+ /// last, so a copy cut short is redone next time. GameFolder.java shows these of the app's own
+ /// files, from the same list (tests/test_android_game_folder.py), and the logs.
+ const PLAYER_FILES: &[&str] = &[
+-    "saves",
++    "assets",
+     "backups",
+-    "resourcepacks",
++    "config",
++    "controls",
+     "datapacks",
++    "downloads",
++    "game-wardrobe",
++    "horizon-mods",
++    "horizon-native-mods",
++    "mod-browser",
++    "profiles",
++    "recording",
++    "recordings",
++    "resourcepacks",
++    "saves",
++    "screenshots",
+     "shaderpacks",
++    "skins",
+     "sunrise-mods",
+-    "screenshots",
++    "sunrise-native-mods",
++    "volt-mods",
++    "volt-native-mods",
+     "servers.dat",
++    "servers.dat_old",
++    "command_history.txt",
++    "starling-servers.json",
++    "usercache.json",
+     "sunrise-mods.txt",
+     "sunrise-graphics.txt",
+     "sunrise-extras.txt",
+     "sunrise-controller.txt",
+     "sunrise-player.txt",
+     "sunrise.txt",
++    "sunrise-touch.json",
++    "sunrise-keypad.json",
++    "sunrise-skins.json",
++    "horizon-mods.txt",
++    "horizon-graphics.txt",
++    "horizon-extras.txt",
++    "horizon-controller.txt",
++    "horizon-player.txt",
++    "horizon-touch.json",
++    "horizon-keypad.json",
++    "volt-capes.json",
++    "volt-controller.txt",
++    "volt-extras.txt",
++    "volt-graphics.txt",
++    "volt-keypad.json",
++    "volt-mods.txt",
++    "volt-player.txt",
++    "volt-touch.json",
++    "volt-wardrobe.json",
+     "touch-layout.json",
+     "options.txt",
+ ];
+@@ -698,10 +748,7 @@ const PLAYER_FILES: &[&str] = &[
+ /// the skins.
+ const MOVED_TOO: &[&str] = &[
+     "android-launcher.json",
+-    "profiles",
+     "mod-browser.json",
+-    "sunrise-native-mods",
+-    "skins",
+ ];
+ 
+ /// Folders whose images are the game's own (world icons, skins, pack art), made ahead with a
+@@ -709,31 +756,45 @@ const MOVED_TOO: &[&str] = &[
+ const NO_MEDIA: &[&str] = &[
+     "saves",
+     "backups",
++    "config",
++    "controls",
++    "crash-reports",
+     "resourcepacks",
+     "datapacks",
+     "shaderpacks",
++    "game-wardrobe",
++    "horizon-mods",
++    "horizon-native-mods",
++    "logs",
++    "mod-browser",
+     "sunrise-mods",
+     "sunrise-native-mods",
++    "volt-mods",
++    "volt-native-mods",
+     "assets",
+     "downloads",
+     "skins",
+ ];
+ 
+ /// Keeps a game folder's images out of the phone's gallery (and the photo pickers that read
+-/// it): a `.nomedia` in each of its folders but `screenshots`, the ones in `NO_MEDIA` made
+-/// first, and the same in each of the launcher's profiles (`profiles/profile-N`, a game folder
+-/// of its own). Pack icons, mod art and the catalog's pictures showed among the player's photos.
++/// it): a `.nomedia` in each of its folders but `screenshots` and `recordings`, the ones in
++/// `NO_MEDIA` made first, and the same in each of the launcher's profiles (`profiles/profile-N`,
++/// a game folder of its own). Pack icons, mod art and the catalog's pictures showed among the
++/// player's photos.
+ fn hide_from_gallery(home: &Path) {
+     for name in NO_MEDIA {
+         let _ = std::fs::create_dir_all(home.join(name));
+     }
++    let _ = std::fs::create_dir_all(home.join("recordings"));
++    let _ = std::fs::create_dir_all(home.join("recording"));
++    let _ = std::fs::create_dir_all(home.join("screenshots"));
+     for entry in std::fs::read_dir(home).into_iter().flatten().flatten() {
+         let path = entry.path();
+         if !path.is_dir() {
+             continue;
+         }
+         match entry.file_name().to_str() {
+-            Some("screenshots") => {}
++            Some("screenshots" | "recordings" | "recording") => {}
+             Some("profiles") => {
+                 for profile in std::fs::read_dir(&path).into_iter().flatten().flatten() {
+                     if profile.path().is_dir() {
+@@ -1969,3 +2030,101 @@ fn adopt_horizon_names(dir: &std::path::Path) -> Vec<String> {
+     }
+     notes
+ }
++
++#[link(name = "android")]
++unsafe extern "C" {
++    fn ANativeWindow_fromSurface(
++        env: *mut jni::sys::JNIEnv,
++        surface: jni::sys::jobject,
++    ) -> *mut std::ffi::c_void;
++    fn ANativeWindow_release(window: *mut std::ffi::c_void);
++}
++
++fn jstring_to_rust(env: &mut jni::JNIEnv, obj: jni::objects::JObject) -> Option<String> {
++    if obj.is_null() {
++        return None;
++    }
++    let s = jni::objects::JString::from(obj);
++    env.get_string(&s).ok().map(Into::into)
++}
++
++pub fn start_recording(quality: i32, fps: i32, with_controls: bool) -> String {
++    with_activity(|env, activity| {
++        let obj = env
++            .call_method(
++                activity,
++                "startRecording",
++                "(IIZ)Ljava/lang/String;",
++                &[
++                    jni::objects::JValue::Int(quality),
++                    jni::objects::JValue::Int(fps),
++                    jni::objects::JValue::Bool(u8::from(with_controls)),
++                ],
++            )?
++            .l()?;
++        Ok(jstring_to_rust(env, obj).unwrap_or_else(|| "error;No response from recorder".into()))
++    })
++    .unwrap_or_else(|| "error;Activity unavailable".into())
++}
++
++pub fn stop_recording() -> String {
++    with_activity(|env, activity| {
++        let obj = env
++            .call_method(activity, "stopRecording", "()Ljava/lang/String;", &[])?
++            .l()?;
++        Ok(jstring_to_rust(env, obj).unwrap_or_else(|| "idle;".into()))
++    })
++    .unwrap_or_else(|| "idle;".into())
++}
++
++pub fn recording_status() -> String {
++    with_activity(|env, activity| {
++        let obj = env
++            .call_method(activity, "recordingStatus", "()Ljava/lang/String;", &[])?
++            .l()?;
++        Ok(jstring_to_rust(env, obj).unwrap_or_else(|| "idle;".into()))
++    })
++    .unwrap_or_else(|| "idle;".into())
++}
++
++pub fn recording_prefs() -> Option<(i32, i32, bool)> {
++    let raw = with_activity(|env, activity| {
++        let obj = env
++            .call_method(activity, "recordingPrefs", "()Ljava/lang/String;", &[])?
++            .l()?;
++        Ok(jstring_to_rust(env, obj))
++    })??;
++    let mut parts = raw.split(';');
++    let q = parts.next()?.parse().ok()?;
++    let f = parts.next()?.parse().ok()?;
++    let c = parts.next()? == "1";
++    Some((q, f, c))
++}
++
++/// Acquires an `ANativeWindow` reference for the active `MediaCodec` input `Surface`, or `0`.
++/// Caller must eventually release it via [`release_recording_window`] after dropping any `wgpu::Surface`.
++pub fn recording_native_window() -> usize {
++    with_activity(|env, activity| {
++        let surface = env
++            .call_method(activity, "recordingSurface", "()Landroid/view/Surface;", &[])?
++            .l()?;
++        if surface.is_null() {
++            Ok(0)
++        } else {
++            // SAFETY: `env` and `surface` are valid JNI handles on the current attached thread.
++            Ok(unsafe {
++                ANativeWindow_fromSurface(env.get_native_interface(), surface.as_raw()) as usize
++            })
++        }
++    })
++    .unwrap_or(0)
++}
++
++pub fn release_recording_window(window: usize) {
++    if window != 0 {
++        // SAFETY: `window` was obtained from `ANativeWindow_fromSurface` and its `wgpu::Surface` is dropped.
++        unsafe {
++            ANativeWindow_release(window as *mut std::ffi::c_void);
++        }
++    }
++}
 diff --git a/crates/sunrise-client/src/android_control_theme.rs b/crates/sunrise-client/src/android_control_theme.rs
 index 73320fb..f363eb8 100644
 --- a/crates/sunrise-client/src/android_control_theme.rs
@@ -3168,10 +5470,63 @@ index 73320fb..f363eb8 100644
      }
      let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
 diff --git a/crates/sunrise-client/src/android_control_ui.rs b/crates/sunrise-client/src/android_control_ui.rs
-index 2d7d8d7..df91f17 100644
+index 2d7d8d7..aea62da 100644
 --- a/crates/sunrise-client/src/android_control_ui.rs
 +++ b/crates/sunrise-client/src/android_control_ui.rs
-@@ -1163,17 +1163,195 @@ pub fn point_between_strips(px: [f32; 2], scale: f32, left: f32) -> [f32; 2] {
+@@ -101,6 +101,32 @@ pub struct TouchUi {
+     pub slider_slop: f32,
+     held_keys: BTreeMap<u64, KeyCode>,
+     pub f3_latched: bool,
++    pub record: RecordUiState,
++}
++
++#[derive(Clone, Debug, PartialEq)]
++pub struct RecordUiState {
++    pub active: bool,
++    pub quality: i32,
++    pub fps: i32,
++    pub with_controls: bool,
++    pub elapsed_ms: u64,
++    pub size_label: String,
++    pub status: String,
++}
++
++impl Default for RecordUiState {
++    fn default() -> Self {
++        Self {
++            active: false,
++            quality: 1080,
++            fps: 60,
++            with_controls: true,
++            elapsed_ms: 0,
++            size_label: String::new(),
++            status: String::new(),
++        }
++    }
+ }
+ 
+ impl Default for TouchUi {
+@@ -159,6 +185,7 @@ impl Default for TouchUi {
+             slider_slop: 4.0,
+             held_keys: BTreeMap::new(),
+             f3_latched: false,
++            record: RecordUiState::default(),
+         }
+     }
+ }
+@@ -222,6 +249,11 @@ pub enum InGameMenuAction {
+     EditPresetField(bool),
+     /// Adjust real-time 3D world resolution scale percentage (25%..=100%) without recreating UI surface.
+     SetResolutionScale(u32),
++    /// In-game screen recorder preferences and start/stop trigger (Record tab).
++    SetRecordQuality(i32),
++    SetRecordFps(i32),
++    SetRecordWithControls(bool),
++    ToggleRecording,
+     /// Toggle in-game animations (animated textures, view bobbing, chunk fade, UI transitions).
+     ToggleGameAnimations,
+     /// Pause the game and its sound when the app leaves the screen (Options' pauseOnLostFocus).
+@@ -1163,17 +1195,195 @@ pub fn point_between_strips(px: [f32; 2], scale: f32, left: f32) -> [f32; 2] {
  
  /// Where the hub's title ends, and the line under it ("Configure touch controls..."), from the
  /// hub's left edge.
@@ -3372,7 +5727,7 @@ index 2d7d8d7..df91f17 100644
  fn button(b: &mut HudBatch, a: &HudAtlas, label: &str, x: f32, y: f32, w: f32) {
      if !crate::android_controls::theme_button(
          b,
-@@ -1779,15 +1957,16 @@ pub fn draw_goy_hud(
+@@ -1779,15 +1989,16 @@ pub fn draw_goy_hud(
  }
  
  fn hub_metrics(w: f32, h: f32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32) {
@@ -3396,7 +5751,7 @@ index 2d7d8d7..df91f17 100644
      (dw, dh, dx, dy, side_w, cx, cw, body_top, body_h)
  }
  
-@@ -1951,7 +2130,8 @@ impl TouchUi {
+@@ -1951,7 +2162,8 @@ impl TouchUi {
              return None;
          }
  
@@ -3406,7 +5761,7 @@ index 2d7d8d7..df91f17 100644
          let content_pane = [cx - 4.0, body_top, cw + 8.0, body_h];
  
          // A vertical swipe beginning on a slider scrolls the pane. Defer its
-@@ -1998,8 +2178,7 @@ impl TouchUi {
+@@ -1998,8 +2210,7 @@ impl TouchUi {
          if self.resolution_scale_dragging {
              match phase {
                  TouchPhase::Moved => {
@@ -3416,7 +5771,7 @@ index 2d7d8d7..df91f17 100644
                      let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
                      let pct = (((25.0 + t * 75.0) / 5.0).round() as u32 * 5).clamp(25, 100);
                      return Some(InGameMenuAction::SetResolutionScale(pct));
-@@ -2016,8 +2195,11 @@ impl TouchUi {
+@@ -2016,8 +2227,11 @@ impl TouchUi {
          if self.sensitivity_dragging {
              match phase {
                  TouchPhase::Moved => {
@@ -3430,7 +5785,7 @@ index 2d7d8d7..df91f17 100644
                      let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
                      let sens = (0.10 + t * 2.90).clamp(0.10, 3.00);
                      return Some(InGameMenuAction::SetTouchSensitivity(sens));
-@@ -2034,8 +2216,11 @@ impl TouchUi {
+@@ -2034,8 +2248,11 @@ impl TouchUi {
          if self.mouse_speed_dragging {
              match phase {
                  TouchPhase::Moved => {
@@ -3444,7 +5799,7 @@ index 2d7d8d7..df91f17 100644
                      let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
                      return Some(InGameMenuAction::SetVirtualMouseSpeed(0.25 + t * 2.75));
                  }
-@@ -2404,13 +2589,21 @@ impl TouchUi {
+@@ -2404,13 +2621,21 @@ impl TouchUi {
              return Some(InGameMenuAction::Close);
          }
  
@@ -3468,7 +5823,7 @@ index 2d7d8d7..df91f17 100644
                  self.floating_menu = false;
                  self.resolution_scale_dragging = false;
                  self.sensitivity_dragging = false;
-@@ -2418,17 +2611,18 @@ impl TouchUi {
+@@ -2418,17 +2643,18 @@ impl TouchUi {
                  self.mouse_speed_dragging = false;
                  self.gyro_sensitivity_dragging = false;
                  self.button_scale_dragging = false;
@@ -3481,17 +5836,18 @@ index 2d7d8d7..df91f17 100644
  
 -            // Left Sidebar Category Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
 -            let tab_start_y = dy + 54.0;
-+            // Horizontal 5-Tab Bar (Recommended, Controls, Aiming, Buttons, Advanced)
-+            let tab_w = cw / 5.0;
-+            let tab_y = dy + 54.0;
-             for ti in 0..5u8 {
+-            for ti in 0..5u8 {
 -                let ty = tab_start_y + ti as f32 * 39.0;
 -                if inside([dx + 10.0, ty, side_w - 16.0, 35.0]) {
++            // Horizontal 6-Tab Bar (Recommended, Controls, Aiming, Buttons, Advanced, Record)
++            let tab_w = cw / 6.0;
++            let tab_y = dy + 54.0;
++            for ti in 0..6u8 {
 +                if inside([cx + ti as f32 * tab_w, tab_y, tab_w, 29.0]) {
                      if self.hub_tab != ti {
                          self.hub_tab = ti;
                          self.hub_scroll = 0.0;
-@@ -2441,43 +2635,30 @@ impl TouchUi {
+@@ -2441,43 +2667,30 @@ impl TouchUi {
  
              // Check if touch started on sliders or quick chips in Tab 0 (Recommended)
              if self.hub_tab == 0 && inside(content_pane) {
@@ -3543,7 +5899,7 @@ index 2d7d8d7..df91f17 100644
                      self.slider_gesture = Some((
                          id,
                          p,
-@@ -2577,49 +2758,35 @@ impl TouchUi {
+@@ -2577,49 +2790,35 @@ impl TouchUi {
          let body_y = body_top - self.hub_scroll;
          match self.hub_tab {
              0 => {
@@ -3608,7 +5964,7 @@ index 2d7d8d7..df91f17 100644
                      let next_style = if settings.control_style == ControlStyle::Mcpe {
                          ControlStyle::GoyControl
                      } else {
-@@ -2627,17 +2794,10 @@ impl TouchUi {
+@@ -2627,17 +2826,10 @@ impl TouchUi {
                      };
                      return Some(InGameMenuAction::SetControlStyle(next_style));
                  }
@@ -3627,7 +5983,16 @@ index 2d7d8d7..df91f17 100644
              }
              1 => {
                  // Tab 1: Controls
-@@ -2818,6 +2978,12 @@ impl TouchUi {
+@@ -2765,7 +2957,7 @@ impl TouchUi {
+                     return Some(InGameMenuAction::ToggleInventoryControls);
+                 }
+             }
+-            _ => {
++            4 => {
+                 // Tab 3: Advanced & Quick Actions
+                 let row_h = 46.0;
+                 let step = 54.0;
+@@ -2818,6 +3010,45 @@ impl TouchUi {
                      self.floating_menu = false;
                      return Some(InGameMenuAction::OpenLogs);
                  }
@@ -3637,10 +6002,43 @@ index 2d7d8d7..df91f17 100644
 +                if inside([cx, body_y + 394.0, cw, 46.0]) {
 +                    return Some(InGameMenuAction::TogglePauseInBackground);
 +                }
++            }
++            _ => {
++                // Tab 5: Record (480..1440p, 30..144 FPS, With/Without Controls, Start/Stop)
++                let btn_y = body_y + 10.0 + 46.0;
++                if inside([cx + 12.0, btn_y, cw - 24.0, 34.0]) {
++                    return Some(InGameMenuAction::ToggleRecording);
++                }
++                if !self.record.active {
++                    let q_y = body_y + 132.0;
++                    let q_gap = 8.0;
++                    let q_w = (cw - 28.0 - q_gap * 3.0) / 4.0;
++                    for (i, q) in [480i32, 720, 1080, 1440].into_iter().enumerate() {
++                        if inside([cx + 14.0 + i as f32 * (q_w + q_gap), q_y, q_w, 30.0]) {
++                            return Some(InGameMenuAction::SetRecordQuality(q));
++                        }
++                    }
++                    let f_y = body_y + 206.0;
++                    let f_gap = 6.0;
++                    let f_w = (cw - 28.0 - f_gap * 4.0) / 5.0;
++                    for (i, fps) in [30i32, 60, 90, 120, 144].into_iter().enumerate() {
++                        if inside([cx + 14.0 + i as f32 * (f_w + f_gap), f_y, f_w, 30.0]) {
++                            return Some(InGameMenuAction::SetRecordFps(fps));
++                        }
++                    }
++                    let m_y = body_y + 280.0;
++                    let m_w = (cw - 28.0 - 8.0) / 2.0;
++                    if inside([cx + 14.0, m_y, m_w, 32.0]) {
++                        return Some(InGameMenuAction::SetRecordWithControls(true));
++                    }
++                    if inside([cx + 14.0 + m_w + 8.0, m_y, m_w, 32.0]) {
++                        return Some(InGameMenuAction::SetRecordWithControls(false));
++                    }
++                }
              }
          }
  
-@@ -2848,18 +3014,17 @@ impl TouchUi {
+@@ -2848,18 +3079,17 @@ impl TouchUi {
          let open_ease = 1.0 - (1.0 - open_t).powi(3);
          let tab_ease = 1.0 - (1.0 - tab_t).powi(3);
  
@@ -3670,7 +6068,7 @@ index 2d7d8d7..df91f17 100644
  
          let bubble_alpha = if self.floating_menu {
              1.0
-@@ -2885,20 +3050,36 @@ impl TouchUi {
+@@ -2885,20 +3115,36 @@ impl TouchUi {
                      bh,
                  )
              };
@@ -3715,7 +6113,7 @@ index 2d7d8d7..df91f17 100644
                  );
              } else {
                  ui.rounded(
-@@ -2906,42 +3087,37 @@ impl TouchUi {
+@@ -2906,169 +3152,228 @@ impl TouchUi {
                      by + 3.0,
                      bw,
                      bh,
@@ -3776,7 +6174,20 @@ index 2d7d8d7..df91f17 100644
                  );
              }
          }
-@@ -2951,124 +3127,175 @@ impl TouchUi {
+ 
+         if !self.floating_menu {
++            if self.record.active {
++                let secs = self.record.elapsed_ms / 1000;
++                let label = format!("REC {:02}:{:02}", secs / 60, secs % 60);
++                let bw = (ui.measure(Face::SemiBold, 9.5, &label) + 28.0).clamp(78.0, 140.0);
++                let bx = (w - bw - 14.0).max(8.0);
++                let by = 10.0;
++                ui.rounded(bx, by, bw, 22.0, 11.0, rgba(16, 12, 14, 215));
++                ui.border(bx, by, bw, 22.0, 11.0, rgba(224, 72, 82, 235));
++                ui.rounded(bx + 8.0, by + 7.0, 8.0, 8.0, 4.0, rgba(238, 68, 78, 255));
++                ui.text(Face::SemiBold, 9.5, bx + 20.0, by + 4.5, rgba(246, 240, 242, 255), &label);
++            }
+             ui.finish();
              return;
          }
  
@@ -3946,6 +6357,20 @@ index 2d7d8d7..df91f17 100644
 -            ui.centered_fit(Face::SemiBold, 11.0, r, text_c, "Launcher");
 +            draw_header_btn(&mut ui, r, Icon::Rocket, "Launcher", false);
          }
+-
+-        // "Done" Button in top-right
+-        let done_r = [dx + dw - 76.0, dy + 10.0, 62.0, 28.0];
+-        ui.rounded(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, card_bg);
+-        ui.border(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, border_c);
+-        ui.centered_fit(Face::SemiBold, 11.0, done_r, text_c, "Done");
+-
+-        // Left Sidebar Navigation Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
+-        let tabs: [(Icon, &str); 5] = [
+-            (Icon::SunriseLogo, "Recommended"),
+-            (Icon::Gamepad, "Controls"),
+-            (Icon::Crosshair, "Aiming"),
+-            (Icon::MicrosoftGrid, "Buttons"),
+-            (Icon::Flask, "Advanced"),
 +        if let Some(r) = hub_mode_button(dx, dy, dw) {
 +            let mode_txt = if settings.control_style == ControlStyle::Mcpe {
 +                "MCPE Controls"
@@ -3955,33 +6380,22 @@ index 2d7d8d7..df91f17 100644
 +            draw_header_btn(&mut ui, r, Icon::Gamepad, mode_txt, false);
 +        }
 +        draw_header_btn(&mut ui, hub_done_button(dx, dy, dw), Icon::CheckCircle, "Done", true);
- 
--        // "Done" Button in top-right
--        let done_r = [dx + dw - 76.0, dy + 10.0, 62.0, 28.0];
--        ui.rounded(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, card_bg);
--        ui.border(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, border_c);
--        ui.centered_fit(Face::SemiBold, 11.0, done_r, text_c, "Done");
--
--        // Left Sidebar Navigation Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
++
 +        // Full-width Horizontal 5-Tab Bar
 +        let tab_y = dy + 54.0;
 +        let tab_h = 29.0;
 +        ui.rounded(cx, tab_y, cw, tab_h, 3.0, rgba(11, 12, 15, 255));
 +        ui.border(cx, tab_y, cw, tab_h, 3.0, rgba(28, 31, 38, 255));
-         let tabs: [(Icon, &str); 5] = [
--            (Icon::SunriseLogo, "Recommended"),
--            (Icon::Gamepad, "Controls"),
--            (Icon::Crosshair, "Aiming"),
--            (Icon::MicrosoftGrid, "Buttons"),
--            (Icon::Flask, "Advanced"),
++        let tabs: [(Icon, &str); 6] = [
 +            (Icon::Star, "RECOMMENDED"),
 +            (Icon::Gamepad, "CONTROLS"),
 +            (Icon::Crosshair, "AIMING"),
 +            (Icon::MicrosoftGrid, "BUTTONS"),
 +            (Icon::MenuEquals, "ADVANCED"),
++            (Icon::Play, "RECORD"),
          ];
 -        let tab_start_y = dy + 54.0;
-+        let tab_w = cw / 5.0;
++        let tab_w = cw / 6.0;
          for (ti, (ic, lbl)) in tabs.into_iter().enumerate() {
 -            let ty = tab_start_y + ti as f32 * 39.0;
 +            let tx = cx + ti as f32 * tab_w;
@@ -4042,11 +6456,12 @@ index 2d7d8d7..df91f17 100644
              2 => 470.0,
              3 => 350.0,
 -            _ => 340.0,
-+            _ => 448.0,
++            4 => 448.0,
++            _ => 360.0,
          };
          let max_scroll = (content_height - body_h).max(0.0);
          self.hub_max_scroll.set(max_scroll);
-@@ -3084,275 +3311,256 @@ impl TouchUi {
+@@ -3084,275 +3389,256 @@ impl TouchUi {
                                 on: Option<bool>,
                                 right_badge: Option<&str>| {
              let row_h = 46.0;
@@ -4062,17 +6477,12 @@ index 2d7d8d7..df91f17 100644
 +                draw_studio_switch(ui, cx + cw - 44.0, ry + 15.5, state);
              } else if let Some(badge) = right_badge {
 -                let bw = 64.0;
-+                let bw = 72.0;
-                 let bx = cx + cw - bw - 10.0;
+-                let bx = cx + cw - bw - 10.0;
 -                let by = ry + 10.0;
 -                ui.rounded(bx, by, bw, 26.0, 8.0, card_sel);
 -                ui.border(bx, by, bw, 26.0, 8.0, accent);
 -                ui.centered_fit(Face::SemiBold, 10.5, [bx, by, bw, 26.0], accent_hi, badge);
-+                let by = ry + 11.0;
-+                ui.rounded(bx, by, bw, 24.0, 4.0, rgba(18, 20, 25, 255));
-+                ui.border(bx, by, bw, 24.0, 4.0, rgba(132, 136, 146, 255));
-+                ui.centered_fit(Face::SemiBold, 9.2, [bx, by, bw, 24.0], text_c, badge);
-             } else {
+-            } else {
 -                ui.text(
 -                    Face::SemiBold,
 -                    14.0,
@@ -4081,12 +6491,11 @@ index 2d7d8d7..df91f17 100644
 -                    accent_hi,
 -                    "›",
 -                );
-+                ui.icon(Icon::ChevronRight, cx + cw - 22.0, ry + 17.0, 12.0, muted_c);
-             }
-         };
- 
-         match self.hub_tab {
-             0 => {
+-            }
+-        };
+-
+-        match self.hub_tab {
+-            0 => {
 -                // Tab 0: Recommended (Real-Time Resolution, Touch Sensitivity, Virtual Mouse, Quick Controls & Animations)
 -                ui.text(
 -                    Face::SemiBold,
@@ -4107,8 +6516,7 @@ index 2d7d8d7..df91f17 100644
 -                    text_c,
 -                    "Real-Time 3D Resolution Scale (Zero-Lag)",
 -                );
-+                let rec = RecLayout::compute(cx, body_y, cw);
-                 let res_pct = settings.resolution_scale_percent.clamp(25, 100);
+-                let res_pct = settings.resolution_scale_percent.clamp(25, 100);
 -                let res_txt = format!("{res_pct}%");
 -                let res_pill_w = 52.0;
 -                ui.rounded(
@@ -4118,31 +6526,7 @@ index 2d7d8d7..df91f17 100644
 -                    18.0,
 -                    6.0,
 -                    card_sel,
-+                let sens_pct = (settings.sensitivity * 100.0).round() as i32;
-+                let vm_pct = (settings.virtual_mouse_sensitivity * 100.0).round() as i32;
-+
-+                // ---- Left Column: Hero Card ----
-+                let h = rec.hero;
-+                draw_studio_card(&mut ui, h);
-+                let logo_s = (h[2] * 0.305).clamp(78.0, 110.0);
-+                let logo_x = h[0] + h[2] - logo_s - 18.0;
-+                let logo_y = h[1] + 10.0;
-+                let gcx = logo_x + logo_s * 0.5;
-+                let gcy = logo_y + logo_s * 0.52;
-+                for (rad, a) in [(logo_s * 0.62, 7u8), (logo_s * 0.46, 11), (logo_s * 0.31, 15)] {
-+                    ui.rounded(gcx - rad, gcy - rad, rad * 2.0, rad * 2.0, rad, rgba(215, 220, 230, a));
-+                }
-+                ui.image_tinted(
-+                    "volt-mark",
-+                    VOLT_MARK_SIZE,
-+                    VOLT_MARK_SIZE,
-+                    VOLT_MARK_RGBA,
-+                    logo_x,
-+                    logo_y,
-+                    logo_s,
-+                    logo_s,
-+                    u32::MAX,
-                 );
+-                );
 -                ui.border(
 -                    cx + cw - res_pill_w - 12.0,
 -                    res_y + 6.0,
@@ -4150,32 +6534,14 @@ index 2d7d8d7..df91f17 100644
 -                    18.0,
 -                    6.0,
 -                    accent,
-+                let copy_x = h[0] + 16.0;
-+                let copy_w = (logo_x - copy_x - 8.0).max(80.0);
-+                draw_tracked_text(
-+                    &mut ui,
-+                    Face::Medium,
-+                    6.6,
-+                    copy_x,
-+                    h[1] + 20.0,
-+                    0.55,
-+                    rgba(148, 152, 160, 255),
-+                    "OPTIMAL PERFORMANCE",
-                 );
+-                );
 -                ui.centered_fit(
 -                    Face::SemiBold,
 -                    9.4,
 -                    [cx + cw - res_pill_w - 12.0, res_y + 6.0, res_pill_w, 18.0],
 -                    accent_hi,
 -                    &res_txt,
-+                let head = ui.fit_text(Face::SemiBold, 14.8, "Peak Control. Zero Lag.", copy_w);
-+                ui.text(Face::SemiBold, 14.8, copy_x, h[1] + 34.0, text_c, &head);
-+                let sub1 = ui.fit_text(
-+                    Face::Regular,
-+                    8.0,
-+                    "Volt+ fine-tunes your controls for maximum",
-+                    copy_w,
-                 );
+-                );
 -                let r_sl_x = cx + 14.0;
 -                let r_sl_w = (cw - 28.0).max(40.0);
 -                let r_sl_y = res_y + 32.0;
@@ -4202,54 +6568,16 @@ index 2d7d8d7..df91f17 100644
 -                    );
 -                    if !on {
 -                        ui.border(rx, chip_y, chip_w, 22.0, 7.0, border_c);
-+                let sub2 = ui.fit_text(
-+                    Face::Regular,
-+                    8.0,
-+                    "precision, speed, and consistency.",
-+                    copy_w,
-+                );
-+                ui.text(Face::Regular, 8.0, copy_x, h[1] + 58.0, muted_c, &sub1);
-+                ui.text(Face::Regular, 8.0, copy_x, h[1] + 70.0, muted_c, &sub2);
-+
-+                // 4-column live stat strip at bottom of Hero Card
-+                let stat_y = h[1] + h[3] - 74.0;
-+                let stat_h = 62.0;
-+                let col_w = (h[2] - 16.0) / 4.0;
-+                let res_val = format!("{res_pct}%");
-+                let sens_val = format!("{sens_pct}%");
-+                let vm_val = format!("{vm_pct}%");
-+                let stats: [(Icon, &str, &str); 4] = [
-+                    (Icon::Gauge, "3D RESOLUTION SCALE", &res_val),
-+                    (Icon::Crosshair, "TOUCH LOOK SENSITIVITY", &sens_val),
-+                    (Icon::Mouse, "VIRTUAL MOUSE SPEED", &vm_val),
-+                    (Icon::Layers, "SYSTEM OPTIMIZED", "ON"),
-+                ];
-+                for (si, (ic, lbl, val)) in stats.into_iter().enumerate() {
-+                    let sx = h[0] + 8.0 + si as f32 * col_w;
-+                    if si > 0 {
-+                        ui.fill(sx, stat_y + 4.0, 1.0, stat_h - 8.0, rgba(32, 35, 42, 255));
-                     }
-+                    ui.icon(ic, sx + (col_w - 17.0) * 0.5, stat_y + 4.0, 17.0, rgba(208, 212, 220, 255));
-+                    ui.centered_fit(
-+                        Face::Medium,
-+                        5.2,
-+                        [sx + 2.0, stat_y + 26.0, col_w - 4.0, 11.0],
-+                        rgba(140, 144, 152, 255),
-+                        lbl,
-+                    );
-                     ui.centered_fit(
-                         Face::SemiBold,
+-                    }
+-                    ui.centered_fit(
+-                        Face::SemiBold,
 -                        9.2,
 -                        [rx + 2.0, chip_y, chip_w - 4.0, 22.0],
 -                        if on { accent_fg } else { text_c },
 -                        &format!("{pct}%"),
-+                        12.4,
-+                        [sx + 2.0, stat_y + 39.0, col_w - 4.0, 19.0],
-+                        text_c,
-+                        val,
-                     );
-                 }
- 
+-                    );
+-                }
+-
 -                ui.text(
 -                    Face::SemiBold,
 -                    10.2,
@@ -4293,21 +6621,7 @@ index 2d7d8d7..df91f17 100644
 -                    [cx + cw - pill_w - 12.0, sens_y + 6.0, pill_w, 18.0],
 -                    accent_hi,
 -                    &pct_txt,
-+                // ---- Left Column: Engine Optimized Card ----
-+                let ec = rec.engine;
-+                draw_studio_card(&mut ui, ec);
-+                ui.icon(Icon::ShieldCheck, ec[0] + 13.0, ec[1] + (ec[3] - 15.0) * 0.5, 15.0, rgba(208, 212, 220, 255));
-+                let pill_w = 88.0;
-+                let pill_h = 22.0;
-+                let pill_r = [ec[0] + ec[2] - pill_w - 10.0, ec[1] + (ec[3] - pill_h) * 0.5, pill_w, pill_h];
-+                let ec_tw = (pill_r[0] - (ec[0] + 36.0) - 8.0).max(40.0);
-+                ui.text(Face::SemiBold, 8.2, ec[0] + 36.0, ec[1] + 10.0, text_c, "ENGINE OPTIMIZED");
-+                let ec_sub = ui.fit_text(
-+                    Face::Regular,
-+                    6.5,
-+                    "All recommended settings are applied for the best in-game experience.",
-+                    ec_tw,
-                 );
+-                );
 -                let sl_x = cx + 14.0;
 -                let sl_w = (cw - 28.0).max(40.0);
 -                let sl_y = sens_y + 33.0;
@@ -4325,6 +6639,176 @@ index 2d7d8d7..df91f17 100644
 -                    "Off by default; enable for desktop pointer in menus & inventory",
 -                    Some(settings.virtual_mouse_enabled),
 -                    None,
+-                );
++                let bw = 72.0;
++                let bx = cx + cw - bw - 10.0;
++                let by = ry + 11.0;
++                ui.rounded(bx, by, bw, 24.0, 4.0, rgba(18, 20, 25, 255));
++                ui.border(bx, by, bw, 24.0, 4.0, rgba(132, 136, 146, 255));
++                ui.centered_fit(Face::SemiBold, 9.2, [bx, by, bw, 24.0], text_c, badge);
++            } else {
++                ui.icon(Icon::ChevronRight, cx + cw - 22.0, ry + 17.0, 12.0, muted_c);
++            }
++        };
+ 
+-                draw_toggle_row(
+-                    &mut ui,
+-                    body_y + 230.,
+-                    "Keyboard Button",
+-                    "Show Keys beside Back; fields still open the keyboard automatically",
+-                    Some(settings.keyboard_button),
+-                    None,
++        match self.hub_tab {
++            0 => {
++                let rec = RecLayout::compute(cx, body_y, cw);
++                let res_pct = settings.resolution_scale_percent.clamp(25, 100);
++                let sens_pct = (settings.sensitivity * 100.0).round() as i32;
++                let vm_pct = (settings.virtual_mouse_sensitivity * 100.0).round() as i32;
++
++                // ---- Left Column: Hero Card ----
++                let h = rec.hero;
++                draw_studio_card(&mut ui, h);
++                let logo_s = (h[2] * 0.305).clamp(78.0, 110.0);
++                let logo_x = h[0] + h[2] - logo_s - 18.0;
++                let logo_y = h[1] + 10.0;
++                let gcx = logo_x + logo_s * 0.5;
++                let gcy = logo_y + logo_s * 0.52;
++                for (rad, a) in [(logo_s * 0.62, 7u8), (logo_s * 0.46, 11), (logo_s * 0.31, 15)] {
++                    ui.rounded(gcx - rad, gcy - rad, rad * 2.0, rad * 2.0, rad, rgba(215, 220, 230, a));
++                }
++                ui.image_tinted(
++                    "volt-mark",
++                    VOLT_MARK_SIZE,
++                    VOLT_MARK_SIZE,
++                    VOLT_MARK_RGBA,
++                    logo_x,
++                    logo_y,
++                    logo_s,
++                    logo_s,
++                    u32::MAX,
+                 );
+-                let spd_y = body_y + 284.0;
+-                ui.rounded(cx, spd_y, cw, 50.0, 11.0, card_bg);
+-                ui.border(cx, spd_y, cw, 50.0, 11.0, border_c);
+-                ui.text(
+-                    Face::SemiBold,
+-                    10.8,
+-                    cx + 14.0,
+-                    spd_y + 6.0,
+-                    text_c,
+-                    "Virtual Mouse Speed",
++                let copy_x = h[0] + 16.0;
++                let copy_w = (logo_x - copy_x - 8.0).max(80.0);
++                draw_tracked_text(
++                    &mut ui,
++                    Face::Medium,
++                    6.6,
++                    copy_x,
++                    h[1] + 20.0,
++                    0.55,
++                    rgba(148, 152, 160, 255),
++                    "OPTIMAL PERFORMANCE",
+                 );
+-                let spd_pct = format!("{:.0}%", settings.virtual_mouse_sensitivity * 100.0);
+-                ui.rounded(
+-                    cx + cw - pill_w - 12.0,
+-                    spd_y + 6.0,
+-                    pill_w,
+-                    18.0,
+-                    6.0,
+-                    card_sel,
++                let head = ui.fit_text(Face::SemiBold, 14.8, "Peak Control. Zero Lag.", copy_w);
++                ui.text(Face::SemiBold, 14.8, copy_x, h[1] + 34.0, text_c, &head);
++                let sub1 = ui.fit_text(
++                    Face::Regular,
++                    8.0,
++                    "Volt+ fine-tunes your controls for maximum",
++                    copy_w,
+                 );
+-                ui.border(
+-                    cx + cw - pill_w - 12.0,
+-                    spd_y + 6.0,
+-                    pill_w,
+-                    18.0,
+-                    6.0,
+-                    accent,
++                let sub2 = ui.fit_text(
++                    Face::Regular,
++                    8.0,
++                    "precision, speed, and consistency.",
++                    copy_w,
+                 );
+-                ui.centered_fit(
+-                    Face::SemiBold,
+-                    9.4,
+-                    [cx + cw - pill_w - 12.0, spd_y + 6.0, pill_w, 18.0],
+-                    accent_hi,
+-                    &spd_pct,
++                ui.text(Face::Regular, 8.0, copy_x, h[1] + 58.0, muted_c, &sub1);
++                ui.text(Face::Regular, 8.0, copy_x, h[1] + 70.0, muted_c, &sub2);
++
++                // 4-column live stat strip at bottom of Hero Card
++                let stat_y = h[1] + h[3] - 74.0;
++                let stat_h = 62.0;
++                let col_w = (h[2] - 16.0) / 4.0;
++                let res_val = format!("{res_pct}%");
++                let sens_val = format!("{sens_pct}%");
++                let vm_val = format!("{vm_pct}%");
++                let stats: [(Icon, &str, &str); 4] = [
++                    (Icon::Gauge, "3D RESOLUTION SCALE", &res_val),
++                    (Icon::Crosshair, "TOUCH LOOK SENSITIVITY", &sens_val),
++                    (Icon::Mouse, "VIRTUAL MOUSE SPEED", &vm_val),
++                    (Icon::Layers, "SYSTEM OPTIMIZED", "ON"),
++                ];
++                for (si, (ic, lbl, val)) in stats.into_iter().enumerate() {
++                    let sx = h[0] + 8.0 + si as f32 * col_w;
++                    if si > 0 {
++                        ui.fill(sx, stat_y + 4.0, 1.0, stat_h - 8.0, rgba(32, 35, 42, 255));
++                    }
++                    ui.icon(ic, sx + (col_w - 17.0) * 0.5, stat_y + 4.0, 17.0, rgba(208, 212, 220, 255));
++                    ui.centered_fit(
++                        Face::Medium,
++                        5.2,
++                        [sx + 2.0, stat_y + 26.0, col_w - 4.0, 11.0],
++                        rgba(140, 144, 152, 255),
++                        lbl,
++                    );
++                    ui.centered_fit(
++                        Face::SemiBold,
++                        12.4,
++                        [sx + 2.0, stat_y + 39.0, col_w - 4.0, 19.0],
++                        text_c,
++                        val,
++                    );
++                }
++
++                // ---- Left Column: Engine Optimized Card ----
++                let ec = rec.engine;
++                draw_studio_card(&mut ui, ec);
++                ui.icon(Icon::ShieldCheck, ec[0] + 13.0, ec[1] + (ec[3] - 15.0) * 0.5, 15.0, rgba(208, 212, 220, 255));
++                let pill_w = 88.0;
++                let pill_h = 22.0;
++                let pill_r = [ec[0] + ec[2] - pill_w - 10.0, ec[1] + (ec[3] - pill_h) * 0.5, pill_w, pill_h];
++                let ec_tw = (pill_r[0] - (ec[0] + 36.0) - 8.0).max(40.0);
++                ui.text(Face::SemiBold, 8.2, ec[0] + 36.0, ec[1] + 10.0, text_c, "ENGINE OPTIMIZED");
++                let ec_sub = ui.fit_text(
++                    Face::Regular,
++                    6.5,
++                    "All recommended settings are applied for the best in-game experience.",
++                    ec_tw,
+                 );
+-                let spd_sl_y = spd_y + 33.0;
+-                let spd_frac = ((settings.virtual_mouse_sensitivity - 0.25) / 2.75).clamp(0.0, 1.0);
+-                ui.rounded(sl_x, spd_sl_y, sl_w, 6.0, 3.0, sidebar_bg);
+-                ui.rounded(sl_x, spd_sl_y, (sl_w * spd_frac).max(6.0), 6.0, 3.0, accent);
+-                let spd_thumb_x = sl_x + sl_w * spd_frac;
+-                ui.rounded(
+-                    spd_thumb_x - 7.0,
+-                    spd_sl_y - 4.0,
+-                    14.0,
+-                    14.0,
+-                    7.0,
+-                    accent_hi,
 +                ui.text(Face::Regular, 6.5, ec[0] + 36.0, ec[1] + 23.0, muted_c, &ec_sub);
 +                ui.rounded(pill_r[0], pill_r[1], pill_r[2], pill_r[3], 4.0, rgba(18, 20, 25, 255));
 +                ui.border(pill_r[0], pill_r[1], pill_r[2], pill_r[3], 4.0, rgba(160, 164, 174, 255));
@@ -4342,6 +6826,7 @@ index 2d7d8d7..df91f17 100644
 +                    "Toggle between touch and mouse control systems",
 +                    (sc[2] - 64.0).max(40.0),
                  );
+-                ui.border(spd_thumb_x - 7.0, spd_sl_y - 4.0, 14.0, 14.0, 7.0, text_c);
 +                ui.text(Face::Regular, 6.7, sc[0] + 36.0, sc[1] + 23.0, muted_c, &sc_sub);
 +                ui.icon(Icon::ChevronRight, sc[0] + sc[2] - 22.0, sc[1] + (sc[3] - 11.0) * 0.5, 11.0, muted_c);
 +
@@ -4354,71 +6839,6 @@ index 2d7d8d7..df91f17 100644
 +                    ui.centered_fit(Face::SemiBold, 7.2, br, text_c, label);
 +                };
  
--                draw_toggle_row(
--                    &mut ui,
--                    body_y + 230.,
--                    "Keyboard Button",
--                    "Show Keys beside Back; fields still open the keyboard automatically",
--                    Some(settings.keyboard_button),
--                    None,
--                );
--                let spd_y = body_y + 284.0;
--                ui.rounded(cx, spd_y, cw, 50.0, 11.0, card_bg);
--                ui.border(cx, spd_y, cw, 50.0, 11.0, border_c);
--                ui.text(
-+                // ---- Right Column 1: Real-Time 3D Resolution Scale ----
-+                let rc = rec.res;
-+                draw_studio_card(&mut ui, rc);
-+                let rc_title = ui.fit_text(
-                     Face::SemiBold,
--                    10.8,
--                    cx + 14.0,
--                    spd_y + 6.0,
--                    text_c,
--                    "Virtual Mouse Speed",
--                );
--                let spd_pct = format!("{:.0}%", settings.virtual_mouse_sensitivity * 100.0);
--                ui.rounded(
--                    cx + cw - pill_w - 12.0,
--                    spd_y + 6.0,
--                    pill_w,
--                    18.0,
--                    6.0,
--                    card_sel,
--                );
--                ui.border(
--                    cx + cw - pill_w - 12.0,
--                    spd_y + 6.0,
--                    pill_w,
--                    18.0,
--                    6.0,
--                    accent,
-+                    7.4,
-+                    "REAL-TIME 3D RESOLUTION SCALE (ZERO-LAG)",
-+                    (rc[2] - 68.0).max(40.0),
-                 );
--                ui.centered_fit(
--                    Face::SemiBold,
--                    9.4,
--                    [cx + cw - pill_w - 12.0, spd_y + 6.0, pill_w, 18.0],
--                    accent_hi,
--                    &spd_pct,
--                );
--                let spd_sl_y = spd_y + 33.0;
--                let spd_frac = ((settings.virtual_mouse_sensitivity - 0.25) / 2.75).clamp(0.0, 1.0);
--                ui.rounded(sl_x, spd_sl_y, sl_w, 6.0, 3.0, sidebar_bg);
--                ui.rounded(sl_x, spd_sl_y, (sl_w * spd_frac).max(6.0), 6.0, 3.0, accent);
--                let spd_thumb_x = sl_x + sl_w * spd_frac;
--                ui.rounded(
--                    spd_thumb_x - 7.0,
--                    spd_sl_y - 4.0,
--                    14.0,
--                    14.0,
--                    7.0,
--                    accent_hi,
--                );
--                ui.border(spd_thumb_x - 7.0, spd_sl_y - 4.0, 14.0, 14.0, 7.0, text_c);
--
 -                let act_y = body_y + 342.0;
 -                let half_w = (cw - 10.0) * 0.5;
 -                let sys_sub = format!("Active: {}", settings.control_style.label());
@@ -4440,6 +6860,15 @@ index 2d7d8d7..df91f17 100644
 -                    ui.icon(ic, rx + 15.0, act_y + 14.0, 16.0, accent_hi);
 -                    ui.text(Face::SemiBold, 10.4, rx + 42.0, act_y + 6.0, text_c, title);
 -                    ui.text(Face::Regular, 8.6, rx + 42.0, act_y + 23.0, muted_c, sub);
++                // ---- Right Column 1: Real-Time 3D Resolution Scale ----
++                let rc = rec.res;
++                draw_studio_card(&mut ui, rc);
++                let rc_title = ui.fit_text(
++                    Face::SemiBold,
++                    7.4,
++                    "REAL-TIME 3D RESOLUTION SCALE (ZERO-LAG)",
++                    (rc[2] - 68.0).max(40.0),
++                );
 +                ui.text(Face::SemiBold, 7.4, rc[0] + 12.0, rc[1] + 9.0, text_c, &rc_title);
 +                draw_val_badge(&mut ui, rc, &res_val);
 +                let r_frac = ((res_pct as f32 - 25.0) / 75.0).clamp(0.0, 1.0);
@@ -4516,7 +6945,7 @@ index 2d7d8d7..df91f17 100644
 +                    6.5,
 +                    "Show keys beside back; fields open automatically",
 +                    (kb[2] - 86.0).max(40.0),
-                 );
++                );
 +                ui.text(Face::Regular, 6.5, kb[0] + 34.0, kb[1] + 20.5, muted_c, &kb_sub);
 +                draw_studio_switch(&mut ui, kb[0] + kb[2] - 42.0, kb[1] + (kb[3] - 15.0) * 0.5, settings.keyboard_button);
 +
@@ -4538,13 +6967,22 @@ index 2d7d8d7..df91f17 100644
 +                    6.7,
 +                    "Advanced layout and button customization",
 +                    (cc[2] - 64.0).max(40.0),
-+                );
+                 );
 +                ui.text(Face::Regular, 6.7, cc[0] + 36.0, cc[1] + 23.0, muted_c, &cc_sub);
 +                ui.icon(Icon::ChevronRight, cc[0] + cc[2] - 22.0, cc[1] + (cc[3] - 11.0) * 0.5, 11.0, muted_c);
              }
              1 => {
                  // 1. Control Mode Section
-@@ -4040,6 +4248,22 @@ impl TouchUi {
+@@ -3895,7 +4181,7 @@ impl TouchUi {
+                     None,
+                 );
+             }
+-            _ => {
++            4 => {
+                 // Tab 3: Advanced & Quick Actions
+                 ui.text(
+                     Face::SemiBold,
+@@ -4040,6 +4326,221 @@ impl TouchUi {
                      text_c,
                      "Open Logs",
                  );
@@ -4564,10 +7002,209 @@ index 2d7d8d7..df91f17 100644
 +                    Some(self.pause_in_background),
 +                    None,
 +                );
++            }
++            _ => {
++                // Tab 5: Hardware In-Game Screen Recorder (480..1440p, 30..144 FPS, With/Without Controls)
++                let rec = &self.record;
++                let hero_y = body_y + 10.0;
++                draw_studio_card(&mut ui, [cx, hero_y, cw, 90.0]);
++                let dot_c = if rec.active {
++                    rgba(238, 68, 78, 255)
++                } else {
++                    rgba(110, 118, 132, 255)
++                };
++                ui.rounded(cx + 14.0, hero_y + 15.0, 9.0, 9.0, 4.5, dot_c);
++                let headline = if rec.active {
++                    let secs = rec.elapsed_ms / 1000;
++                    let sz = if rec.size_label.is_empty() {
++                        format!("{}p", rec.quality)
++                    } else {
++                        rec.size_label.clone()
++                    };
++                    format!("RECORDING  {:02}:{:02}  ·  {}  {} FPS", secs / 60, secs % 60, sz, rec.fps)
++                } else {
++                    "IN-GAME RECORDER".to_string()
++                };
++                ui.text(Face::SemiBold, 10.6, cx + 29.0, hero_y + 11.5, text_c, &headline);
++                let sub = if !rec.status.is_empty() {
++                    rec.status.as_str()
++                } else if rec.active {
++                    if rec.with_controls {
++                        "Capturing gameplay with on-screen controls"
++                    } else {
++                        "Capturing clean gameplay (controls hidden from video)"
++                    }
++                } else {
++                    "Hardware H.264 MP4 saved directly to Volt/recordings"
++                };
++                ui.text(Face::Regular, 8.6, cx + 14.0, hero_y + 28.0, muted_c, sub);
++
++                let btn_y = hero_y + 46.0;
++                let btn_bg = if rec.active {
++                    rgba(196, 48, 58, 255)
++                } else {
++                    rgba(224, 230, 238, 255)
++                };
++                let btn_fg = if rec.active {
++                    rgba(250, 246, 246, 255)
++                } else {
++                    rgba(10, 12, 16, 255)
++                };
++                ui.rounded(cx + 12.0, btn_y, cw - 24.0, 34.0, 17.0, btn_bg);
++                ui.centered_fit(
++                    Face::SemiBold,
++                    10.2,
++                    [cx + 12.0, btn_y, cw - 24.0, 34.0],
++                    btn_fg,
++                    if rec.active { "STOP & SAVE" } else { "START RECORDING" },
++                );
++
++                // Quality chips
++                draw_studio_card(&mut ui, [cx, body_y + 110.0, cw, 62.0]);
++                ui.text(Face::SemiBold, 9.0, cx + 14.0, body_y + 117.0, muted_c, "RESOLUTION");
++                let q_y = body_y + 132.0;
++                let q_gap = 8.0;
++                let q_w = (cw - 28.0 - q_gap * 3.0) / 4.0;
++                for (i, (q, lbl)) in [(480, "480p"), (720, "720p"), (1080, "1080p"), (1440, "1440p")]
++                    .into_iter()
++                    .enumerate()
++                {
++                    let rx = cx + 14.0 + i as f32 * (q_w + q_gap);
++                    let sel = rec.quality == q;
++                    ui.rounded(
++                        rx,
++                        q_y,
++                        q_w,
++                        30.0,
++                        8.0,
++                        if sel { rgba(224, 230, 238, 255) } else { rgba(16, 18, 23, 255) },
++                    );
++                    ui.border(
++                        rx,
++                        q_y,
++                        q_w,
++                        30.0,
++                        8.0,
++                        if sel { rgba(224, 230, 238, 255) } else { rgba(40, 46, 56, 255) },
++                    );
++                    ui.centered_fit(
++                        Face::SemiBold,
++                        9.6,
++                        [rx, q_y, q_w, 30.0],
++                        if sel {
++                            rgba(10, 12, 16, 255)
++                        } else if rec.active {
++                            rgba(92, 98, 108, 255)
++                        } else {
++                            text_c
++                        },
++                        lbl,
++                    );
++                }
++
++                // Frame rate chips
++                draw_studio_card(&mut ui, [cx, body_y + 184.0, cw, 62.0]);
++                ui.text(Face::SemiBold, 9.0, cx + 14.0, body_y + 191.0, muted_c, "FRAME RATE");
++                let f_y = body_y + 206.0;
++                let f_gap = 6.0;
++                let f_w = (cw - 28.0 - f_gap * 4.0) / 5.0;
++                for (i, (fps, lbl)) in [
++                    (30, "30 FPS"),
++                    (60, "60 FPS"),
++                    (90, "90 FPS"),
++                    (120, "120 FPS"),
++                    (144, "144 FPS"),
++                ]
++                .into_iter()
++                .enumerate()
++                {
++                    let rx = cx + 14.0 + i as f32 * (f_w + f_gap);
++                    let sel = rec.fps == fps;
++                    ui.rounded(
++                        rx,
++                        f_y,
++                        f_w,
++                        30.0,
++                        8.0,
++                        if sel { rgba(224, 230, 238, 255) } else { rgba(16, 18, 23, 255) },
++                    );
++                    ui.border(
++                        rx,
++                        f_y,
++                        f_w,
++                        30.0,
++                        8.0,
++                        if sel { rgba(224, 230, 238, 255) } else { rgba(40, 46, 56, 255) },
++                    );
++                    ui.centered_fit(
++                        Face::SemiBold,
++                        9.0,
++                        [rx, f_y, f_w, 30.0],
++                        if sel {
++                            rgba(10, 12, 16, 255)
++                        } else if rec.active {
++                            rgba(92, 98, 108, 255)
++                        } else {
++                            text_c
++                        },
++                        lbl,
++                    );
++                }
++
++                // Capture mode
++                draw_studio_card(&mut ui, [cx, body_y + 258.0, cw, 64.0]);
++                ui.text(Face::SemiBold, 9.0, cx + 14.0, body_y + 265.0, muted_c, "CAPTURE MODE");
++                let m_y = body_y + 280.0;
++                let m_w = (cw - 28.0 - 8.0) / 2.0;
++                for (i, (flag, lbl)) in [(true, "With Controls"), (false, "Without Controls (Clean)")]
++                    .into_iter()
++                    .enumerate()
++                {
++                    let rx = cx + 14.0 + i as f32 * (m_w + 8.0);
++                    let sel = rec.with_controls == flag;
++                    ui.rounded(
++                        rx,
++                        m_y,
++                        m_w,
++                        32.0,
++                        8.0,
++                        if sel { rgba(224, 230, 238, 255) } else { rgba(16, 18, 23, 255) },
++                    );
++                    ui.border(
++                        rx,
++                        m_y,
++                        m_w,
++                        32.0,
++                        8.0,
++                        if sel { rgba(224, 230, 238, 255) } else { rgba(40, 46, 56, 255) },
++                    );
++                    ui.centered_fit(
++                        Face::SemiBold,
++                        9.4,
++                        [rx, m_y, m_w, 32.0],
++                        if sel {
++                            rgba(10, 12, 16, 255)
++                        } else if rec.active {
++                            rgba(92, 98, 108, 255)
++                        } else {
++                            text_c
++                        },
++                        lbl,
++                    );
++                }
++
++                ui.text(
++                    Face::Regular,
++                    8.2,
++                    cx + 4.0,
++                    body_y + 332.0,
++                    rgba(122, 128, 140, 255),
++                    "Zero-copy GPU surface capture · auto-stops when leaving the game · saved in recordings/",
++                );
              }
          }
  
-@@ -4304,7 +4528,7 @@ impl TouchUi {
+@@ -4304,7 +4805,7 @@ impl TouchUi {
                  Face::SemiBold,
                  11.0,
                  save_r,
@@ -4576,6 +7213,330 @@ index 2d7d8d7..df91f17 100644
                  if dlg.is_copy {
                      "Create Independent Preset Copy"
                  } else {
+@@ -4930,8 +5431,8 @@ pub fn draw_hud_editor(
+         );
+     }
+ 
+-    // 6. Larger Material You 3 Moveable Floating Menu Pod (`356x48dp`)
+-    let pod_w = if ed.pod_expanded { 356.0 } else { 52.0 };
++    // 6. Larger Material You 3 Moveable Floating Menu Pod (`464x48dp`)
++    let pod_w = if ed.pod_expanded { 464.0 } else { 52.0 };
+     let pod_h = 48.0;
+     let pod_x = (tc.settings.floating_menu_pos[0] * w).clamp(8.0, (w - pod_w - 8.0).max(8.0));
+     let pod_y = (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - pod_h - 6.0).max(6.0));
+@@ -4969,12 +5470,41 @@ pub fn draw_hud_editor(
+     );
+ 
+     if ed.pod_expanded {
+-        let items: [(Option<Icon>, &str, f32, bool, bool); 5] = [
+-            (Some(Icon::Undo), "", 42.0, !ed.undo_stack.is_empty(), false),
+-            (Some(Icon::Redo), "", 42.0, !ed.redo_stack.is_empty(), false),
+-            (Some(Icon::Gear), "Props", 72.0, true, ed.props_open),
+-            (Some(Icon::Plus), "Add", 64.0, true, false),
+-            (Some(Icon::Check), "Save", 68.0, true, true),
++        let mode_idx = tc.settings.mode.index();
++        let slide_active = if ed.apply_all {
++            tc.settings
++                .custom_buttons
++                .iter()
++                .all(|b| b.layouts[mode_idx].swipeable)
++                && crate::android_controls::Control::ALL
++                    .iter()
++                    .copied()
++                    .filter(|&c| c != crate::android_controls::Control::Move)
++                    .all(|c| {
++                        let s = tc.settings.slot(c);
++                        tc.settings.layouts[mode_idx][s].swipeable
++                    })
++        } else if let Some(ci) = ed.selected_custom {
++            tc.settings
++                .custom_buttons
++                .get(ci)
++                .is_some_and(|b| b.layouts[mode_idx].swipeable)
++        } else if let Some(c) = ed.selected
++            && c != crate::android_controls::Control::Move
++        {
++            let s = tc.settings.slot(c);
++            tc.settings.layouts[mode_idx][s].swipeable
++        } else {
++            false
++        };
++        let items: [(Option<Icon>, &str, f32, bool, bool); 7] = [
++            (Some(Icon::Undo), "", 38.0, !ed.undo_stack.is_empty(), false),
++            (Some(Icon::Redo), "", 38.0, !ed.redo_stack.is_empty(), false),
++            (Some(Icon::MicrosoftGrid), "All", 54.0, true, ed.apply_all),
++            (Some(Icon::ArrowRight), "Slide", 64.0, true, slide_active),
++            (Some(Icon::Gear), "Props", 68.0, true, ed.props_open),
++            (Some(Icon::Plus), "Add", 58.0, true, false),
++            (Some(Icon::Check), "Save", 64.0, true, true),
+         ];
+         let mut ix = pod_x + 50.0;
+         for (ic, lbl, iw, enabled, hi) in items {
+@@ -6908,7 +7438,7 @@ pub fn touch_hud_editor(
+             {
+                 match kind {
+                     EditorDragKind::FloatingPod { offset, mut moved } => {
+-                        let pod_w = if ed.pod_expanded { 356.0 } else { 52.0 };
++                        let pod_w = if ed.pod_expanded { 464.0 } else { 52.0 };
+                         let cur_x = (tc.settings.floating_menu_pos[0] * w)
+                             .clamp(8.0, (w - pod_w - 8.0).max(8.0));
+                         let cur_y =
+@@ -7651,7 +8181,22 @@ pub fn touch_hud_editor(
+                 |tc: &mut crate::android_controls::TouchControls,
+                  ed: &crate::android_controls::Editor,
+                  f: &dyn Fn(&mut crate::android_controls::Placement)| {
+-                    if let Some(idx) = ed.selected_custom {
++                    if ed.apply_all {
++                        for btn in &mut tc.settings.custom_buttons {
++                            for m in 0..3 {
++                                f(&mut btn.layouts[m]);
++                            }
++                        }
++                        for c in crate::android_controls::Control::ALL {
++                            if c == crate::android_controls::Control::Move {
++                                continue;
++                            }
++                            let slot = tc.settings.slot(c);
++                            for m in 0..3 {
++                                f(&mut tc.settings.layouts[m][slot]);
++                            }
++                        }
++                    } else if let Some(idx) = ed.selected_custom {
+                         if let Some(btn) = tc.settings.custom_buttons.get_mut(idx) {
+                             for m in 0..3 {
+                                 f(&mut btn.layouts[m]);
+@@ -8099,8 +8644,8 @@ pub fn touch_hud_editor(
+             return false;
+         }
+ 
+-        // 5. Check Larger Material You 3 Moveable Floating Menu Pod (356x48dp)
+-        let pod_w = if ed.pod_expanded { 356.0 } else { 52.0 };
++        // 5. Check Larger Material You 3 Moveable Floating Menu Pod (464x48dp)
++        let pod_w = if ed.pod_expanded { 464.0 } else { 52.0 };
+         let pod_h = 48.0;
+         let pod_x = (tc.settings.floating_menu_pos[0] * w).clamp(8.0, (w - pod_w - 8.0).max(8.0));
+         let pod_y = (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - pod_h - 6.0).max(6.0));
+@@ -8116,7 +8661,7 @@ pub fn touch_hud_editor(
+             return false;
+         }
+         if ed.pod_expanded && inside([pod_x, pod_y, pod_w, pod_h]) {
+-            let widths = [42.0, 42.0, 72.0, 64.0, 68.0];
++            let widths = [38.0, 38.0, 54.0, 64.0, 68.0, 58.0, 64.0];
+             let mut ix = pod_x + 50.0;
+             for (btn_i, iw) in widths.into_iter().enumerate() {
+                 if inside([ix, pod_y + 5.0, iw, 38.0]) {
+@@ -8142,11 +8687,88 @@ pub fn touch_hud_editor(
+                             }
+                         }
+                         2 => {
++                            // Select All toggle
++                            ed.apply_all = !ed.apply_all;
++                            ed.status_msg = Some(if ed.apply_all {
++                                "Select All ON — Slide & Props edit every button.".into()
++                            } else {
++                                "Select All OFF — single button mode.".into()
++                            });
++                        }
++                        3 => {
++                            // Slidable toggle (respects Select All, else selected button, else all non-Move)
++                            push_undo_snapshot(&mut ed, &tc.settings);
++                            let mode_idx = tc.settings.mode.index();
++                            if ed.apply_all || (ed.selected_custom.is_none() && ed.selected.is_none()) {
++                                let all_on = tc
++                                    .settings
++                                    .custom_buttons
++                                    .iter()
++                                    .all(|b| b.layouts[mode_idx].swipeable)
++                                    && crate::android_controls::Control::ALL
++                                        .iter()
++                                        .copied()
++                                        .filter(|&c| c != crate::android_controls::Control::Move)
++                                        .all(|c| {
++                                            let s = tc.settings.slot(c);
++                                            tc.settings.layouts[mode_idx][s].swipeable
++                                        });
++                                let next_val = !all_on;
++                                for btn in &mut tc.settings.custom_buttons {
++                                    for m in 0..3 {
++                                        btn.layouts[m].swipeable = next_val;
++                                    }
++                                }
++                                for c in crate::android_controls::Control::ALL {
++                                    if c == crate::android_controls::Control::Move {
++                                        continue;
++                                    }
++                                    let s = tc.settings.slot(c);
++                                    for m in 0..3 {
++                                        tc.settings.layouts[m][s].swipeable = next_val;
++                                    }
++                                }
++                                ed.status_msg = Some(if next_val {
++                                    "Slidable enabled on all buttons.".into()
++                                } else {
++                                    "Slidable disabled on all buttons.".into()
++                                });
++                            } else if let Some(ci) = ed.selected_custom {
++                                if let Some(btn) = tc.settings.custom_buttons.get_mut(ci) {
++                                    let next_val = !btn.layouts[mode_idx].swipeable;
++                                    for m in 0..3 {
++                                        btn.layouts[m].swipeable = next_val;
++                                    }
++                                    ed.status_msg = Some(if next_val {
++                                        "Button is now slidable.".into()
++                                    } else {
++                                        "Button is no longer slidable.".into()
++                                    });
++                                }
++                            } else if let Some(c) = ed.selected {
++                                if c == crate::android_controls::Control::Move {
++                                    ed.status_msg = Some("Move pad cannot be slidable.".into());
++                                } else {
++                                    let s = tc.settings.slot(c);
++                                    let next_val = !tc.settings.layouts[mode_idx][s].swipeable;
++                                    for m in 0..3 {
++                                        tc.settings.layouts[m][s].swipeable = next_val;
++                                    }
++                                    ed.status_msg = Some(if next_val {
++                                        "Button is now slidable.".into()
++                                    } else {
++                                        "Button is no longer slidable.".into()
++                                    });
++                                }
++                            }
++                            let _ = tc.settings.save();
++                        }
++                        4 => {
+                             // Open Component Property Inspector
+                             ed.props_open = !ed.props_open;
+                             ed.menu_open = false;
+                         }
+-                        3 => {
++                        5 => {
+                             // + Add Button (supported in BOTH MCPE and GoyControl modes!)
+                             if tc.settings.custom_buttons.len() < 32 {
+                                 push_undo_snapshot(&mut ed, &tc.settings);
+diff --git a/crates/sunrise-client/src/mobs/render.rs b/crates/sunrise-client/src/mobs/render.rs
+index df86a86..09d2b06 100644
+--- a/crates/sunrise-client/src/mobs/render.rs
++++ b/crates/sunrise-client/src/mobs/render.rs
+@@ -1978,7 +1978,116 @@ pub fn cape(
+     let (z, y, x) = (now * by).to_euler(glam::EulerRot::ZYX);
+     (pose[3], pose[4], pose[5]) = (x, y, z);
+     // RenderTypes.entitySolid with OverlayTexture.NO_OVERLAY.
+-    draw(model, base, &poses, uv, 0xFFFF_FFFF, light, 0, out);
++    if compiler().is_some() {
++        draw(model, base, &poses, uv, 0xFFFF_FFFF, light, 0, out);
++    } else {
++        static CAPE_ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
++        let time = CAPE_ORIGIN
++            .get_or_init(std::time::Instant::now)
++            .elapsed()
++            .as_secs_f32();
++        let amp = (0.85 + (lean.abs() + flap.abs()) * 0.028).clamp(0.85, 2.4);
++        let paint = Paint {
++            uv,
++            scroll: 0.0,
++            color: 0xFFFF_FFFF,
++            light,
++            overlay: 0,
++        };
++        draw_wavey_cape(
++            model,
++            base,
++            ModelNormals::new(base),
++            &poses,
++            paint,
++            time,
++            amp,
++            &mut Quads::new(out),
++        );
++    }
++}
++
++#[allow(clippy::too_many_arguments)]
++fn draw_wavey_cape(
++    part: &Part,
++    base: glam::Mat4,
++    normals: ModelNormals,
++    poses: &Poses,
++    paint: Paint,
++    time: f32,
++    amp: f32,
++    quads: &mut Quads<'_>,
++) {
++    let p = poses.pose(part);
++    let m = posed(base, p);
++    if poses.is_hidden(part) || (p[6] == 0.0 && p[7] == 0.0 && p[8] == 0.0) {
++        return;
++    }
++    let normals = normals.part(p);
++    if !poses.skips(part) && !part.polygons.is_empty() {
++        const SLICES: usize = 8;
++        let (mut y_min, mut y_max) = (f32::MAX, f32::MIN);
++        for poly in &part.polygons {
++            for v in &poly.vertices {
++                y_min = y_min.min(v[1]);
++                y_max = y_max.max(v[1]);
++            }
++        }
++        let span = (y_max - y_min).max(1e-3);
++        let displace = |mut v: [f32; 5]| -> [f32; 5] {
++            let t = ((v[1] - y_min) / span).clamp(0.0, 1.0);
++            let wave = (time * 3.1 - t * 3.4).sin() * t * amp;
++            v[2] += wave;
++            v
++        };
++        let lerp5 = |a: [f32; 5], b: [f32; 5], t: f32| -> [f32; 5] {
++            [
++                a[0] + (b[0] - a[0]) * t,
++                a[1] + (b[1] - a[1]) * t,
++                a[2] + (b[2] - a[2]) * t,
++                a[3] + (b[3] - a[3]) * t,
++                a[4] + (b[4] - a[4]) * t,
++            ]
++        };
++        let mut sliced = Vec::with_capacity(part.polygons.len() * SLICES);
++        for poly in &part.polygons {
++            let vs = poly.vertices;
++            let py_min = vs.iter().map(|v| v[1]).fold(f32::MAX, f32::min);
++            let py_max = vs.iter().map(|v| v[1]).fold(f32::MIN, f32::max);
++            if py_max - py_min <= 2.0 {
++                let mut shifted = poly.clone();
++                shifted.vertices = vs.map(displace);
++                sliced.push(shifted);
++                continue;
++            }
++            let horiz_01 = (vs[0][1] - vs[1][1]).abs() < (vs[0][1] - vs[3][1]).abs();
++            for i in 0..SLICES {
++                let t0 = i as f32 / SLICES as f32;
++                let t1 = (i + 1) as f32 / SLICES as f32;
++                let mut strip = poly.clone();
++                strip.vertices = if horiz_01 {
++                    [
++                        displace(lerp5(vs[0], vs[3], t0)),
++                        displace(lerp5(vs[1], vs[2], t0)),
++                        displace(lerp5(vs[1], vs[2], t1)),
++                        displace(lerp5(vs[0], vs[3], t1)),
++                    ]
++                } else {
++                    [
++                        displace(lerp5(vs[0], vs[1], t0)),
++                        displace(lerp5(vs[0], vs[1], t1)),
++                        displace(lerp5(vs[3], vs[2], t1)),
++                        displace(lerp5(vs[3], vs[2], t0)),
++                    ]
++                };
++                sliced.push(strip);
++            }
++        }
++        push_polygons(&sliced, m, normals, paint, quads);
++    }
++    for c in &part.children {
++        draw_wavey_cape(c, m, normals, poses, paint, time, amp, quads);
++    }
+ }
+ /// `Deadmau5EarsLayer.submit` with `PlayerEarsModel`: the player model's
+ /// head carrying two 6x6x1 ears (the model's other cubes are cleared),
 diff --git a/crates/sunrise-client/src/title/preset_buttons.rs b/crates/sunrise-client/src/title/preset_buttons.rs
 index e194333..ee3f0cc 100644
 --- a/crates/sunrise-client/src/title/preset_buttons.rs
@@ -4590,10 +7551,113 @@ index e194333..ee3f0cc 100644
                  }
                  buttons
 diff --git a/crates/sunrise-client/src/ui_theme.rs b/crates/sunrise-client/src/ui_theme.rs
-index 90d1987..e3cec12 100644
+index 90d1987..766540a 100644
 --- a/crates/sunrise-client/src/ui_theme.rs
 +++ b/crates/sunrise-client/src/ui_theme.rs
-@@ -735,7 +735,7 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
+@@ -183,6 +183,8 @@ enum Key {
+     Glyph(Face, u16, u16),
+     /// A quarter disc (`false`) or a 1px quarter ring of this radius in pixels.
+     Corner(u16, bool),
++    /// A cached RGBA bitmap uploaded into the shared UI atlas region.
++    Image(u64),
+ }
+ #[derive(Clone, Copy)]
+ struct Cached {
+@@ -267,6 +269,44 @@ impl Cache {
+         self.shelf = (x + w + 1, y, row.max(h));
+         Some((x, y, region))
+     }
++    fn image_raw(&mut self, atlas: &HudAtlas, key: u64, w: u32, h: u32, rgba: &[u8]) -> Option<Rect> {
++        if w == 0 || h == 0 || rgba.len() != (w as usize) * (h as usize) * 4 {
++            return None;
++        }
++        if let Some(hit) = self.entries.get(&Key::Image(key)) {
++            return hit.rect;
++        }
++        let (x, y, region) = self.place(atlas, w, h)?;
++        let (ax, ay) = (
++            (region.u0 * atlas.width as f32).round() as u32 + x,
++            (region.v0 * atlas.height as f32).round() as u32 + y,
++        );
++        self.pending.push(crate::font::Patch {
++            x: ax,
++            y: ay,
++            width: w,
++            height: h,
++            rgba: rgba.to_vec(),
++        });
++        let (aw, ah) = (atlas.width as f32, atlas.height as f32);
++        let rect = Rect {
++            u0: ax as f32 / aw,
++            v0: ay as f32 / ah,
++            u1: (ax + w) as f32 / aw,
++            v1: (ay + h) as f32 / ah,
++            w,
++            h,
++        };
++        self.entries.insert(
++            Key::Image(key),
++            Cached {
++                rect: Some(rect),
++                left: 0.0,
++                top: 0.0,
++            },
++        );
++        Some(rect)
++    }
+     fn upload(&mut self, atlas: &HudAtlas, w: u32, h: u32, alpha: &[f32]) -> Option<Rect> {
+         let (x, y, region) = self.place(atlas, w, h)?;
+         let (ax, ay) = (
+@@ -487,6 +527,48 @@ impl<'a> Ui<'a> {
+             self.corner_quad(rect, x0, y1 - r, r, (false, true), color);
+         }
+     }
++    /// Draw a cached RGBA image in dp, tinted by `tint` (use `0xFFFF_FFFF` for untinted).
++    #[allow(clippy::too_many_arguments)]
++    pub fn image_tinted(
++        &mut self,
++        x: f32,
++        y: f32,
++        w: f32,
++        h: f32,
++        key: u64,
++        iw: u32,
++        ih: u32,
++        rgba: &[u8],
++        tint: u32,
++    ) -> bool {
++        if w <= 0.0 || h <= 0.0 || tint >> 24 == 0 {
++            return false;
++        }
++        let atlas = self.atlas;
++        let Some(rect) = with_cache(atlas, |c| c.image_raw(atlas, key, iw, ih, rgba)) else {
++            return false;
++        };
++        let (x0, y0, x1, y1) = (
++            self.px_x(x) / self.scale,
++            self.px_y(y) / self.scale,
++            self.px_x(x + w) / self.scale,
++            self.px_y(y + h) / self.scale,
++        );
++        if x1 <= x0 || y1 <= y0 {
++            return false;
++        }
++        self.batch.quad(
++            [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
++            [
++                [rect.u0, rect.v0],
++                [rect.u1, rect.v0],
++                [rect.u1, rect.v1],
++                [rect.u0, rect.v1],
++            ],
++            tint,
++        );
++        true
++    }
+     /// A filled rectangle with rounded corners.
+     pub fn rounded(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: u32) {
+         if color >> 24 == 0 {
+@@ -735,7 +817,7 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
      let top = (ui.h - block) / 2.0;
      // Starling's name on its own app (Android), Sunrise's everywhere else.
      let (name, tagline) = if cfg!(target_os = "android") {
@@ -4602,7 +7666,7 @@ index 90d1987..e3cec12 100644
      } else {
          ("Sunrise", "Rust based minecraft client")
      };
-@@ -754,7 +754,7 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
+@@ -754,7 +836,7 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
  /// The console's last lines at the bottom left, over any loading screen: long
  /// lines wrap word-wise, the block grows upwards.
  pub fn draw_boot_log(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {

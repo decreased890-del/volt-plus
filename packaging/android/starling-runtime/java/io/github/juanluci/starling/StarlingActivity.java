@@ -627,6 +627,7 @@ public class StarlingActivity extends NativeActivity {
 
     @Override
     protected void onStop() {
+        GameRecording.stopNow();
         GameRecordingService.finishNow();
         stopService(new Intent(this, GameRecordingService.class));
         super.onStop();
@@ -635,9 +636,31 @@ public class StarlingActivity extends NativeActivity {
     @Override
     protected void onDestroy() {
         // The world was saved when the game left the screen (game/saving.rs, save_for_background).
+        GameRecording.stopNow();
         GameRecordingService.finishNow();
         android.os.Process.killProcess(android.os.Process.myPid());
         super.onDestroy();
+    }
+
+    /** JNI entry points invoked by the in-game Volt overlay Record tab. */
+    public String startRecording(int quality, int fps, boolean withControls) {
+        return GameRecording.start(this, quality, fps, withControls);
+    }
+
+    public String stopRecording() {
+        return GameRecording.stop();
+    }
+
+    public String recordingStatus() {
+        return GameRecording.status();
+    }
+
+    public String recordingPrefs() {
+        return GameRecording.prefs();
+    }
+
+    public android.view.Surface recordingSurface() {
+        return GameRecording.surface();
     }
 
     /** Put the on-screen keyboard away, however it was shown. */
@@ -916,6 +939,31 @@ public class StarlingActivity extends NativeActivity {
      * player's language: the world's mods, the launcher, the files moving); null for the default.
      */
     public void restart(String message) {
+        GameRecording.stopNow();
+        // Clear one-shot quick-play launch arguments so a restart lands cleanly on the title screen.
+        try {
+            File argsFile = new File(gameFolder(), "sunrise-args.txt");
+            if (argsFile.isFile()) {
+                java.util.List<String> lines = java.nio.file.Files.readAllLines(
+                        argsFile.toPath(), java.nio.charset.StandardCharsets.UTF_8);
+                java.util.List<String> kept = new java.util.ArrayList<>();
+                boolean skipNext = false;
+                for (String line : lines) {
+                    if (skipNext) {
+                        skipNext = false;
+                        continue;
+                    }
+                    if ("--quickPlaySingleplayer".equals(line.trim())) {
+                        skipNext = true;
+                        continue;
+                    }
+                    kept.add(line);
+                }
+                java.nio.file.Files.write(
+                        argsFile.toPath(), kept, java.nio.charset.StandardCharsets.UTF_8);
+            }
+        } catch (java.io.IOException ignored) {
+        }
         Intent again = new Intent(this, LauncherActivity.class);
         again.putExtra(LauncherActivity.AFTER, android.os.Process.myPid());
         again.putExtra(EXTRA_GAME_FOLDER, gameFolder());

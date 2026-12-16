@@ -8092,7 +8092,7 @@ pub fn draw_hud_editor(
     }
 
     // 6. Material 3 Moveable Floating Menu Pod with Select All & Direct Grid Snap Toggle
-    let pod_w = if ed.pod_expanded { 568.0 } else { 52.0 };
+    let pod_w = if ed.pod_expanded { 644.0 } else { 52.0 };
     let pod_h = 48.0;
     let pod_x = (tc.settings.floating_menu_pos[0] * w).clamp(8.0, (w - pod_w - 8.0).max(8.0));
     let pod_y = (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - pod_h - 6.0).max(6.0));
@@ -8142,14 +8142,29 @@ pub fn draw_hud_editor(
         } else {
             "Select All"
         };
-        let items: [(Option<Icon>, &str, f32, bool, bool); 8] = [
+        let all_slidable = Control::ALL
+            .into_iter()
+            .filter(|&c| c != Control::Move)
+            .all(|c| tc.settings.layouts[0][c as usize].swipeable)
+            && tc
+                .settings
+                .custom_buttons
+                .iter()
+                .all(|b| b.layouts[0].swipeable);
+        let slide_lbl = if all_slidable {
+            "Slide: ON"
+        } else {
+            "Slidable"
+        };
+        let items: [(Option<Icon>, &str, f32, bool, bool); 9] = [
             (Some(Icon::Undo), "", 38.0, !ed.undo_stack.is_empty(), false),
             (Some(Icon::Redo), "", 38.0, !ed.redo_stack.is_empty(), false),
-            (Some(Icon::Gear), "Props", 64.0, true, ed.props_open),
-            (Some(Icon::Check), all_lbl, 80.0, true, ed.apply_all),
-            (Some(Icon::Crosshair), grid_lbl, 72.0, true, tc.settings.snap_to_grid),
-            (Some(Icon::Plus), "Add", 56.0, true, false),
-            (Some(Icon::Plus), "Copy", 58.0, can_copy, false),
+            (Some(Icon::Gear), "Props", 62.0, true, ed.props_open),
+            (Some(Icon::Check), all_lbl, 78.0, true, ed.apply_all),
+            (Some(Icon::ArrowRight), slide_lbl, 76.0, true, all_slidable),
+            (Some(Icon::Crosshair), grid_lbl, 70.0, true, tc.settings.snap_to_grid),
+            (Some(Icon::Plus), "Add", 54.0, true, false),
+            (Some(Icon::Plus), "Copy", 56.0, can_copy, false),
             (Some(Icon::Check), "Save", 62.0, true, true),
         ];
         let mut ix = pod_x + 50.0;
@@ -10220,7 +10235,7 @@ pub fn touch_hud_editor(
                 if drag_id == id {
                     match kind {
                         EditorDragKind::FloatingPod { offset, mut moved } => {
-                            let pod_w = if ed.pod_expanded { 568.0 } else { 52.0 };
+                            let pod_w = if ed.pod_expanded { 644.0 } else { 52.0 };
                             let cur_x = (tc.settings.floating_menu_pos[0] * w)
                                 .clamp(8.0, (w - pod_w - 8.0).max(8.0));
                             let cur_y = (tc.settings.floating_menu_pos[1] * h)
@@ -11617,7 +11632,7 @@ pub fn touch_hud_editor(
         }
 
         // 5. Check Material 3 Moveable Floating Menu Pod with Select All & Direct Grid Snap Toggle
-        let pod_w = if ed.pod_expanded { 568.0 } else { 52.0 };
+        let pod_w = if ed.pod_expanded { 644.0 } else { 52.0 };
         let pod_h = 48.0;
         let pod_x = (tc.settings.floating_menu_pos[0] * w).clamp(8.0, (w - pod_w - 8.0).max(8.0));
         let pod_y = (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - pod_h - 6.0).max(6.0));
@@ -11633,7 +11648,7 @@ pub fn touch_hud_editor(
             return false;
         }
         if ed.pod_expanded && inside([pod_x, pod_y, pod_w, pod_h]) {
-            let widths = [38.0, 38.0, 64.0, 80.0, 72.0, 56.0, 58.0, 62.0];
+            let widths = [38.0, 38.0, 62.0, 78.0, 76.0, 70.0, 54.0, 56.0, 62.0];
             let mut ix = pod_x + 50.0;
             for (btn_i, iw) in widths.into_iter().enumerate() {
                 if inside([ix, pod_y + 5.0, iw, 38.0]) {
@@ -11680,6 +11695,37 @@ pub fn touch_hud_editor(
                             });
                         }
                         4 => {
+                            // Toggle Slidable on all built-in (non-move) & custom buttons
+                            push_undo_snapshot(&mut ed, &tc.settings);
+                            let all_slidable = Control::ALL
+                                .into_iter()
+                                .filter(|&c| c != Control::Move)
+                                .all(|c| tc.settings.layouts[0][c as usize].swipeable)
+                                && tc
+                                    .settings
+                                    .custom_buttons
+                                    .iter()
+                                    .all(|b| b.layouts[0].swipeable);
+                            let next = !all_slidable;
+                            for m in 0..3 {
+                                for c in Control::ALL {
+                                    if c != Control::Move {
+                                        tc.settings.layouts[m][c as usize].swipeable = next;
+                                    }
+                                }
+                                for b in &mut tc.settings.custom_buttons {
+                                    b.layouts[m].swipeable = next;
+                                }
+                            }
+                            tc.settings.save_async();
+                            ed.status_msg = Some(if next {
+                                "Slidable: ON — Dragging a finger across buttons switches smoothly."
+                                    .into()
+                            } else {
+                                "Slidable: OFF — Buttons require separate presses.".into()
+                            });
+                        }
+                        5 => {
                             // Toggle Snap to Grid & Neighbor Edge-Sticking
                             push_undo_snapshot(&mut ed, &tc.settings);
                             tc.settings.snap_to_grid = !tc.settings.snap_to_grid;
@@ -11690,7 +11736,7 @@ pub fn touch_hud_editor(
                                 "Snap to Grid & Neighbor Buttons: OFF".into()
                             });
                         }
-                        5 => {
+                        6 => {
                             // + Add Button (supported in BOTH MCPE and GoyControl modes!)
                             if tc.settings.custom_buttons.len() < 256 {
                                 push_undo_snapshot(&mut ed, &tc.settings);
@@ -11712,7 +11758,7 @@ pub fn touch_hud_editor(
                                 tc.settings.save_async();
                             }
                         }
-                        6 => {
+                        7 => {
                             // Copy Selected Button
                             duplicate_selected_editor_button(&mut ed, tc);
                         }

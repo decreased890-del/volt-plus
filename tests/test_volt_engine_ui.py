@@ -80,13 +80,16 @@ class VoltUiTests(unittest.TestCase):
 
     def test_patch_is_limited_to_reviewed_ui_files(self):
         patch = ui.PATCH.read_text()
-        self.assertEqual(patch.count('--- a/'), 17)
+        self.assertEqual(patch.count('--- a/'), 34)
         for expected in ['("Volt",', 'Volt Settings...', 'Page::Video | Page::Credits',
                          'cfg!(target_os = "android") || logs.is_empty()',
                          'sunrise.pages.settings', 'CONTROL STUDIO',
                          'VOLT_STOCK_RUNTIME', 'VOLT_STOCK_RUNTIME_ACTIVE',
                          '8eb271b31629aa7941618596b70ca93fc576fcb5',
-                         'TRUST CHECK', 'Compile failed', 'draw_satin_bar', 'draw_step_row']:
+                         'TRUST CHECK', 'Compile failed', 'draw_satin_bar', 'draw_step_row',
+                         'draw_wavey_cape', 'cape_anim_frames', 'controls_range',
+                         'pub struct RecordTarget', 'set_record_window', 'catalog_fetch_visible_icons',
+                         'START RECORDING', 'Without Controls (Clean)', 'Select All ON']:
             self.assertIn(expected, patch)
         for unwanted in ['LauncherActivity', 'access_token', 'refresh_token',
                          '--- a/crates/sunrise-client-render/src/options_ui/layout.rs',

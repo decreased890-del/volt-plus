@@ -1,6 +1,6 @@
 //! Player texture layout normalization, shared by the engine and launcher previews.
 /// Maximum number of vertical frames accepted from an animated cape sprite sheet.
-pub const MAX_CAPE_FRAMES: usize = 64;
+pub const MAX_CAPE_FRAMES: usize = 128;
 
 /// Whether `(width, height)` is a valid static or vertical-strip animated cape texture.
 /// Supports vanilla `64x32`, legacy `22x17`, HD `2:1` static (`128x64`, `256x128`, `512x256`,

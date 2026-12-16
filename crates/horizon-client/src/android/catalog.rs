@@ -4191,6 +4191,7 @@ impl Catalog {
                         &self.config.custom_profile_name,
                     );
                     self.config.custom_profile_name = clean.clone();
+                    let _ = crate::rust_handoff::sync_control_settings(&game_home);
                     let mut touch = horizon_client::touch::Settings::load_from(
                         &game_home.join("horizon-touch.json"),
                     );
@@ -4200,6 +4201,7 @@ impl Catalog {
                         format!("Saved controls as '{clean}' in controlmap/{clean}.json.");
                 } else if self.editing == Some("profile_desc") {
                     let game_home = self.config.game_home(home);
+                    let _ = crate::rust_handoff::sync_control_settings(&game_home);
                     let mut touch = horizon_client::touch::Settings::load_from(
                         &game_home.join("horizon-touch.json"),
                     );

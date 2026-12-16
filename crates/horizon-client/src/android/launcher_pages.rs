@@ -11004,6 +11004,7 @@ impl Launcher {
             }
             Some(Action::OpenControlEditor) => {
                 let game_home = self.catalog.config.game_home(&self.home);
+                let _ = crate::rust_handoff::sync_control_settings(&game_home);
                 let mut tc = horizon_client::touch::TouchControls::default();
                 tc.settings = horizon_client::touch::Settings::load_from(
                     &game_home.join("horizon-touch.json"),
@@ -11048,6 +11049,7 @@ impl Launcher {
             }
             Some(Action::CopyActivePreset) => {
                 let game_home = self.catalog.config.game_home(&self.home);
+                let _ = crate::rust_handoff::sync_control_settings(&game_home);
                 let touch = horizon_client::touch::Settings::load_from(
                     &game_home.join("horizon-touch.json"),
                 );
@@ -11063,6 +11065,7 @@ impl Launcher {
             }
             Some(Action::EditActivePresetMeta) => {
                 let game_home = self.catalog.config.game_home(&self.home);
+                let _ = crate::rust_handoff::sync_control_settings(&game_home);
                 let touch = horizon_client::touch::Settings::load_from(
                     &game_home.join("horizon-touch.json"),
                 );
@@ -11085,6 +11088,7 @@ impl Launcher {
             }
             Some(Action::SaveControlProfileAsNew) => {
                 let game_home = self.catalog.config.game_home(&self.home);
+                let _ = crate::rust_handoff::sync_control_settings(&game_home);
                 let touch = horizon_client::touch::Settings::load_from(
                     &game_home.join("horizon-touch.json"),
                 );
@@ -11121,6 +11125,7 @@ impl Launcher {
             }
             Some(Action::ExportControlProfile) => {
                 let game_home = self.catalog.config.game_home(&self.home);
+                let _ = crate::rust_handoff::sync_control_settings(&game_home);
                 let touch = horizon_client::touch::Settings::load_from(
                     &game_home.join("horizon-touch.json"),
                 );

@@ -670,14 +670,26 @@ impl Settings {
     /// cannot bump `horizon-touch.json`'s mtime past a newer in-game `sunrise-touch.json`.
     pub fn save_without_touch(&self, path: &Path) {
         self.describe_for_crashes();
-        let _ = fs::write(path, self.serialize());
-        if let Some(dir) = path.parent() {
-            self.horizon.save(dir);
-            self.controller.save(dir);
-            let _ = self.keypad.save(&dir.join("horizon-keypad.json"));
-            self.extras.save(dir);
-            self.mods.save(dir);
+        let data = self.serialize();
+        let part = path.with_extension("txt.partial");
+        if fs::write(&part, &data).is_ok() {
+            let _ = fs::rename(&part, path);
+        } else {
+            let _ = fs::write(path, &data);
         }
+        if let Some(dir) = path.parent() {
+            self.save_companions_without_touch(dir);
+        }
+    }
+    /// Write companion option files (`horizon-graphics.txt`, controller, keypad, extras, mods)
+    /// without touching `options.txt` or `horizon-touch.json`.
+    pub fn save_companions_without_touch(&self, dir: &Path) {
+        self.describe_for_crashes();
+        self.horizon.save(dir);
+        self.controller.save(dir);
+        let _ = self.keypad.save(&dir.join("horizon-keypad.json"));
+        self.extras.save(dir);
+        self.mods.save(dir);
     }
     /// Volume of a sound source (master excluded).
     pub fn volume(&self, source: &str) -> f32 {

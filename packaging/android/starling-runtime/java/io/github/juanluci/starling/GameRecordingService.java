@@ -57,22 +57,10 @@ public final class GameRecordingService extends Service {
             recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE);
             recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
             String name = "Volt-" + System.currentTimeMillis() + ".mp4";
-            if (Build.VERSION.SDK_INT >= 29) {
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.Video.Media.DISPLAY_NAME, name);
-                values.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
-                values.put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Volt Plus");
-                values.put(MediaStore.Video.Media.IS_PENDING, 1);
-                uri = getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);
-                if (uri == null) throw new java.io.IOException("Cannot create recording");
-                output = getContentResolver().openFileDescriptor(uri, "w");
-                if (output == null) throw new java.io.IOException("Cannot open recording");
-                recorder.setOutputFile(output.getFileDescriptor());
-            } else {
-                File dir = getExternalFilesDir(Environment.DIRECTORY_MOVIES);
-                if (dir == null) throw new java.io.IOException("Movie storage unavailable");
-                legacy = new File(dir, name); recorder.setOutputFile(legacy.getPath());
-            }
+            File dir = GameRecording.recordingsDir(this);
+            if (!dir.isDirectory() && !dir.mkdirs()) throw new java.io.IOException("Recordings folder unavailable");
+            legacy = new File(dir, name);
+            recorder.setOutputFile(legacy.getPath());
             recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
             recorder.setVideoSize(width, height); recorder.setVideoFrameRate(fps);
             recorder.setVideoEncodingBitRate((int)Math.min(80000000L, (long)width * height * fps / 5));
@@ -123,7 +111,7 @@ public final class GameRecordingService extends Service {
             } else if (!valid) getContentResolver().delete(uri, null, null);
         }
         if (legacy != null && !valid) legacy.delete();
-        if (valid) Toast.makeText(this, Build.VERSION.SDK_INT >= 29 ? "Saved to Movies/Volt Plus" : "Saved in app Movies folder", Toast.LENGTH_LONG).show();
+        if (valid) Toast.makeText(this, "Saved to recordings/" + (legacy != null ? legacy.getName() : ""), Toast.LENGTH_LONG).show();
         uri = null; legacy = null; output = null; started = false;
         stopForeground(true);
     }
