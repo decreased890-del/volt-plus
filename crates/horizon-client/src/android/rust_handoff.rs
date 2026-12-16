@@ -958,7 +958,7 @@ pub fn install_controlled(
         }
     }
     if !starling_prepare::exporters::available(&kit) {
-        return Err("The bundled Starling exporter kit is missing or damaged.".into());
+        return Err("The bundled Rust exporter kit is missing or damaged.".into());
     }
 
     // 2. Read the pinned Minecraft version from the bundled Starling prepare-kit's research-lock.json

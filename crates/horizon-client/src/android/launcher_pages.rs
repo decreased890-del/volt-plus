@@ -2219,7 +2219,7 @@ impl Launcher {
                         10.0,
                         [pill_rect[0] + 10.0, pill_rect[1], pill_rect[2] - 20.0, pill_rect[3]],
                         my3_text(),
-                        "Native mods on (base Starling) · Return to Volt UI",
+                        "Native mods on (base Rust) · Return to Volt UI",
                     );
                     self.targets.push((pill_rect, Action::ClearStockRuntime));
                 }

@@ -88,28 +88,36 @@ def populate_from_run(run_id: str, repo: str, out_dir: Path, manifest: dict, run
         if res.returncode != 0:
             return False
         found_files = {}
-        for build_json in run_dir.rglob("BUILD.json"):
-            meta = json.loads(build_json.read_text(encoding="utf-8"))
-            if meta.get("profile") != "release":
-                return False
+        versions = set()
+        sha = run_meta.get("headSha") or os.environ.get("GITHUB_SHA", "")
         for apk in run_dir.rglob("*.apk"):
             abi = match_abi(apk.name)
-            if abi and abi not in found_files:
-                found_files[abi] = apk
-        if len(found_files) != 3:
+            if not abi:
+                continue
+            build_json = apk.parent / "BUILD.json"
+            if abi in found_files or not build_json.is_file():
+                return False
+            meta = json.loads(build_json.read_text(encoding="utf-8"))
+            version = meta.get("version", "")
+            if (meta.get("profile") != "release" or meta.get("commit") != sha
+                    or not re.fullmatch(r"\d+\.\d+(?:\.\d+)?", version)):
+                return False
+            versions.add(version)
+            found_files[abi] = apk
+        if len(found_files) != 3 or len(versions) != 1:
             return False
-        sha = run_meta.get("headSha") or os.environ.get("GITHUB_SHA", "")
+        version = versions.pop()
         sha_short = sha[:7]
         manifest.update(
             {
                 "status": "ready",
-                "tag_name": "v1.1.2",
-                "version": "1.1.2",
-                "name": "Volt Launcher Plus 1.1.2",
+                "tag_name": f"v{version}",
+                "version": version,
+                "name": f"Volt Launcher Plus {version}",
                 "published_at": run_meta.get("createdAt") or "",
                 "commit": sha,
                 "notes": (
-                    f"Official Release v1.1.2 (commit {sha_short or 'latest'}). "
+                    f"Official Release v{version} (commit {sha_short or 'latest'}). "
                     "Signed Release channel — no debug, no pre-release."
                 ),
             }
@@ -149,8 +157,8 @@ def main() -> int:
 
     manifest = {
         "status": "pending_deploy",
-        "tag_name": "v1.1.2",
-        "version": "1.1.2",
+        "tag_name": "v1.2",
+        "version": "1.2",
         "name": "Volt Plus Release",
         "published_at": "",
         "notes": "Official signed Release APK builds (64-bit arm64-v8a, 32-bit armeabi-v7a, and Universal).",
@@ -177,7 +185,7 @@ def main() -> int:
         selected_release = None
         selected_assets = {}
         for rel in releases:
-            if rel.get("draft") or rel.get("prerelease"):
+            if rel.get("draft") or rel.get("prerelease") or not rel.get("tag_name", "").strip():
                 continue
             tag_text = f"{rel.get('tag_name', '')} {rel.get('name', '')}"
             if DISALLOWED.search(tag_text):
@@ -193,7 +201,7 @@ def main() -> int:
                 break
 
         if selected_release is not None:
-            tag = selected_release.get("tag_name", "v1.1.2").strip()
+            tag = selected_release["tag_name"].strip()
             manifest.update(
                 {
                     "status": "ready",

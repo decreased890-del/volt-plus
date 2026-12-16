@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-pub const CURRENT_VERSION: &str = "1.1.2";
+pub const CURRENT_VERSION: &str = "1.2";
 pub const REPO: &str = "decreased890-del/volt-plus";
 pub const OWNER_GITHUB_URL: &str = "https://github.com/decreased890-del";
 pub const WEBSITE_DOWNLOADS_URL: &str = "https://decreased890-del.github.io/volt-plus/#downloads";

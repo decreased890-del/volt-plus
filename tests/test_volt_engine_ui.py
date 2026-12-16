@@ -80,7 +80,7 @@ class VoltUiTests(unittest.TestCase):
 
     def test_patch_is_limited_to_reviewed_ui_files(self):
         patch = ui.PATCH.read_text()
-        self.assertEqual(patch.count('--- a/'), 53)
+        self.assertEqual(patch.count('--- a/'), 64)
         self.assertEqual(patch.count('--- /dev/null'), 3)
         for expected in ['("Volt",', 'Volt Settings...', 'Page::Video | Page::Credits',
                          'cfg!(target_os = "android") || logs.is_empty()',
@@ -171,7 +171,7 @@ class VoltUiTests(unittest.TestCase):
         self.assertIn('Os.unsetenv(GAME_LIBRARY);', starling_activity)
         self.assertIn('public static boolean isStockRuntimePending(Context context, String playerDir)', starling_activity)
         self.assertIn('public static void clearStockRuntime(Context context)', starling_activity)
-        self.assertIn('Running base Starling v0.9.1 for active native mods', starling_activity)
+        self.assertIn('Running base Rust v0.9.1 for active native mods', starling_activity)
 
         self.assertIn('public boolean isStockRuntimePending(final String playerFolder)', horizon_activity)
         self.assertIn('public void clearStockRuntime()', horizon_activity)

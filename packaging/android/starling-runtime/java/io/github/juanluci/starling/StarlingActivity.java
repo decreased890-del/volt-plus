@@ -352,7 +352,7 @@ public class StarlingActivity extends NativeActivity {
         if (stockRuntimeActive) {
             Toast.makeText(
                     this,
-                    "Running base Starling v0.9.1 for active native mods. Disable them or tap Return to Volt UI in the launcher.",
+                    "Running base Rust v0.9.1 for active native mods. Disable them or tap Return to Volt UI in the launcher.",
                     Toast.LENGTH_LONG).show();
         }
         displayPreferences = new DisplayPreferences(this);
@@ -913,7 +913,7 @@ public class StarlingActivity extends NativeActivity {
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         message.setSpan(new StyleSpan(Typeface.BOLD), 0, warning.length(),
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        message.append("\n\nThe game another server sends back runs inside Starling with full "
+        message.append("\n\nThe game another server sends back runs inside Rust with full "
                 + "access, including your worlds and your signed-in account. Only use a server you "
                 + "run yourself or fully trust. Your native mods are the only files sent to it.");
 
@@ -1236,7 +1236,7 @@ public class StarlingActivity extends NativeActivity {
         if (clipboard == null) {
             return false;
         }
-        clipboard.setPrimaryClip(ClipData.newPlainText("Starling", text));
+        clipboard.setPrimaryClip(ClipData.newPlainText("Rust", text));
         return true;
     }
 

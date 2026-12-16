@@ -102,7 +102,7 @@
         <!-- Keep the 0.2.3 home-screen component, but route before native loading. -->
         <activity-alias android:name="io.github.juanluci.starling.StarlingActivity"
             android:targetActivity="io.github.juanluci.starling.LauncherActivity"
-            android:label="Starling"
+            android:label="Rust"
             android:icon="@mipmap/ic_launcher"
             android:exported="true">
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />

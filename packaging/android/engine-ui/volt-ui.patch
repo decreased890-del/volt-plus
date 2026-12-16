@@ -1,5 +1,5 @@
 diff --git a/crates/starling-platform/assets/lang/en_us.json b/crates/starling-platform/assets/lang/en_us.json
-index b9d0555f..a18bd112 100644
+index b9d0555f..626eeaea 100644
 --- a/crates/starling-platform/assets/lang/en_us.json
 +++ b/crates/starling-platform/assets/lang/en_us.json
 @@ -1,7 +1,7 @@
@@ -11,7 +11,89 @@ index b9d0555f..a18bd112 100644
    "sunrise.pages.gpu_drivers.system": "System Default",
    "sunrise.pages.gpu_drivers.import": "Import...",
    "sunrise.pages.gpu_drivers.delete": "Delete",
-@@ -274,7 +274,7 @@
+@@ -82,7 +82,7 @@
+   "starling.diagnostics.hardware": "GPU: %s (%s)",
+   "starling.diagnostics.last_error": "Last error: %s",
+   "starling.perf.title": "Performance test (test builds only)",
+-  "starling.perf.about": "Tap Start and keep playing normally: every 30 seconds Starling switches how the world is drawn, and at the end it tells you what runs fastest on your phone. Menus, pauses and idle time don't count.",
++  "starling.perf.about": "Tap Start and keep playing normally: every 30 seconds Rust switches how the world is drawn, and at the end it tells you what runs fastest on your phone. Menus, pauses and idle time don't count.",
+   "starling.perf.draws": "Terrain draws: %s",
+   "starling.perf.sky": "Sky: %s",
+   "starling.perf.occlusion": "Occlusion culling: %s",
+@@ -105,13 +105,13 @@
+   "starling.perf.now": "This setup: %s",
+   "starling.perf.waiting": "This setup: play a little to see its average.",
+   "starling.perf.best": "#%s: %s (%s)",
+-  "starling.perf.share": "Test builds send these results to Starling's developers on their own; the diagnostic ZIP has them too.",
++  "starling.perf.share": "Test builds send these results to Rust's developers on their own; the diagnostic ZIP has them too.",
+   "starling.perf.auto_short": "Auto",
+   "starling.perf.guided.start": "Start the performance test (about %s min)",
+   "starling.perf.guided.stop": "Stop the performance test (%s/%s)",
+   "starling.perf.guided.use": "Use the fastest: %s (%s fps)",
+   "starling.perf.guided.running": "Performance test %s/%s · keep playing normally · %s left",
+-  "starling.perf.guided.intro": "This test build checks what runs fastest on your phone: keep playing normally for a few minutes while it switches how the world is drawn every 30 seconds. The results (GPU, settings and FPS, nothing personal) go to Starling's developers. You can stop it in Options → Diagnostics.",
++  "starling.perf.guided.intro": "This test build checks what runs fastest on your phone: keep playing normally for a few minutes while it switches how the world is drawn every 30 seconds. The results (GPU, settings and FPS, nothing personal) go to Rust's developers. You can stop it in Options → Diagnostics.",
+   "starling.perf.guided.done": "Performance test done: the fastest here is %s (%s fps, against %s with Auto). Options → Diagnostics → Use the fastest switches to it.",
+   "starling.perf.guided.done_auto": "Performance test done: Auto is already the fastest here (%s fps). Thank you!",
+   "starling.perf.occlusion_on_short": "occlusion culling",
+@@ -119,12 +119,12 @@
+   "starling.perf.faces_on_short": "hidden faces skipped",
+   "starling.perf.faces_off_short": "hidden faces drawn",
+   "starling.calibrate.title": "Calibrate Performance",
+-  "starling.calibrate.about": "Starling opens a test world for a minute or two and tries each way of drawing that shows the very same picture (how terrain is drawn, when the sky is drawn, culling), then keeps the fastest. Distance, resolution and shadows stay as they are. Nothing leaves your phone.",
++  "starling.calibrate.about": "Rust opens a test world for a minute or two and tries each way of drawing that shows the very same picture (how terrain is drawn, when the sky is drawn, culling), then keeps the fastest. Distance, resolution and shadows stay as they are. Nothing leaves your phone.",
+   "starling.calibrate.later": "Calibration runs once the game has started.",
+   "starling.calibrate.start": "Calibrate now",
+   "starling.calibrate.again": "Calibrate again",
+   "starling.calibrate.auto": "Back to Auto",
+-  "starling.calibrate.never": "Not calibrated yet: Starling draws the way it expects to be fastest on this GPU (Auto).",
++  "starling.calibrate.never": "Not calibrated yet: Rust draws the way it expects to be fastest on this GPU (Auto).",
+   "starling.calibrate.done": "Calibrated in %s: the fastest here is %s (%s fps, against %s fps with Auto). It is in use now.",
+   "starling.calibrate.done_auto": "Calibrated in %s: Auto is already the fastest here (%s fps).",
+   "starling.calibrate.stopped": "Calibration stopped (%s). Nothing changed.",
+@@ -166,7 +166,7 @@
+   "starling.account.files": "Game files",
+   "starling.account.stop_files": "Stop download",
+   "starling.account.error.name_error": "Use 1–16 letters, numbers or underscores.",
+-  "starling.account.error.online_only": "This Starling plays with a Microsoft account that owns Minecraft: Java Edition.",
++  "starling.account.error.online_only": "This Rust plays with a Microsoft account that owns Minecraft: Java Edition.",
+   "starling.account.error.cancelled": "Profile selection changed.",
+   "starling.account.error.missing": "Profile not found.",
+   "starling.account.error.signin_again": "Sign in to this profile again.",
+@@ -197,7 +197,7 @@
+   "starling.account.hide_password": "Hide password",
+   "starling.account.requesting_code": "Requesting a Microsoft sign-in code…",
+   "starling.account.restoring": "Restoring the selected profile…",
+-  "starling.account.waiting_browser": "Waiting for you to finish in the browser. Starling checks automatically.",
++  "starling.account.waiting_browser": "Waiting for you to finish in the browser. Rust checks automatically.",
+   "starling.account.signed_in": "Signed in as %s. You can now press Done.",
+   "starling.account.progress.xbox": "Microsoft authorized. Signing in to Xbox Live…",
+   "starling.account.progress.xbox_security": "Checking Xbox Live authorization…",
+@@ -205,7 +205,7 @@
+   "starling.account.progress.ownership": "Checking Minecraft: Java Edition ownership…",
+   "starling.account.progress.profile": "Loading your Minecraft profile…",
+   "starling.account.progress.saving": "Saving your sign-in securely…",
+-  "starling.account.setup.intro": "Sign in with Microsoft or Ely.by, or choose an offline profile. Starling downloads the original files from Mojang and prepares them on this phone (about 1.5 GB).",
++  "starling.account.setup.intro": "Sign in with Microsoft or Ely.by, or choose an offline profile. Rust downloads the original files from Mojang and prepares them on this phone (about 1.5 GB).",
+   "starling.account.setup.microsoft": "Microsoft",
+   "starling.account.setup.ely_title": "Log in to Ely.by",
+   "starling.account.setup.offline_title": "Play offline",
+@@ -263,18 +263,18 @@
+   "starling.mods.native.minutes_ago": "%s min ago",
+   "starling.mods.native.restart": "Restart now",
+   "starling.mods.native.build_server": "Build server...",
+-  "starling.mods.native.out_of_date": "The build with %s was made for an earlier install of Starling, so it no longer loads. Compile again.",
+-  "starling.mods.native.now_build": "Now: Starling %s with %s, compiled %s.",
++  "starling.mods.native.out_of_date": "The build with %s was made for an earlier install of Rust, so it no longer loads. Compile again.",
++  "starling.mods.native.now_build": "Now: Rust %s with %s, compiled %s.",
+   "starling.mods.native.hours_ago": "%s h ago",
+-  "starling.mods.native.now_apk": "Now: Starling %s from the APK, without native mods.",
+-  "starling.mods.native.now_libs": "Now: Starling %s from the APK, with native mods: %s.",
++  "starling.mods.native.now_apk": "Now: Rust %s from the APK, without native mods.",
++  "starling.mods.native.now_libs": "Now: Rust %s from the APK, with native mods: %s.",
+   "starling.mods.native.next_libs": "Next start: with native mods: %s.",
+   "starling.mods.native.use_github": "Use GitHub (slower)",
+   "starling.mods.native.show_compile": "See the build",
    "starling.mods.native.days_ago": "%s days ago",
    "starling.mods.native.next_build": "Next start: with %s, compiled %s.",
    "sunrise.mods.not_built_tip": "Installed, not built into this game: build the game with it in the launcher (Settings > Native mods), then play the instance that build is in.",
@@ -20,6 +102,187 @@ index b9d0555f..a18bd112 100644
    "Screen orientation, aspect ratio, camera cutout and safe zones.": "Screen orientation, aspect ratio, camera cutout and safe zones.",
    "Choose whether the game window includes the area around the camera cutout.": "Choose whether the game window includes the area around the camera cutout.",
    "Choose which screen orientations the game may use.": "Choose which screen orientations the game may use.",
+diff --git a/crates/starling-platform/assets/lang/ms_my.json b/crates/starling-platform/assets/lang/ms_my.json
+index 3d895d60..86eb6e12 100644
+--- a/crates/starling-platform/assets/lang/ms_my.json
++++ b/crates/starling-platform/assets/lang/ms_my.json
+@@ -111,14 +111,14 @@
+   "starling.account.name_in_accounts": "Manage names in Accounts on the title screen.",
+   "starling.account.requesting_code": "Memohon kod log masuk Microsoft…",
+   "starling.account.restoring": "Memulihkan profil yang dipilih…",
+-  "starling.account.waiting_browser": "Menunggu anda untuk menyelesaikan di pelayar web. Starling mengesahkan secara automatik.",
++  "starling.account.waiting_browser": "Menunggu anda untuk menyelesaikan di pelayar web. Rust mengesahkan secara automatik.",
+   "starling.account.progress.xbox": "Microsoft mengizinkan. Melog masuk ke Xbox Live…",
+   "starling.account.progress.xbox_security": "Memeriksa keizinan Xbox Live…",
+   "starling.account.progress.minecraft": "Melog masuk ke servis Minecraft…",
+   "starling.account.progress.ownership": "Memeriksa pemilikan Minecraft: Java Edition…",
+   "starling.account.progress.profile": "Memuat profil Minecraft anda…",
+   "starling.account.progress.saving": "Menyimpan maklumat log masuk dengan selamat…",
+-  "starling.account.setup.intro": "Log masuk dengan Microsoft atau Ely.by, atau pilih profil offline. Starling memuat turun fail rasmi dari Mojang dan menyediakan mereka pada peranti ini (lebih kurang dalam 1.5 GB).",
++  "starling.account.setup.intro": "Log masuk dengan Microsoft atau Ely.by, atau pilih profil offline. Rust memuat turun fail rasmi dari Mojang dan menyediakan mereka pada peranti ini (lebih kurang dalam 1.5 GB).",
+   "starling.account.setup.microsoft": "Microsoft",
+   "starling.account.setup.import": "Fail dari komputer",
+   "starling.account.setup.preparing": "Log masuk selesai. Menyediakan fail permainan…",
+@@ -146,15 +146,15 @@
+   "starling.mods.native.play_without": "Play without native mods",
+   "starling.mods.native.restart": "Restart now",
+   "starling.mods.native.build_server": "Build server...",
+-  "starling.mods.native.out_of_date": "The build with %s was made for an earlier install of Starling, so it no longer loads. Compile again.",
+-  "starling.mods.native.now_build": "Now: Starling %s with %s, compiled %s.",
++  "starling.mods.native.out_of_date": "The build with %s was made for an earlier install of Rust, so it no longer loads. Compile again.",
++  "starling.mods.native.now_build": "Now: Rust %s with %s, compiled %s.",
+   "starling.mods.native.hours_ago": "%s h ago",
+-  "starling.mods.native.now_apk": "Now: Starling %s from the APK, without native mods.",
+-  "starling.mods.native.now_libs": "Now: Starling %s from the APK, with native mods: %s.",
++  "starling.mods.native.now_apk": "Now: Rust %s from the APK, without native mods.",
++  "starling.mods.native.now_libs": "Now: Rust %s from the APK, with native mods: %s.",
+   "starling.mods.native.next_libs": "Next start: with native mods: %s.",
+   "starling.mods.native.use_github": "Gunakan GitHub (perlahan)",
+   "starling.mods.native.show_compile": "See the build",
+   "starling.mods.native.next_build": "Next start: with %s, compiled %s.",
+   "sunrise.mods.not_built_tip": "Installed, not built into this game: build the game with it in the launcher (Settings > Native mods), then play the instance that build is in.",
+-  "starling.mods.native.not_built_tip": "Installed, not in this game yet: Compile builds the game with it on Starling's build server."
++  "starling.mods.native.not_built_tip": "Installed, not in this game yet: Compile builds the game with it on Rust's build server."
+ }
+diff --git a/crates/starling-platform/assets/lang/pt_br.json b/crates/starling-platform/assets/lang/pt_br.json
+index 9f84b76f..34fbc4df 100644
+--- a/crates/starling-platform/assets/lang/pt_br.json
++++ b/crates/starling-platform/assets/lang/pt_br.json
+@@ -46,7 +46,7 @@
+   "starling.diagnostics.hardware": "GPU: %s (%s)",
+   "starling.diagnostics.last_error": "Último erro: %s",
+   "starling.perf.title": "Teste de desempenho (só nas versões de teste)",
+-  "starling.perf.about": "Toque em Começar e continue jogando normalmente: a cada 30 segundos o Starling troca o jeito de desenhar o mundo e, no fim, diz o que roda mais rápido no seu celular. Menus, pausa e tempo parado não contam.",
++  "starling.perf.about": "Toque em Começar e continue jogando normalmente: a cada 30 segundos o Rust troca o jeito de desenhar o mundo e, no fim, diz o que roda mais rápido no seu celular. Menus, pausa e tempo parado não contam.",
+   "starling.perf.draws": "Desenho do terreno: %s",
+   "starling.perf.sky": "Céu: %s",
+   "starling.perf.occlusion": "Oclusão: %s",
+@@ -75,7 +75,7 @@
+   "starling.perf.guided.stop": "Parar o teste de desempenho (%s/%s)",
+   "starling.perf.guided.use": "Usar o mais rápido: %s (%s fps)",
+   "starling.perf.guided.running": "Teste de desempenho %s/%s · continue jogando normalmente · faltam %s",
+-  "starling.perf.guided.intro": "Esta versão de teste vê o que roda mais rápido no seu celular: continue jogando normalmente por alguns minutos enquanto ela troca o jeito de desenhar o mundo a cada 30 segundos. Os resultados (GPU, configurações e FPS, nada pessoal) vão para os desenvolvedores do Starling. Dá para parar em Opções → Diagnóstico.",
++  "starling.perf.guided.intro": "Esta versão de teste vê o que roda mais rápido no seu celular: continue jogando normalmente por alguns minutos enquanto ela troca o jeito de desenhar o mundo a cada 30 segundos. Os resultados (GPU, configurações e FPS, nada pessoal) vão para os desenvolvedores do Rust. Dá para parar em Opções → Diagnóstico.",
+   "starling.perf.guided.done": "Teste de desempenho pronto: o mais rápido aqui é %s (%s fps, contra %s no Auto). Opções → Diagnóstico → Usar o mais rápido troca para ele.",
+   "starling.perf.guided.done_auto": "Teste de desempenho pronto: o Auto já é o mais rápido aqui (%s fps). Obrigado!",
+   "starling.perf.occlusion_on_short": "culling de oclusão",
+@@ -83,12 +83,12 @@
+   "starling.perf.faces_on_short": "faces escondidas puladas",
+   "starling.perf.faces_off_short": "faces escondidas desenhadas",
+   "starling.calibrate.title": "Calibrar desempenho",
+-  "starling.calibrate.about": "O Starling abre um mundo de teste por um ou dois minutos e testa cada jeito de desenhar que mostra exatamente a mesma imagem (como o terreno é desenhado, quando o céu é desenhado, culling). Depois fica com o mais rápido. Distância, resolução e sombras ficam como estão. Nada sai do seu celular.",
++  "starling.calibrate.about": "O Rust abre um mundo de teste por um ou dois minutos e testa cada jeito de desenhar que mostra exatamente a mesma imagem (como o terreno é desenhado, quando o céu é desenhado, culling). Depois fica com o mais rápido. Distância, resolução e sombras ficam como estão. Nada sai do seu celular.",
+   "starling.calibrate.later": "A calibração funciona depois que o jogo abrir.",
+   "starling.calibrate.start": "Calibrar agora",
+   "starling.calibrate.again": "Calibrar de novo",
+   "starling.calibrate.auto": "Voltar para o Auto",
+-  "starling.calibrate.never": "Ainda não calibrado: o Starling desenha do jeito que espera ser o mais rápido nesta GPU (Auto).",
++  "starling.calibrate.never": "Ainda não calibrado: o Rust desenha do jeito que espera ser o mais rápido nesta GPU (Auto).",
+   "starling.calibrate.done": "Calibrado em %s: o mais rápido aqui é %s (%s fps, contra %s fps no Auto). Já está em uso.",
+   "starling.calibrate.done_auto": "Calibrado em %s: o Auto já é o mais rápido aqui (%s fps).",
+   "starling.calibrate.stopped": "A calibração parou (%s). Nada mudou.",
+@@ -147,13 +147,13 @@
+   "A pack heats a phone up: a limit it can hold stays smoother than one it can't.": "Um pacote esquenta o celular: um limite que ele consegue manter fica mais fluido que um que não consegue.",
+   "Auto picks the pack's light settings for this device. Pack Default runs it as it comes.": "Auto escolhe as configurações leves do pacote para este aparelho. Padrão do pacote roda como ele vem.",
+   "Shortcut: %s": "Atalho: %s",
+-  "starling.mods.native.now_apk": "Agora: Starling %s do APK, sem mods nativos.",
+-  "starling.mods.native.now_libs": "Agora: Starling %s do APK, com mods nativos: %s.",
++  "starling.mods.native.now_apk": "Agora: Rust %s do APK, sem mods nativos.",
++  "starling.mods.native.now_libs": "Agora: Rust %s do APK, com mods nativos: %s.",
+   "starling.mods.native.next_libs": "Na próxima abertura: com mods nativos: %s.",
+-  "starling.mods.native.now_build": "Agora: Starling %s com %s, compilado %s.",
++  "starling.mods.native.now_build": "Agora: Rust %s com %s, compilado %s.",
+   "starling.mods.native.next_apk": "Na próxima abertura: sem mods nativos.",
+   "starling.mods.native.next_build": "Na próxima abertura: com %s, compilado %s.",
+-  "starling.mods.native.out_of_date": "A build com %s foi feita para uma instalação anterior do Starling, então não carrega mais. Compile de novo.",
++  "starling.mods.native.out_of_date": "A build com %s foi feita para uma instalação anterior do Rust, então não carrega mais. Compile de novo.",
+   "starling.mods.native.differs": "Os mods nativos ligados não são os dessa build: compile de novo para aplicar.",
+   "starling.mods.native.not_in_game": "Os mods nativos ligados ainda não estão no jogo: compile para jogar com eles.",
+   "starling.mods.native.compiling": "Compilando seus mods nativos...",
+@@ -169,7 +169,7 @@
+   "starling.mods.native.hours_ago": "há %s h",
+   "starling.mods.native.days_ago": "há %s dias",
+   "sunrise.mods.not_built_tip": "Instalado, mas não está neste jogo: compile o jogo com ele no launcher (Configurações > Mods nativos) e jogue a instância dessa build.",
+-  "starling.mods.native.not_built_tip": "Instalado, ainda não está no jogo: Compilar monta o jogo com ele no servidor de build do Starling.",
++  "starling.mods.native.not_built_tip": "Instalado, ainda não está no jogo: Compilar monta o jogo com ele no servidor de build do Rust.",
+   "starling.account.title": "Contas",
+   "starling.account.active": "Jogando como %s",
+   "starling.account.offline": "Offline",
+@@ -226,7 +226,7 @@
+   "starling.account.hide_password": "Esconder senha",
+   "starling.account.requesting_code": "Pedindo um código de login à Microsoft…",
+   "starling.account.restoring": "Restaurando o perfil escolhido…",
+-  "starling.account.waiting_browser": "Esperando você terminar no navegador. O Starling confere sozinho.",
++  "starling.account.waiting_browser": "Esperando você terminar no navegador. O Rust confere sozinho.",
+   "starling.account.signed_in": "Conectado como %s. Agora é só tocar em Pronto.",
+   "starling.account.progress.xbox": "Microsoft autorizou. Entrando no Xbox Live…",
+   "starling.account.progress.xbox_security": "Conferindo a autorização do Xbox Live…",
+@@ -234,7 +234,7 @@
+   "starling.account.progress.ownership": "Conferindo se a conta tem o Minecraft: Java Edition…",
+   "starling.account.progress.profile": "Carregando seu perfil do Minecraft…",
+   "starling.account.progress.saving": "Guardando seu login com segurança…",
+-  "starling.account.setup.intro": "Entre com Microsoft ou Ely.by, ou escolha um perfil offline. O Starling baixa os arquivos originais da Mojang e os prepara neste aparelho (cerca de 1,5 GB).",
++  "starling.account.setup.intro": "Entre com Microsoft ou Ely.by, ou escolha um perfil offline. O Rust baixa os arquivos originais da Mojang e os prepara neste aparelho (cerca de 1,5 GB).",
+   "starling.account.setup.microsoft": "Microsoft",
+   "starling.account.setup.ely_title": "Entrar no Ely.by",
+   "starling.account.setup.offline_title": "Jogar offline",
+@@ -242,7 +242,7 @@
+   "starling.account.setup.preparing": "Login feito. Preparando os arquivos do jogo…",
+   "sunrise.pages.gpu_drivers": "Drivers de GPU",
+   "sunrise.pages.gpu_drivers.tooltip": "Um driver Vulkan personalizado para a GPU deste celular, no lugar do do sistema: Turnip, PanVK, RADV e outros. Aplica na próxima inicialização.",
+-  "sunrise.pages.gpu_drivers.warning": "Drivers personalizados são código nativo e rodam com todas as permissões do Starling: só instale drivers de fontes em que você confia.",
++  "sunrise.pages.gpu_drivers.warning": "Drivers personalizados são código nativo e rodam com todas as permissões do Rust: só instale drivers de fontes em que você confia.",
+   "sunrise.pages.gpu_drivers.system": "Padrão do sistema",
+   "sunrise.pages.gpu_drivers.import": "Importar...",
+   "sunrise.pages.gpu_drivers.delete": "Excluir",
+diff --git a/crates/starling-platform/assets/lang/ru_ru.json b/crates/starling-platform/assets/lang/ru_ru.json
+index c971ba4b..7eb9848d 100644
+--- a/crates/starling-platform/assets/lang/ru_ru.json
++++ b/crates/starling-platform/assets/lang/ru_ru.json
+@@ -86,7 +86,7 @@
+   "starling.account.hide_password": "Скрыть пароль",
+   "starling.account.requesting_code": "Получаем код входа Microsoft…",
+   "starling.account.restoring": "Восстанавливаем выбранный профиль…",
+-  "starling.account.waiting_browser": "Ждём завершения входа в браузере. Starling проверяет результат автоматически.",
++  "starling.account.waiting_browser": "Ждём завершения входа в браузере. Rust проверяет результат автоматически.",
+   "starling.account.signed_in": "Вход выполнен: %s. Теперь можно нажать «Готово».",
+   "starling.account.progress.xbox": "Microsoft подтвердил вход. Подключаем Xbox Live…",
+   "starling.account.progress.xbox_security": "Проверяем авторизацию Xbox Live…",
+@@ -94,7 +94,7 @@
+   "starling.account.progress.ownership": "Проверяем наличие Minecraft: Java Edition…",
+   "starling.account.progress.profile": "Загружаем профиль Minecraft…",
+   "starling.account.progress.saving": "Сохраняем данные входа…",
+-  "starling.account.setup.intro": "Войдите через Microsoft или Ely.by либо выберите офлайн-профиль. Starling загрузит оригинальные файлы Mojang и подготовит их на устройстве (около 1,5 ГБ).",
++  "starling.account.setup.intro": "Войдите через Microsoft или Ely.by либо выберите офлайн-профиль. Rust загрузит оригинальные файлы Mojang и подготовит их на устройстве (около 1,5 ГБ).",
+   "starling.account.setup.microsoft": "Microsoft",
+   "starling.account.setup.ely_title": "Вход в Ely.by",
+   "starling.account.setup.offline_title": "Играть офлайн",
+@@ -144,11 +144,11 @@
+   "starling.mods.native.not_compiled": "Не собран",
+   "starling.mods.details": "Подробнее о модах...",
+   "starling.mods.native.compile": "Собрать",
+-  "starling.mods.native.now_build": "Сейчас: Starling %s с %s, собран %s.",
++  "starling.mods.native.now_build": "Сейчас: Rust %s с %s, собран %s.",
+   "starling.mods.native.hours_ago": "%s ч назад",
+   "starling.mods.native.differs": "Включённые нативные моды не совпадают с этой сборкой: соберите заново, чтобы применить.",
+-  "starling.mods.native.now_apk": "Сейчас: Starling %s из APK, без нативных модов.",
+-  "starling.mods.native.now_libs": "Сейчас: Starling %s из APK, с нативными модами: %s.",
++  "starling.mods.native.now_apk": "Сейчас: Rust %s из APK, без нативных модов.",
++  "starling.mods.native.now_libs": "Сейчас: Rust %s из APK, с нативными модами: %s.",
+   "starling.mods.native.next_libs": "При следующем запуске: с нативными модами: %s.",
+   "starling.mods.native.use_github": "Через GitHub (медленнее)",
+   "starling.mods.native.next_apk": "При следующем запуске: без нативных модов.",
+@@ -160,8 +160,8 @@
+   "sunrise.mods.not_built_tip": "Установлен, но не встроен в эту игру: соберите игру с ним в лаунчере (Настройки > Нативные моды) и играйте в экземпляр с этой сборкой.",
+   "starling.mods.native.restart": "Перезапустить",
+   "starling.mods.native.build_server": "Сервер сборки...",
+-  "starling.mods.native.out_of_date": "Сборка с %s сделана для прошлой установки Starling и больше не загружается. Соберите заново.",
+-  "starling.mods.native.not_built_tip": "Установлен, но ещё не в игре: «Собрать» соберёт игру с ним на сервере сборки Starling.",
++  "starling.mods.native.out_of_date": "Сборка с %s сделана для прошлой установки Rust и больше не загружается. Соберите заново.",
++  "starling.mods.native.not_built_tip": "Установлен, но ещё не в игре: «Собрать» соберёт игру с ним на сервере сборки Rust.",
+   "Screen orientation, aspect ratio, camera cutout and safe zones.": "Ориентация экрана, соотношение сторон, вырез камеры и безопасные зоны.",
+   "Choose whether the game window includes the area around the camera cutout.": "Настройте, входит ли область выреза камеры в окно игры.",
+   "Choose which screen orientations the game may use.": "В каких ориентациях может работать игра.",
 diff --git a/crates/sunrise-client-gameplay/src/game/blocks/sculk.rs b/crates/sunrise-client-gameplay/src/game/blocks/sculk.rs
 index 8f98755e..f51cacd7 100644
 --- a/crates/sunrise-client-gameplay/src/game/blocks/sculk.rs
@@ -390,6 +653,53 @@ index 404a96e7..ba279cc1 100644
              crate::diagnostics::heartbeat("suspended", || serde_json::json!({}));
              crate::diagnostics::request_flush();
          }
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/files_offer.rs b/crates/sunrise-client-gameplay/src/game/starling/files_offer.rs
+index fa081974..843b95c5 100644
+--- a/crates/sunrise-client-gameplay/src/game/starling/files_offer.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/files_offer.rs
+@@ -57,7 +57,7 @@ pub(super) struct FilesOffer {
+ pub(super) fn restart_moving_files() {
+     crate::android::restart_app_saying(&sunrise_client::lang::get_or(
+         "starling.restart.files",
+-        "Moving your files into the Starling folder…",
++        "Moving your files into the Rust folder…",
+     ));
+ }
+ 
+@@ -71,7 +71,7 @@ pub(super) fn texts(stage: Stage) -> [&'static str; 4] {
+     match stage {
+         Stage::Ask => [
+             "Keep your files where you can reach them",
+-            "Starling can keep your worlds, packs, mods and screenshots in a Starling folder on \
++            "Rust can keep your worlds, packs, mods and screenshots in a Rust folder on \
+              your phone's storage, which any file manager (and a computer over USB) opens. \
+              Android will ask you to allow access to files for that.",
+             "Set up",
+@@ -79,13 +79,13 @@ pub(super) fn texts(stage: Stage) -> [&'static str; 4] {
+         ],
+         Stage::Waiting => [
+             "Allow access to files",
+-            "Turn on the switch for Starling in the screen that opened, then come back here.",
++            "Turn on the switch for Rust in the screen that opened, then come back here.",
+             "Open it again",
+             "Not now",
+         ],
+         Stage::Restart => [
+             "All set",
+-            "Restart Starling to move your worlds, packs and settings into the Starling folder. \
++            "Restart Rust to move your worlds, packs and settings into the Rust folder. \
+              It copies them first: nothing is lost.",
+             "Restart now",
+             "Later",
+@@ -98,7 +98,7 @@ fn card_texts(card: Card) -> [&'static str; 4] {
+         Card::Folder(stage) => texts(stage),
+         Card::Sunrise(false) => [
+             "Coming from Horizon Android?",
+-            "Horizon Android is part of Starling now: bring your worlds and resource packs over. \
++            "Horizon Android is part of Rust now: bring your worlds and resource packs over. \
+              Close Horizon Android first, then, in the folder that opens, tap Use this folder and \
+              Allow. They are copied: Horizon Android keeps its own.",
+             "Bring them over",
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 index 9101805a..09b3ed84 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
@@ -2477,7 +2787,7 @@ index 4b396a08..19adc0e1 100644
          if let Some(project) = &card.removing {
              draw_confirm(&mut ui, &project.title, &mut drawn);
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs b/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
-index 66538118..2e4e7c88 100644
+index 66538118..87b1b81d 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
 @@ -69,10 +69,24 @@ const ID: &str = "starling-native-builds";
@@ -2591,6 +2901,15 @@ index 66538118..2e4e7c88 100644
      /// The activity's dialog that chooses another build server.
      Server,
  }
+@@ -428,7 +479,7 @@ fn download(build: &Build, version: &str, shared: &Mutex<Shared>) -> Result<Stri
+         ));
+     }
+     if about["version"].as_str() != Some(version) {
+-        return Err(format!("That build is not for Starling {version}."));
++        return Err(format!("That build is not for Rust {version}."));
+     }
+     let want = about["sha256"].as_str().unwrap_or_default().to_owned();
+     if want.len() != 64 {
 @@ -587,8 +638,11 @@ fn fetch_library(
                  if done > size {
                      return Err("The build server sent more than it said.".into());
@@ -2638,16 +2957,61 @@ index 66538118..2e4e7c88 100644
      option_env!("SUNRISE_ANDROID_BUILD_COMMIT")
          .or(option_env!("SUNRISE_GAME_BUILD_ID"))
          .filter(|commit| commit.len() == 40)
+@@ -755,7 +821,7 @@ fn compile_from_store(
+     };
+     let Some(own) = own_build() else {
+         return Ok(FromStore::NotHere(
+-            "This Starling doesn't say its build, so the mod store can't serve it.".into(),
++            "This Rust build doesn't report its ID, so the mod store can't serve it.".into(),
+         ));
+     };
+     let StoreWanted { mods: wanted, old } = store_wanted()?;
+@@ -764,7 +830,7 @@ fn compile_from_store(
+     // and no game made of libraries, and the store's mods failed with it (2026-11-20).
+     if wanted.is_empty() && !old.is_empty() {
+         return Ok(FromStore::NotHere(format!(
+-            "{} {} Starling's old native mod format, which no longer compiles: install the \
++            "{} {} Rust's old native mod format, which no longer compiles: install the \
+              Sunrise version from the catalog.",
+             old.join(", "),
+             if old.len() == 1 { "is in" } else { "are in" }
 @@ -781,7 +847,8 @@ fn compile_from_store(
          );
      }
      let abi = releases::process_abi();
 -    say("Looking for your mods in the store...".into());
 +    let _ = &say;
-+    set_phase(shared, 0, 0.14, "Checking Starling's mod store...", false);
++    set_phase(shared, 0, 0.14, "Checking Rust's mod store...", false);
      let repo = store::STORE_REPO;
      let Some(text) = github_text(
          agent,
+@@ -819,7 +886,7 @@ fn compile_from_store(
+     let (build, mut libraries) = if list.is_empty() {
+         let Some(build) = own_row.clone() else {
+             return Ok(FromStore::NotHere(format!(
+-                "The mod store has no libraries for this Starling ({}, {abi}) yet. Try again in \
++                "The mod store has no libraries for this Rust build ({}, {abi}) yet. Try again in \
+                  a while.",
+                 &own[..own.len().min(10)]
+             )));
+@@ -854,7 +921,7 @@ fn compile_from_store(
+                 store::Plan::Fails { id, error } => {
+                     let why = if error.contains(WHOLE_GAME) {
+                         log::warn!("Sunrise: {id} needs the whole-game Compile: {error}");
+-                        "it can't be compiled on this Starling yet (it needs the whole-game Compile)"
++                        "it can't be compiled on this Rust build yet (it needs the whole-game Compile)"
+                         .to_owned()
+                     } else {
+                         error
+@@ -870,7 +937,7 @@ fn compile_from_store(
+                 }
+                 store::Plan::NoBuild => {
+                     return Ok(FromStore::NotHere(format!(
+-                        "The mod store has no libraries for this Starling ({}, {abi}) yet. Try again \
++                        "The mod store has no libraries for this Rust build ({}, {abi}) yet. Try again \
+                      in a while.",
+                         &own[..own.len().min(10)]
+                     )));
 @@ -893,22 +960,55 @@ fn compile_from_store(
      let cache = dir().join(STORE_LIBS);
      std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
@@ -2961,7 +3325,7 @@ index 66538118..2e4e7c88 100644
 -    // The machine that builds sleeps until it is asked: the gateway says so while it wakes.
 +    if own_service {
 +        return Err(
-+            "Starling's public server only compiles Starling v0.9.1 mods for the arm64-v8a \
++            "Rust's public server only compiles Rust v0.9.1 mods for the arm64-v8a \
 +             dynamic runtime. Use an arm64-v8a build or set a custom server with Build server..."
 +                .into(),
 +        );
@@ -3188,7 +3552,7 @@ index 66538118..2e4e7c88 100644
 +                primary = Some(("Restart now".into(), Act::Restart));
                  danger = came_from(name).map(|host| {
 -                    format!("This build came from {host}, not from Starling's server.")
-+                    format!("This build came from {host}, not from Starling's official server.")
++                    format!("This build came from {host}, not from Rust's official server.")
                  });
 -                let mut body = "It plays from the next start. If it closes before it shows, \
 -                                Starling starts without it the time after."
@@ -3198,7 +3562,7 @@ index 66538118..2e4e7c88 100644
 +                        .to_owned()
 +                } else if name == NATIVE_LIBS && stock_dual {
 +                    "Your native mods are staged and will load on the next start using \
-+                     Starling v0.9.1's compatible runtime. Turn them off in Mods to switch \
++                     Rust v0.9.1's compatible runtime. Turn them off in Mods to switch \
 +                     back to Volt UI."
 +                        .to_owned()
 +                } else {
@@ -3298,7 +3662,7 @@ index 66538118..2e4e7c88 100644
 -                        "{host} is not Starling's server. The game it sends back runs with full \
 -                         access, including your worlds and your signed-in account. We take no \
 -                         responsibility for it."
-+                        "{host} is not Starling's server. Its build runs with full access to your \
++                        "{host} is not Rust's server. Its build runs with full access to your \
 +                         worlds and account. Only use a server you trust."
                      )
                  });
@@ -3323,7 +3687,7 @@ index 66538118..2e4e7c88 100644
 +                body = if stock_dual {
 +                    "A native mod runs with full game access on this device. Only compile mods \
 +                     you trust. Volt downloads prebuilt libraries or builds them on the server, \
-+                     then restarts in Starling v0.9.1's compatible runtime while mods are on."
++                     then restarts in Rust v0.9.1's compatible runtime while mods are on."
 +                        .to_owned()
 +                } else if custom_host.is_none() && loads_store_builds() {
 +                    "A native mod runs with full game access on this device. Only compile mods \
@@ -4623,6 +4987,95 @@ index deddcc07..187257e4 100644
      /// A touch control held or let go.
      pub(in crate::game) fn touch_hold(&mut self, button: Button, down: bool) {
          self.touch.set(button, down);
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/setup/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/setup/mod.rs
+index a882536d..59ed997a 100644
+--- a/crates/sunrise-client-gameplay/src/game/starling/setup/mod.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/setup/mod.rs
+@@ -412,7 +412,7 @@ fn texts(step: &Step) -> (&'static str, String, Option<String>) {
+         #[cfg(target_os = "android")]
+         Step::Sunrise(false) => (
+             "Coming from Horizon Android?",
+-            "Horizon Android is part of Starling now: bring your worlds and resource packs over. \
++            "Horizon Android is part of Rust now: bring your worlds and resource packs over. \
+              Close Horizon Android first, then, in the folder that opens, tap Use this folder and \
+              Allow."
+                 .into(),
+@@ -426,7 +426,7 @@ fn texts(step: &Step) -> (&'static str, String, Option<String>) {
+                 .into(),
+             None,
+         ),
+-        Step::Start => ("Set up Starling", tr("setup.intro"), None),
++        Step::Start => ("Set up Rust", tr("setup.intro"), None),
+         Step::Offline => (
+             "Are you sure?",
+             "You will not be able to play on most servers! We highly recommend signing in with \
+@@ -434,8 +434,8 @@ fn texts(step: &Step) -> (&'static str, String, Option<String>) {
+                 .into(),
+             None,
+         ),
+-        Step::Talking(message) => ("Set up Starling", message.clone(), None),
+-        Step::AccountForm => ("Set up Starling", String::new(), None),
++        Step::Talking(message) => ("Set up Rust", message.clone(), None),
++        Step::AccountForm => ("Set up Rust", String::new(), None),
+         Step::Code { link, .. } => (
+             "Sign in with Microsoft",
+             format!("On {link}, enter this code:"),
+@@ -491,18 +491,18 @@ fn texts(step: &Step) -> (&'static str, String, Option<String>) {
+         Step::Unpacking => ("Preparing the game", "Unpacking Java.".into(), None),
+         Step::Preparing(line) => (
+             "Preparing the game",
+-            "This takes a few minutes. Keep Starling open.".into(),
++            "This takes a few minutes. Keep Rust open.".into(),
+             Some(line.clone()),
+         ),
+         #[cfg(target_os = "android")]
+         Step::StartupScreen { error, .. } => (
+-            "Starling is ready",
+-            "Open the launcher or go straight to the game. Starling remembers your choice. Change it anytime in Settings > Launcher."
++            "Rust is ready",
++            "Open the launcher or go straight to the game. Rust remembers your choice. Change it anytime in Settings > Launcher."
+                 .into(),
+             error.clone(),
+         ),
+         Step::Done => (
+-            "Starting Starling",
++            "Starting Rust",
+             "The game files are ready.".into(),
+             None,
+         ),
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/update_offer.rs b/crates/sunrise-client-gameplay/src/game/starling/update_offer.rs
+index 8eb0c509..40f8753c 100644
+--- a/crates/sunrise-client-gameplay/src/game/starling/update_offer.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/update_offer.rs
+@@ -261,23 +261,23 @@ impl crate::game::ClientGame<'_> {
+         let version = &release.version;
+         let (title, body, buttons): (String, String, &[&str]) = match &stage {
+             Stage::Ask => (
+-                format!("Starling {version} is out"),
++                format!("Rust {version} is out"),
+                 format!(
+-                    "Update now? Starling downloads it ({} MB) and Android installs it over this \
++                    "Update now? Rust downloads it ({} MB) and Android installs it over this \
+                      one: your worlds and settings stay.",
+                     mb(release.size)
+                 ),
+                 &["Update", "Tomorrow", "No"],
+             ),
+             Stage::Downloading => (
+-                format!("Downloading Starling {version}"),
++                format!("Downloading Rust {version}"),
+                 format!("{} of {} MB", mb(done), mb(total)),
+                 &["Cancel"],
+             ),
+             Stage::Installing => (
+-                format!("Install Starling {version}"),
++                format!("Install Rust {version}"),
+                 "Android asks to install the update (the first time, to allow installs from \
+-                 Starling). Once it is in, open Starling again."
++                 Rust). Once it is in, open Rust again."
+                     .into(),
+                 &["Install", "Later"],
+             ),
 diff --git a/crates/sunrise-client-gameplay/src/game/world/saving_client/starling.rs b/crates/sunrise-client-gameplay/src/game/world/saving_client/starling.rs
 index 7a392bc5..95b06f4a 100644
 --- a/crates/sunrise-client-gameplay/src/game/world/saving_client/starling.rs
@@ -6243,6 +6696,28 @@ index 31ce55b3..bb12031a 100644
              info,
              suspended: waits_for_window || !drawable_size(size.width, size.height, max_side),
              detached: waits_for_window,
+diff --git a/crates/sunrise-client-render/src/gpu_drivers.rs b/crates/sunrise-client-render/src/gpu_drivers.rs
+index 95b315d2..b46f0a6f 100644
+--- a/crates/sunrise-client-render/src/gpu_drivers.rs
++++ b/crates/sunrise-client-render/src/gpu_drivers.rs
+@@ -208,7 +208,7 @@ fn note_start_in(dest: &Path) -> bool {
+         let _ = std::fs::write(
+             dest.join(NOTICE),
+             format!(
+-                "The {} driver closed {} times before it showed, so Starling started with the system driver.",
++                "The {} driver closed {} times before it showed, so Rust started with the system driver.",
+                 driver.label(),
+                 TRIES,
+             ),
+@@ -249,7 +249,7 @@ pub fn install_from_zip(path: &Path, title: &str) -> Result<Driver, String> {
+     // The hook libraries ship in the arm64-v8a APK only: anywhere else a driver could
+     // never load, so say so instead of installing files the game would ignore.
+     if !(cfg!(target_os = "android") && cfg!(target_arch = "aarch64")) {
+-        return Err("custom GPU drivers need Starling on an ARM64 phone".to_owned());
++        return Err("custom GPU drivers need Rust on an ARM64 phone".to_owned());
+     }
+     install_into(path, title, &dir())
+ }
 diff --git a/crates/sunrise-client-render/src/graphics.rs b/crates/sunrise-client-render/src/graphics.rs
 index fc4a627c..a452be0a 100644
 --- a/crates/sunrise-client-render/src/graphics.rs
@@ -6520,6 +6995,19 @@ index a7fa05f5..5148ae9b 100644
      batch.text_styled(atlas, &sunrise, x + 10.0, y, style::WHITE, true);
      let title = Text::literal(title);
      batch.text_styled(atlas, &title, x, y + 10.0, style::muted(), true);
+diff --git a/crates/sunrise-client-render/src/shader_ui.rs b/crates/sunrise-client-render/src/shader_ui.rs
+index f1267cd3..c9f8103b 100644
+--- a/crates/sunrise-client-render/src/shader_ui.rs
++++ b/crates/sunrise-client-render/src/shader_ui.rs
+@@ -409,7 +409,7 @@ fn description(item: Item, s: &Settings, screens: &[PackScreen]) -> String {
+             lang::get("Put shader pack .zip files or folders in it."),
+             crate::options_ui::shader_folder_note()
+         ),
+-        Item::Catalog => lang::get("Shader packs to download, from Starling's catalog."),
++        Item::Catalog => lang::get("Shader packs to download, from Rust's catalog."),
+         Item::Reset => lang::get("Puts every option of this pack back to its default."),
+         Item::Resolution => {
+             lang::get("Packs cost by the pixel: fewer run faster, and the world looks softer.")
 diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
 index 6fa4c016..7927010e 100644
 --- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
@@ -6616,7 +7104,7 @@ index 6fa4c016..7927010e 100644
 +  "Catalog": "Browse"
  }
 diff --git a/crates/sunrise-client/src/android.rs b/crates/sunrise-client/src/android.rs
-index 0a5c6660..e1a2b1d2 100644
+index 0a5c6660..d5c75777 100644
 --- a/crates/sunrise-client/src/android.rs
 +++ b/crates/sunrise-client/src/android.rs
 @@ -78,6 +78,18 @@ pub unsafe fn on_create(
@@ -6638,6 +7126,15 @@ index 0a5c6660..e1a2b1d2 100644
              // SAFETY: see above.
              let entry = unsafe { std::mem::transmute::<*mut std::ffi::c_void, OnCreate>(entry) };
              return unsafe { entry(activity, saved, saved_size) };
+@@ -583,7 +595,7 @@ pub fn hide_keyboard() {
+ pub fn restart_app() {
+     restart_app_saying(&sunrise_client::lang::get_or(
+         "starling.restart.again",
+-        "Starting Starling again…",
++        "Starting Rust again…",
+     ));
+ }
+ 
 @@ -674,20 +686,64 @@ pub fn install_update(name: &str) -> bool {
  /// last, so a copy cut short is redone next time. GameFolder.java shows these of the app's own
  /// files, from the same list (tests/test_android_game_folder.py), and the logs.
@@ -7030,7 +7527,7 @@ index 0a5c6660..e1a2b1d2 100644
 +    }
 +}
 diff --git a/crates/sunrise-client/src/android_control_theme.rs b/crates/sunrise-client/src/android_control_theme.rs
-index 73320fb2..82bfdf3e 100644
+index 73320fb2..6a03527e 100644
 --- a/crates/sunrise-client/src/android_control_theme.rs
 +++ b/crates/sunrise-client/src/android_control_theme.rs
 @@ -134,6 +134,15 @@ pub enum Icon {
@@ -7239,12 +7736,21 @@ index 73320fb2..82bfdf3e 100644
  
      /// Draw a single line of text elided to fit within `max_w` dp, inside a `(size * 1.45).round()`
      /// tall line box whose top is `y`; returns the rendered advance in dp.
+@@ -1878,7 +2056,7 @@ impl<'a> Ui<'a> {
+                 cx,
+                 title_y,
+                 color::with_alpha(theme.text_primary, title_t),
+-                "STARLING",
++                "RUST",
+             );
+             let sub_y = title_y + 32.0;
+             self.text_centered(
 @@ -2001,7 +2179,7 @@ fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
          accent,
      );
  
 -    ui.text_centered(Face::SemiBold, size, cx, top, BOOT_TEXT, "Starling");
-+    ui.text_centered(Face::SemiBold, size, cx, top, BOOT_TEXT, if cfg!(target_os = "android") { "Volt" } else { "Starling" });
++    ui.text_centered(Face::SemiBold, size, cx, top, BOOT_TEXT, if cfg!(target_os = "android") { "Volt" } else { "Rust" });
      let sub_y = top + size * 1.45 + small * 0.6;
      ui.text_centered(
          Face::Mono,
@@ -9506,6 +10012,36 @@ index 915a0716..ccd16837 100644
  // Starling: the Android hooks, Horizon Android 0.7.8's launcher, the diagnostics ZIP and the
  // performance lab, here below the game (sunrise-client-gameplay), which calls them. The start of
  // the process (`android_main`) stays in sunrise-client, above the game.
+diff --git a/crates/sunrise-client/src/import.rs b/crates/sunrise-client/src/import.rs
+index b92080d1..da4bc407 100644
+--- a/crates/sunrise-client/src/import.rs
++++ b/crates/sunrise-client/src/import.rs
+@@ -302,7 +302,7 @@ const HORIZON_RESOURCES: &str = "horizon-resources.json";
+ /// What the player reads once [`install_resources`] took a zip: `older` when an older preparer made them.
+ fn resources_message(older: bool) -> String {
+     if older {
+-        "Minecraft resources from an older Starling imported: the game prepares them again at its \
++        "Minecraft resources from an older Rust version imported: the game prepares them again at its \
+          next start, taking their sounds and languages instead of downloading them"
+             .to_owned()
+     } else {
+@@ -817,14 +817,14 @@ mod tests {
+         assert_eq!(classify(&zip).0, Kind::Resources);
+         let done = install(&zip, "game-files.zip", &places).unwrap();
+         assert_eq!(done.kind, Kind::Resources);
+-        assert!(done.message.contains("older Starling"));
++        assert!(done.message.contains("older Rust version"));
+         assert!(places.resources.join("sunrise-resources.json").is_file());
+         assert!(!places.resources.join(HORIZON_RESOURCES).exists());
+         assert!(places.game.join("resourcepacks").read_dir().is_err());
+         // The launcher's import takes the same zip as the game's files too.
+         let resources = dir.join("launcher-resources");
+         let message = install_resources_zip(&zip, &resources).unwrap().unwrap();
+-        assert!(message.contains("older Starling"));
++        assert!(message.contains("older Rust version"));
+         assert!(resources.join("assets/minecraft/sounds.json").is_file());
+     }
+ 
 diff --git a/crates/sunrise-client/src/mobs/render.rs b/crates/sunrise-client/src/mobs/render.rs
 index df86a860..09d2b06b 100644
 --- a/crates/sunrise-client/src/mobs/render.rs
@@ -9628,6 +10164,41 @@ index df86a860..09d2b06b 100644
  }
  /// `Deadmau5EarsLayer.submit` with `PlayerEarsModel`: the player model's
  /// head carrying two 6x6x1 ears (the model's other cubes are cleared),
+diff --git a/crates/sunrise-client/src/preparer.rs b/crates/sunrise-client/src/preparer.rs
+index 185edbb6..93837ade 100644
+--- a/crates/sunrise-client/src/preparer.rs
++++ b/crates/sunrise-client/src/preparer.rs
+@@ -129,7 +129,7 @@ fn run(resources: &Path, started: Instant) -> Result<(), String> {
+         .ok_or("No Java runtime is available for this architecture.")?;
+     let server_jar = crate::accounts::server_jar()
+         .ok_or("The game files are not all there: download them again.")?;
+-    let library = crate::platform::library_dir().ok_or("Starling cannot find its own files.")?;
++    let library = crate::platform::library_dir().ok_or("Rust cannot find its own files.")?;
+     let home = home();
+     let kit = home.join("kit");
+     unpack_kit(&kit)?;
+@@ -369,7 +369,7 @@ fn crc32(bytes: &[u8]) -> u32 {
+ /// The kit the app carries, over `dir` (its sources replaced, sunrise-prepare's work kept).
+ fn unpack_kit(dir: &Path) -> Result<(), String> {
+     let bytes = crate::platform::asset("prepare-kit.zip")
+-        .ok_or("Starling's preparer is missing from the app: install it again.")?;
++        .ok_or("Rust's preparer is missing from the app: install it again.")?;
+     install::reset_kit_sources(dir)?;
+     unpack(&bytes, dir)
+ }
+diff --git a/crates/sunrise-client/src/starling_store.rs b/crates/sunrise-client/src/starling_store.rs
+index 7911df64..615be67b 100644
+--- a/crates/sunrise-client/src/starling_store.rs
++++ b/crates/sunrise-client/src/starling_store.rs
+@@ -155,7 +155,7 @@ pub fn builds(text: &str) -> Result<Vec<Build>, String> {
+     let file: File = serde_json::from_str(text).map_err(|e| format!("{BUILDS}: {e}"))?;
+     if file.schema != 1 {
+         return Err(format!(
+-            "{BUILDS}: schema {} is newer than this Starling",
++            "{BUILDS}: schema {} is newer than this Rust build",
+             file.schema
+         ));
+     }
 diff --git a/crates/sunrise-client/src/title/preset_buttons.rs b/crates/sunrise-client/src/title/preset_buttons.rs
 index e194333c..ee3f0cc8 100644
 --- a/crates/sunrise-client/src/title/preset_buttons.rs
