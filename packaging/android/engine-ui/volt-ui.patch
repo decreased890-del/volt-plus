@@ -6801,7 +6801,7 @@ index 73320fb2..82bfdf3e 100644
      }
      let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
 diff --git a/crates/sunrise-client/src/android_control_ui.rs b/crates/sunrise-client/src/android_control_ui.rs
-index 2d7d8d71..f8b38590 100644
+index 2d7d8d71..11718b61 100644
 --- a/crates/sunrise-client/src/android_control_ui.rs
 +++ b/crates/sunrise-client/src/android_control_ui.rs
 @@ -101,6 +101,39 @@ pub struct TouchUi {
@@ -6891,7 +6891,7 @@ index 2d7d8d71..f8b38590 100644
 -fn hub_launcher_button(dx: f32, dy: f32, dw: f32) -> Option<[f32; 4]> {
 -    let r = [dx + dw - 272.0, dy + 10.0, 76.0, 28.0];
 +const HUB_TITLE_END: f32 = 186.0;
-+#[cfg(test)]
++
 +const VOLT_MARK_SIZE: u32 = 128;
 +const VOLT_MARK_RGBA: &[u8] = include_bytes!("../assets/volt/volt-mark.rgba");
 +
