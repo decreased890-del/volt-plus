@@ -142,11 +142,14 @@ jobs:
       - name: Test the current branch source
         if: inputs.source_version != 'v1.1.4'
         run: |
-          python3 -m unittest discover -s tests -p 'test_android_release_audit.py'
-          python3 -m unittest discover -s tests -p 'test_volt_engine_ui.py'
-          python3 -m unittest discover -s tests -p 'test_volt_followup.py'
-          python3 -m unittest discover -s tests -p 'test_volt_control_runtime.py'
-          python3 -m unittest discover -s tests -p 'test_android_rust_bundle.py'
+          set -eo pipefail
+          {
+            python3 -m unittest discover -s tests -p 'test_android_release_audit.py'
+            python3 -m unittest discover -s tests -p 'test_volt_engine_ui.py'
+            python3 -m unittest discover -s tests -p 'test_volt_followup.py'
+            python3 -m unittest discover -s tests -p 'test_volt_control_runtime.py'
+            python3 -m unittest discover -s tests -p 'test_android_rust_bundle.py'
+          } 2>&1 | tee "$RUNNER_TEMP/volt-debug-build.log"
       - name: Prepare private engine inputs from official downloads
         run: |
           set -o pipefail
@@ -172,7 +175,7 @@ jobs:
           log = Path(os.environ['RUNNER_TEMP']) / 'volt-debug-build.log'
           if log.is_file():
               lines = log.read_text(errors='replace').splitlines()
-              hits = [i for i, l in enumerate(lines) if 'error[' in l or l.lstrip().startswith('error:') or 'FAILURE:' in l or '.java:' in l or 'Debug APK failed' in l or 'Traceback (most recent call last)' in l]
+              hits = [i for i, l in enumerate(lines) if 'error[' in l or l.lstrip().startswith('error:') or 'FAILURE:' in l or 'FAIL:' in l or 'ERROR:' in l or 'FAILED' in l or 'CalledProcessError' in l or 'AssertionError' in l or 'ValueError' in l or '.java:' in l or 'Debug APK failed' in l or 'Traceback (most recent call last)' in l]
               if not hits:
                   hits = [max(0, len(lines) - 10)]
               for idx in hits[:40]:
