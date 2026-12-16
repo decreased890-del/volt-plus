@@ -310,7 +310,7 @@ index 404a96e7..ba279cc1 100644
              crate::diagnostics::request_flush();
          }
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
-index 9101805a..5c09143b 100644
+index 9101805a..3ae01558 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 @@ -15,6 +15,15 @@ use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
@@ -1041,9 +1041,9 @@ index 9101805a..5c09143b 100644
          self.client.mobile.ui.clear_modifiers();
          if cancelled && matches!(self.client.screen, Screen::Inventory | Screen::Creative) {
              self.client.inv_clicks = Default::default();
-@@ -2731,6 +3225,247 @@ mod menu_button_drag_tests {
-             });
-         });
+@@ -2586,6 +3080,247 @@ impl crate::game::ClientGame<'_> {
+             _ => false,
+         })
      }
 +
 +    fn build_volt_mods_snapshot(&self) -> sunrise_client::volt_mods::HudSnapshot {
@@ -1288,7 +1288,7 @@ index 9101805a..5c09143b 100644
 +    }
  }
  
- /// Logs the hub's layout inputs where it is drawn (`side` "draw") and where a touch is tested
+ #[cfg(test)]
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs b/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
 index 4b396a08..19adc0e1 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
