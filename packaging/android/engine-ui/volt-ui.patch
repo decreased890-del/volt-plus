@@ -3496,7 +3496,7 @@ index cd2fb18..1688abe 100644
          if self.client.title.0.is_some() {
              self.client.saved_for_exit = true;
 diff --git a/crates/sunrise-client-render/src/android_controls.rs b/crates/sunrise-client-render/src/android_controls.rs
-index c5b4da8..59f1e21 100644
+index c5b4da8..b48c533 100644
 --- a/crates/sunrise-client-render/src/android_controls.rs
 +++ b/crates/sunrise-client-render/src/android_controls.rs
 @@ -205,7 +205,9 @@ pub struct TouchControls {
@@ -3535,7 +3535,87 @@ index c5b4da8..59f1e21 100644
          if c == Control::Shield && !self.shield_available && self.editor.is_none() {
              return false;
          }
-@@ -1085,6 +1091,69 @@ impl TouchControls {
+@@ -910,7 +916,78 @@ impl TouchControls {
+     }
+     /// Coordinates are fractions of the drawable surface. Returns a look delta.
+     pub fn update(&mut self, id: u64, point: [f32; 2], started: bool, ended: bool) -> [f32; 2] {
+-        if self.custom_update(id, point, started, ended) {
++        // Cross-boundary sliding between custom and built-in swipeable buttons (never hijacks Move).
++        let skip_custom = if !started && !ended {
++            if self.custom_fingers.contains_key(&id) {
++                if self.custom_at(point).is_none()
++                    && let Some(old) = self.imported_pressed_buttons.get(&id).copied()
++                    && self.custom_placement(old).swipeable
++                    && !self.settings.custom_buttons[old].active_tokens().iter().any(|t| {
++                        matches!(
++                            t.as_str(),
++                            "action:key.sneak" | "key.keyboard.left.shift" | "key.keyboard.right.shift"
++                        )
++                    })
++                    && let Some(next_builtin) = self.control_at(point)
++                    && next_builtin != Control::Move
++                    && self.placement(next_builtin).swipeable
++                {
++                    let new_role = if next_builtin == Control::Shield {
++                        self.pending.triggers[0] = 1.0;
++                        Some(Role::Shield)
++                    } else if let Some(nb) = Self::button(next_builtin) {
++                        match nb {
++                            Button::LeftTrigger => self.pending.triggers[0] = 1.0,
++                            Button::RightTrigger => self.pending.triggers[1] = 1.0,
++                            _ => self.pending.set(nb, true),
++                        }
++                        Some(Role::Button(nb))
++                    } else {
++                        None
++                    };
++                    if let Some(r) = new_role {
++                        let _ = self.custom_update(id, point, false, true);
++                        self.fingers.insert(id, (r, point));
++                        self.clicked = true;
++                        return [0.0; 2];
++                    }
++                }
++                false
++            } else if let Some(cur) = self.fingers.get(&id).map(|(r, _)| *r) {
++                match cur {
++                    Role::Move(_) => true,
++                    Role::Shield => {
++                        let ok = self.placement(Control::Shield).swipeable
++                            && self.custom_at(point).is_some_and(|ci| self.custom_placement(ci).swipeable);
++                        if ok {
++                            self.fingers.remove(&id);
++                            false
++                        } else {
++                            true
++                        }
++                    }
++                    Role::Button(b) => {
++                        let prev_ok = Control::ALL.iter().copied().any(|c| {
++                            c != Control::Move && Self::button(c) == Some(b) && self.placement(c).swipeable
++                        });
++                        let ok = prev_ok
++                            && self.custom_at(point).is_some_and(|ci| self.custom_placement(ci).swipeable);
++                        if ok {
++                            self.fingers.remove(&id);
++                            false
++                        } else {
++                            true
++                        }
++                    }
++                    Role::Look { .. } | Role::Ignore => false,
++                }
++            } else {
++                false
++            }
++        } else {
++            false
++        };
++        if !skip_custom && self.custom_update(id, point, started, ended) {
+             return [0.0; 2];
+         }
+         if ended {
+@@ -1085,6 +1162,69 @@ impl TouchControls {
                  .is_some_and(|c| self.placement(c).passthrough);
          let attack_look =
              self.settings.attack_button_look && self.crosshair() && !self.inventory_mode;
@@ -3606,7 +3686,7 @@ index c5b4da8..59f1e21 100644
              let delta = if let Role::Look {
                  start,
 diff --git a/crates/sunrise-client-render/src/android_controls/custom.rs b/crates/sunrise-client-render/src/android_controls/custom.rs
-index c6d8d26..459a090 100644
+index c6d8d26..74bc98e 100644
 --- a/crates/sunrise-client-render/src/android_controls/custom.rs
 +++ b/crates/sunrise-client-render/src/android_controls/custom.rs
 @@ -13,19 +13,38 @@ pub struct CustomButton {
@@ -3834,7 +3914,7 @@ index c6d8d26..459a090 100644
          } else {
              p.visible_in_game
          }
-@@ -307,193 +391,172 @@ impl TouchControls {
+@@ -307,193 +391,129 @@ impl TouchControls {
                  && layout::contains(self.custom_placement(i).rect(self.aspect()), point)
          })
      }
@@ -4082,44 +4162,19 @@ index c6d8d26..459a090 100644
 -                        && extra != "key.keyboard.unknown"
 -                        && !self.latched_custom.contains(extra)
 -                        && !extra_tokens.contains(extra)
+-                    {
+-                        extra_tokens.push(extra.clone());
+-                    }
 +        let hit = self.custom_at(point);
 +        if self.custom_fingers.contains_key(&id) {
 +            let old = self.imported_pressed_buttons.get(&id).copied();
-+            if let Some(old) = old {
++            if let (Some(old), Some(next)) = (old, hit) {
 +                let sneak = self.settings.custom_buttons[old].active_tokens().iter().any(|t|
 +                    matches!(t.as_str(), "action:key.sneak" | "key.keyboard.left.shift" | "key.keyboard.right.shift"));
-+                if !sneak && self.custom_placement(old).swipeable {
-+                    if let Some(next) = hit {
-+                        if old != next && self.custom_placement(next).swipeable {
-+                            self.imported_release(id);
-+                            self.fingers.remove(&id);
-+                            self.imported_activate(id, next, point);
-+                        }
-+                    } else if let Some(next_builtin) = self.control_at(point)
-+                        && next_builtin != Control::Move
-+                        && self.placement(next_builtin).swipeable
-                     {
--                        extra_tokens.push(extra.clone());
-+                        let new_role = if next_builtin == Control::Shield {
-+                            self.pending.triggers[0] = 1.0;
-+                            Some(Role::Shield)
-+                        } else if let Some(nb) = Self::button(next_builtin) {
-+                            match nb {
-+                                Button::LeftTrigger => self.pending.triggers[0] = 1.0,
-+                                Button::RightTrigger => self.pending.triggers[1] = 1.0,
-+                                _ => self.pending.set(nb, true),
-+                            }
-+                            Some(Role::Button(nb))
-+                        } else {
-+                            None
-+                        };
-+                        if let Some(r) = new_role {
-+                            self.imported_release(id);
-+                            self.fingers.insert(id, (r, point));
-+                            self.clicked = true;
-+                            return true;
-+                        }
-                     }
++                if old != next && !sneak && self.custom_placement(old).swipeable && self.custom_placement(next).swipeable {
++                    self.imported_release(id);
++                    self.fingers.remove(&id);
++                    self.imported_activate(id, next, point);
                  }
              }
 +            let passthrough = !self.in_menu && self.fingers.get(&id).is_some_and(|(r, _)| matches!(r, Role::Look { .. }));
@@ -4128,24 +4183,8 @@ index c6d8d26..459a090 100644
 -        self.custom_events.push((key, false));
 -        for extra in extra_tokens {
 -            self.custom_events.push((extra, false));
-+        if let Some(index) = hit {
-+            let allow_slide = !started
-+                && self.custom_placement(index).swipeable
-+                && match self.fingers.get(&id).map(|(r, _)| *r) {
-+                    Some(Role::Move(_)) => false,
-+                    Some(Role::Shield) => self.placement(Control::Shield).swipeable,
-+                    Some(Role::Button(b)) => Control::ALL
-+                        .iter()
-+                        .copied()
-+                        .any(|c| c != Control::Move && Self::button(c) == Some(b) && self.placement(c).swipeable),
-+                    Some(Role::Look { .. } | Role::Ignore) | None => true,
-+                };
-+            if started || allow_slide {
-+                if !started {
-+                    self.fingers.remove(&id);
-+                }
-+                return self.imported_activate(id, index, point);
-+            }
++        if let Some(index) = hit && (started || self.custom_placement(index).swipeable) {
++            return self.imported_activate(id, index, point);
          }
 +        false
      }
@@ -4173,7 +4212,7 @@ index c6d8d26..459a090 100644
      }
      pub fn has_pending_key_events(&self) -> bool {
          !self.custom_events.is_empty()
-@@ -502,28 +565,11 @@ impl TouchControls {
+@@ -502,28 +522,11 @@ impl TouchControls {
          std::mem::take(&mut self.custom_events)
      }
      pub(super) fn clear_custom(&mut self) {
@@ -4207,7 +4246,7 @@ index c6d8d26..459a090 100644
      }
      pub(super) fn draw_custom(&self, b: &mut HudBatch, a: &HudAtlas) {
          let hud_scale = if self.editor.is_some() {
-@@ -546,7 +592,7 @@ impl TouchControls {
+@@ -546,7 +549,7 @@ impl TouchControls {
              }
              let [nx, ny, nw, nh] = p.rect(self.aspect());
              let rect = [nx * b.width, ny * b.height, nw * b.width, nh * b.height];
