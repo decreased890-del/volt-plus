@@ -941,28 +941,34 @@ public class StarlingActivity extends NativeActivity {
     public void restart(String message) {
         GameRecording.stopNow();
         // Clear one-shot quick-play launch arguments so a restart lands cleanly on the title screen.
-        try {
-            File argsFile = new File(gameFolder(), "sunrise-args.txt");
-            if (argsFile.isFile()) {
-                java.util.List<String> lines = java.nio.file.Files.readAllLines(
-                        argsFile.toPath(), java.nio.charset.StandardCharsets.UTF_8);
-                java.util.List<String> kept = new java.util.ArrayList<>();
-                boolean skipNext = false;
-                for (String line : lines) {
-                    if (skipNext) {
-                        skipNext = false;
-                        continue;
-                    }
-                    if ("--quickPlaySingleplayer".equals(line.trim())) {
-                        skipNext = true;
-                        continue;
-                    }
-                    kept.add(line);
-                }
-                java.nio.file.Files.write(
-                        argsFile.toPath(), kept, java.nio.charset.StandardCharsets.UTF_8);
+        String gf = gameFolder();
+        for (File dir : new File[] { getFilesDir(), gf != null ? new File(gf) : null }) {
+            if (dir == null) {
+                continue;
             }
-        } catch (java.io.IOException ignored) {
+            try {
+                File argsFile = new File(dir, "sunrise-args.txt");
+                if (argsFile.isFile()) {
+                    java.util.List<String> lines = java.nio.file.Files.readAllLines(
+                            argsFile.toPath(), java.nio.charset.StandardCharsets.UTF_8);
+                    java.util.List<String> kept = new java.util.ArrayList<>();
+                    boolean skipNext = false;
+                    for (String line : lines) {
+                        if (skipNext) {
+                            skipNext = false;
+                            continue;
+                        }
+                        if ("--quickPlaySingleplayer".equals(line.trim())) {
+                            skipNext = true;
+                            continue;
+                        }
+                        kept.add(line);
+                    }
+                    java.nio.file.Files.write(
+                            argsFile.toPath(), kept, java.nio.charset.StandardCharsets.UTF_8);
+                }
+            } catch (java.io.IOException ignored) {
+            }
         }
         Intent again = new Intent(this, LauncherActivity.class);
         again.putExtra(LauncherActivity.AFTER, android.os.Process.myPid());

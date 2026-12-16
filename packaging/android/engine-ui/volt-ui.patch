@@ -42,7 +42,7 @@ index 404a96e..ba279cc 100644
              crate::diagnostics::request_flush();
          }
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
-index 9101805..cdc61c7 100644
+index 9101805..f41d735 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 @@ -15,6 +15,15 @@ use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
@@ -380,11 +380,10 @@ index 9101805..cdc61c7 100644
                      #[cfg(target_os = "android")]
                      crate::ha_launcher::back_to_launcher();
                      if self.client.title.0.is_some() || self.player.is_none() {
-@@ -1986,6 +2204,69 @@ impl crate::game::ClientGame<'_> {
-                         sunrise_client::options_file::V::Bool(next),
-                     );
+@@ -1988,6 +2206,69 @@ impl crate::game::ClientGame<'_> {
                      self.client.settings.save(&Self::options_path());
-+                }
+                     self.client.mobile.ui.pause_in_background = next;
+                 }
 +                InGameMenuAction::SetRecordQuality(q) => {
 +                    if !self.client.mobile.ui.record.active {
 +                        self.client.mobile.ui.record.quality = q.clamp(480, 1440);
@@ -447,9 +446,10 @@ index 9101805..cdc61c7 100644
 +                            self.client.mobile.ui.record.status = msg;
 +                        }
 +                    }
-                     self.client.mobile.ui.pause_in_background = next;
-                 }
++                }
                  InGameMenuAction::SendCustomInput(token) => {
+                     self.android_sync_pointer();
+                     self.android_custom_token_tap(&token);
 @@ -2152,6 +2433,10 @@ impl crate::game::ClientGame<'_> {
          self.debug_key(key, KeyAction::Release);
      }
@@ -3281,7 +3281,7 @@ index 0a72527..9bd39bb 100644
              .0
              .as_ref()
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/own_skin/wardrobe.rs b/crates/sunrise-client-gameplay/src/game/starling/own_skin/wardrobe.rs
-index fe41a66..627375d 100644
+index fe41a66..bbe54bb 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/own_skin/wardrobe.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/own_skin/wardrobe.rs
 @@ -31,6 +31,9 @@ pub(super) struct Wardrobe {
@@ -3302,7 +3302,7 @@ index fe41a66..627375d 100644
 +        let mut choice = CapeChoice::load(&Self::player_dir(), key.as_deref()).unwrap_or_default();
 +        if matches!(choice, CapeChoice::Account)
 +            && key.is_some()
-+            && let Ok(fallback) = CapeChoice::load(&Self::player_dir(), None)
++            && let Some(fallback) = CapeChoice::load(&Self::player_dir(), None)
 +            && !matches!(fallback, CapeChoice::Account)
 +        {
 +            choice = fallback;
