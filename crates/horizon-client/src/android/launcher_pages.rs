@@ -13646,7 +13646,6 @@ impl Launcher {
                         crate::rust_handoff::mirror_launcher_touch(&game_home);
                     }
                     self.pending_touch_settings_save = false;
-                    self.invalidate_settings_cache();
                     self.catalog.status = format!(
                         "Saved {} preset '{}' (controls/{}/{}.json).",
                         tc.settings.control_style.label(),
