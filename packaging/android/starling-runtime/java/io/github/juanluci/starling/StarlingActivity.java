@@ -94,6 +94,10 @@ public class StarlingActivity extends NativeActivity {
 
     /** The build with native mods loaded in place of the APK's library (android_lib.rs). */
     private static final String GAME_LIBRARY = "STARLING_GAME_LIBRARY";
+    /** Whether the bundled stock v0.9.1 dynamic runtime is available for Compile v2 native mods. */
+    private static final String STOCK_RUNTIME = "VOLT_STOCK_RUNTIME";
+    /** Set while handing `starling_on_create` over to the bundled stock runtime (cleared inside). */
+    private static final String STOCK_RUNTIME_ACTIVE = "VOLT_STOCK_RUNTIME_ACTIVE";
     /** This install of the APK (NativeMods.stamp), for game/native_builds.rs. */
     private static final String APK_STAMP = "STARLING_APK";
 
@@ -124,6 +128,12 @@ public class StarlingActivity extends NativeActivity {
                 // The game then marks no build as made for this install: none loads.
             }
         }
+        try {
+            Os.unsetenv(STOCK_RUNTIME_ACTIVE);
+            Os.setenv(STOCK_RUNTIME, NativeMods.stockLibrary(this) != null ? "1" : "0", true);
+        } catch (ErrnoException e) {
+            // Leave stock runtime unset; native_builds falls back cleanly.
+        }
         File build = NativeMods.chosen(this, versionName());
         if (build != null) {
             try {
@@ -138,6 +148,25 @@ public class StarlingActivity extends NativeActivity {
                     // Nothing was set.
                 }
                 NativeMods.failed(this, e.getMessage());
+            }
+        }
+        File stock = NativeMods.chosenStock(this);
+        if (stock != null) {
+            try {
+                Os.setenv(GAME_LIBRARY, stock.getPath(), true);
+                Os.setenv(STOCK_RUNTIME_ACTIVE, "1", true);
+                System.load(stock.getPath());
+                // Do not point `modBuild` at read-only `nativeLibraryDir`.
+                modBuild = null;
+                return;
+            } catch (UnsatisfiedLinkError | ErrnoException e) {
+                try {
+                    Os.unsetenv(GAME_LIBRARY);
+                    Os.unsetenv(STOCK_RUNTIME_ACTIVE);
+                } catch (ErrnoException ignored) {
+                    // Nothing was set.
+                }
+                NativeMods.failedStock(this, e.getMessage());
             }
         }
         System.loadLibrary("sunrise_android");

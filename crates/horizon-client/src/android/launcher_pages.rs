@@ -303,7 +303,7 @@ impl Default for DashboardTutorial {
 }
 
 impl DashboardTutorial {
-    pub const STEP_COUNT: usize = 15;
+    pub const STEP_COUNT: usize = 14;
 
     pub fn is_animating(&self) -> bool {
         self.active
@@ -1032,7 +1032,6 @@ fn page_icon(page: Page) -> Icon {
         Page::Shaders => Icon::Shaders,
         Page::Compiler => Icon::Terminal,
         Page::Installed => Icon::Installed,
-        Page::Replays => Icon::Play,
         Page::Settings => Icon::Settings,
         Page::Skins => Icon::Skins,
         Page::Music => Icon::Music,
@@ -1953,33 +1952,77 @@ impl Launcher {
             let dt = self.anim.last_tick.elapsed().as_secs_f32().clamp(0.001, 0.05);
             self.anim.scene_shift += (target_shift - self.anim.scene_shift) * (dt * 10.0).min(1.0);
         }
+        let content_x = (w * 0.25).max(176.0);
         let t = self.anim.scene_shift;
         // The marked left corner, below the account badge and above controls.
         let from = [12.0, 98.0, (w * 0.19).clamp(100.0, 200.0), (h - 180.0).max(90.0)];
         let to = [12.0, 98.0, (w * 0.23 - 18.0).clamp(100.0, 210.0), (h - 114.0).max(90.0)];
         let scene_rect = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t);
         if reveal >= 0.14 {
-            self.wardrobe.draw_scene(&mut ui, scene_rect);
+            if page.is_discover() {
+                let side_x = 12.0_f32;
+                let side_w = (content_x - 24.0 - side_x).max(120.0);
+                let side_top = 104.0_f32;
+                let avail_h = (h - 18.0 - side_top).max(140.0);
+                let gap = 10.0_f32;
+                let btn_h = ((avail_h - gap * 3.0) / 4.0).clamp(38.0, 56.0);
+                let total_h = btn_h * 4.0 + gap * 3.0;
+                let start_y = side_top + ((avail_h - total_h) * 0.32).max(0.0);
+                let categories = [
+                    (Page::Mods, Icon::Mods, "Mods"),
+                    (Page::Packs, Icon::Packs, "Resource packs"),
+                    (Page::Shaders, Icon::Shaders, "Shaders"),
+                    (Page::Worlds, Icon::Folder, "Worlds"),
+                ];
+                let font_size = if side_w < 154.0 { 12.0 } else { 13.0 };
+                let icon_size = 16.5_f32;
+                for (i, (cat_page, icon, label)) in categories.iter().enumerate() {
+                    let by = start_y + i as f32 * (btn_h + gap);
+                    let active = page == *cat_page;
+                    let fill = if active { my3_accent() } else { my3_surface() };
+                    let ink = if active { my3_on_accent() } else { my3_text() };
+                    let border = if active {
+                        color::with_alpha(my3_text(), 0.24)
+                    } else {
+                        my3_border()
+                    };
+                    ui.rounded(side_x, by, side_w, btn_h, 14.0, fill);
+                    ui.stroke_rounded(side_x, by, side_w, btn_h, 14.0, 1.0, border);
+                    ui.icon(*icon, side_x + 14.0, by + (btn_h - icon_size) * 0.5, icon_size, ink);
+                    let face = if active { Face::SemiBold } else { Face::Medium };
+                    let fitted = ui.fit_text(face, font_size, label, (side_w - 46.0).max(40.0));
+                    ui.text(
+                        face,
+                        font_size,
+                        side_x + 38.0,
+                        by + (btn_h - font_size * 1.45) * 0.5,
+                        ink,
+                        &fitted,
+                    );
+                    self.targets.push(([side_x, by, side_w, btn_h], Action::Page(*cat_page)));
+                }
+            } else {
+                self.wardrobe.draw_scene(&mut ui, scene_rect);
+            }
         }
 
         let nav_pages = [
-            Page::Play,
-            Page::Worlds,
-            Page::Mods,
-            Page::Packs,
-            Page::Shaders,
-            Page::ControlsStudio,
-            Page::Installed,
-            Page::Replays,
-            Page::Skins,
-            Page::Settings,
+            (Page::Play, false, "Play"),
+            (self.catalog.discover_page, true, "Discover"),
+            (Page::ControlsStudio, false, "Studio"),
+            (Page::Installed, false, "Installed"),
+            (Page::Skins, false, "Skins"),
+            (Page::Settings, false, "Settings"),
         ];
-        let nav_w = (w - 24.0).min(760.0);
+        let nav_w = (w - 24.0).min(640.0);
         let nav_x = (w - nav_w) * 0.5;
         let nav_y = full_h - 49.0;
         let nav_h = 42.0;
         let nav_step = nav_w / nav_pages.len() as f32;
-        let selected_idx = nav_pages.iter().position(|p| *p == page).unwrap_or(0);
+        let selected_idx = nav_pages
+            .iter()
+            .position(|(p, is_disc, _)| if *is_disc { page.is_discover() } else { *p == page })
+            .unwrap_or(0);
         let has_any_modal = self.catalog.project_modal.is_some() || self.catalog.fm_modal.is_some()
             || self.chooser.is_some() || self.login.visible || self.exit_confirmation;
         self.anim.step(page, self.catalog.settings_category,
@@ -1989,29 +2032,27 @@ impl Launcher {
         ui.stroke_rounded(nav_x, nav_y, nav_w, nav_h, 21.0, 1.0, my3_border());
         ui.rounded(self.anim.nav_pill_y + 3.0, nav_y + 3.0, nav_step - 6.0, nav_h - 6.0,
             18.0, my3_nav_active());
-        for (i, item) in nav_pages.iter().enumerate() {
+        for (i, (item, is_disc, label)) in nav_pages.iter().enumerate() {
             let x = nav_x + i as f32 * nav_step;
             let item_progress = ((reveal - 0.24 - i as f32 * 0.045) * 5.0).clamp(0.0, 1.0);
             if item_progress <= 0.0 { continue; }
             ui.set_stagger_transition(item_progress, x, nav_y);
-            let selected = *item == page;
-            let label = match item {
-                Page::Packs => "Packs",
-                Page::ControlsStudio => "Studio",
-                _ => item.name(),
-            };
-            let icon_x = x + if nav_step < 62.0 { (nav_step - 15.0) * 0.5 } else { 10.0 };
-            ui.icon(page_icon(*item), icon_x, nav_y + 13.0, 15.0, my3_text());
-            if nav_step >= 62.0 {
-                let text = ui.fit_text(if selected { Face::SemiBold } else { Face::Medium }, 11.5, label, nav_step - 31.0);
-                ui.text(if selected { Face::SemiBold } else { Face::Medium }, 11.5,
-                    x + 29.0, nav_y + 12.0, my3_text(), &text);
+            let selected = if *is_disc { page.is_discover() } else { *item == page };
+            let icon = if *is_disc { Icon::Search } else { page_icon(*item) };
+            if nav_step < 62.0 {
+                ui.icon(icon, x + (nav_step - 15.0) * 0.5, nav_y + 13.0, 15.0, my3_text());
+            } else {
+                let face = if selected { Face::SemiBold } else { Face::Medium };
+                let text = ui.fit_text(face, 12.0, label, (nav_step - 34.0).max(20.0));
+                let group_w = 15.0 + 6.0 + ui.measure(face, 12.0, &text);
+                let start_x = x + ((nav_step - group_w) * 0.5).max(8.0);
+                ui.icon(icon, start_x, nav_y + 13.0, 15.0, my3_text());
+                ui.text(face, 12.0, start_x + 21.0, nav_y + 12.0, my3_text(), &text);
             }
             self.targets.push(([x, nav_y, nav_step, nav_h], Action::Page(*item)));
         }
 
         ui.set_stagger_transition(1.0, 0.0, 0.0);
-        let content_x = (w * 0.25).max(176.0);
         let content_w = (w - content_x - 22.0).max(160.0);
         let compact = content_w < 430.0;
         let slide_y = self.anim.page_slide * 0.35;
@@ -2732,8 +2773,6 @@ impl Launcher {
             self.draw_compiler_page(&mut ui, content_x, content_w, h, compact, slide_y);
         } else if page == Page::Installed {
             self.draw_installed(&mut ui, content_x, content_w, h, compact, slide_y);
-        } else if page == Page::Replays {
-            self.draw_replays_page(&mut ui, content_x, content_w, h, compact, slide_y);
         } else {
             self.draw_settings_page(
                 &mut ui, content_x, content_w, h, compact, slide_y, ime_top_dp,
@@ -3791,6 +3830,7 @@ impl Launcher {
         ui.set_clip(None);
     }
 
+    #[allow(dead_code)]
     fn draw_replays_page(
         &mut self,
         ui: &mut Ui,
@@ -11572,6 +11612,9 @@ impl Launcher {
                 if page == Page::Settings && self.catalog.page == Page::Settings {
                     self.catalog.settings_category = SettingsCategory::Overview;
                 }
+                if page.is_discover() {
+                    self.catalog.discover_page = page;
+                }
                 self.catalog.page = page;
                 self.catalog.scroll = 0.0;
                 self.error = None;
@@ -11585,8 +11628,6 @@ impl Launcher {
                 } else if page == Page::Inventory {
                     self.catalog.refresh_worlds(&self.home);
                     self.catalog.refresh_screenshots(&self.home);
-                } else if page == Page::Replays {
-                    self.catalog.refresh_replays(&self.home);
                 }
                 self.catalog.browse(&self.home);
                 self.sync_discord_presence();
@@ -13457,6 +13498,7 @@ impl Launcher {
             && self.catalog.project_modal.is_none()
             && self.catalog.fm_modal.is_none()
             && !self.exit_confirmation
+            && !self.catalog.page.is_discover()
             && self.wardrobe.gesture(&t, self.ui_density())
         {
             if !matches!(t.phase, winit::event::TouchPhase::Moved)
@@ -13668,17 +13710,19 @@ impl Launcher {
 
     fn tutorial_apply_step_page(&mut self, step: usize) {
         let target_page = match step {
-            4 => Page::Worlds,
-            5 => Page::Mods,
-            6 => Page::Packs,
-            7 => Page::ControlsStudio,
-            8 => Page::Shaders,
+            4 => Page::Mods,
+            5 => Page::Packs,
+            6 => Page::Shaders,
+            7 => Page::Worlds,
+            8 => Page::ControlsStudio,
             9 => Page::Installed,
-            10 => Page::Replays,
-            11 => Page::Skins,
-            12 => Page::Settings,
+            10 => Page::Skins,
+            11 => Page::Settings,
             _ => Page::Play,
         };
+        if target_page.is_discover() {
+            self.catalog.discover_page = target_page;
+        }
         if target_page == Page::Settings {
             self.catalog.settings_category = SettingsCategory::Overview;
         }
@@ -13718,11 +13762,11 @@ impl Launcher {
         full_h: f32,
         h: f32,
     ) -> (Icon, &'static str, &'static str, [f32; 4]) {
-        let nav_w = (w - 24.0).min(760.0);
+        let nav_w = (w - 24.0).min(640.0);
         let nav_x = (w - nav_w) * 0.5;
         let nav_y = full_h - 49.0;
         let nav_h = 42.0;
-        let nav_step = nav_w / 10.0;
+        let nav_step = nav_w / 6.0;
         let content_x = (w * 0.25).max(176.0);
         let content_w = (w - content_x - 22.0).max(160.0);
         let content_rect = [
@@ -13767,33 +13811,33 @@ impl Launcher {
                 [8.0, h - 86.0, w - 16.0, 82.0],
             ),
             4 => (
-                Icon::Folder,
-                "Worlds & Multiplayer Servers",
-                "Jump straight into singleplayer worlds, join featured servers, or save your favorite multiplayer server addresses.",
+                Icon::Mods,
+                "Discover — Mods",
+                "Search, preview, and install Horizon & Modrinth mods directly in Discover with automatic version compatibility.",
                 content_rect,
             ),
             5 => (
-                Icon::Mods,
-                "Mods Browser",
-                "Search, preview, and install Horizon & Modrinth mods directly in the launcher with automatic version compatibility.",
+                Icon::Packs,
+                "Discover — Resource Packs",
+                "Browse texture packs, UI overhauls, and audio packs from the left sidebar inside Discover — inspect galleries and install in one tap.",
                 content_rect,
             ),
             6 => (
-                Icon::Packs,
-                "Resource Packs",
-                "Discover texture packs, UI overhauls, and audio packs — inspect galleries and install in one tap.",
+                Icon::Shaders,
+                "Discover — Shaders",
+                "Browse and install shader packs tailored for Android Vulkan and OpenGL ES rendering pipelines.",
                 content_rect,
             ),
             7 => (
-                Icon::Gamepad,
-                "Controls Studio",
-                "Switch between MCPE and GoyControl layouts, customize touch HUD buttons, and tune virtual mouse or gyro aiming.",
+                Icon::Folder,
+                "Discover — Worlds",
+                "Browse community worlds directly from Discover, or manage your saved worlds and servers from Inventory.",
                 content_rect,
             ),
             8 => (
-                Icon::Shaders,
-                "Shaders",
-                "Browse and install shader packs tailored for Android Vulkan and OpenGL ES rendering pipelines.",
+                Icon::Gamepad,
+                "Controls Studio",
+                "Switch between MCPE and GoyControl layouts, customize touch HUD buttons, and tune virtual mouse or gyro aiming.",
                 content_rect,
             ),
             9 => (
@@ -13803,27 +13847,21 @@ impl Launcher {
                 content_rect,
             ),
             10 => (
-                Icon::Play,
-                "Replays & Video Export",
-                "Rewatch recorded gameplay in free-cam and render smooth MP4 clips directly on your device.",
-                content_rect,
-            ),
-            11 => (
                 Icon::Skins,
                 "Skins & Capes Wardrobe",
                 "Import local skin files, equip capes, toggle slim or classic arms, and inspect your 3D character from every angle.",
                 content_rect,
             ),
-            12 => (
+            11 => (
                 Icon::Settings,
                 "Settings & Optimization",
                 "Fine-tune Video resolution & Max FPS, Theme presets, Launcher animations, Diagnostics logs, and Experimental performance boosts.",
                 content_rect,
             ),
-            13 => (
+            12 => (
                 Icon::HorizonLogo,
                 "Floating Navigation Dock",
-                "All 10 dashboard tabs live in this responsive bottom dock — switch between Play, Mods, Controls, Replays, and Settings in one tap.",
+                "All 6 dashboard tabs live in this responsive bottom dock — switch between Play, Discover, Studio, Installed, Skins, and Settings in one tap.",
                 [nav_x - 4.0, nav_y - 3.0, nav_w + 8.0, nav_h + 6.0],
             ),
             _ => {

@@ -252,9 +252,29 @@ def main():
     )
     # Retain v0.9.1's Java/compiler/GPU helpers and assets. The UI patch requires a
     # matching source engine built with upstream's emulated-TLS std and runtime flags.
+    # On arm64-v8a, also keep the stock dynamic v0.9.1 runtime as `libsunrise_stock.so`
+    # so Compile v2 native mods match upstream's exact Rust ABI when enabled.
     import volt_engine_ui
     engine_library = volt_engine_ui.build(target, args.profile, environment, ndk_root, args.abi)
-    volt_engine_ui.remove_stock_rust_dylibs(staging)
+    kept_stock = volt_engine_ui.prepare_staging_for_engine(staging, args.abi)
+    custom_starling = bool(
+        args.starling_apk
+        or os.environ.get('VOLT_STARLING_APK')
+        or os.environ.get('VOLT_STARLING_APK_ARM64_V8A')
+        or os.environ.get('VOLT_STARLING_APK_URL')
+        or os.environ.get('VOLT_STARLING_APK_URL_ARM64_V8A')
+    )
+    if args.abi == 'arm64-v8a' and not kept_stock and not custom_starling:
+        raise RuntimeError(
+            'Expected official Starling v0.9.1 arm64-v8a dynamic runtime libraries '
+            '(libemutls.so and libsunrise_mod_host*.so) alongside libsunrise_android.so'
+        )
+    if kept_stock:
+        print(
+            f"Preserved stock Starling v0.9.1 dynamic runtime ({volt_engine_ui.STOCK_LIBRARY}) "
+            f"for {args.abi} Compile v2 native mods",
+            flush=True,
+        )
     shutil.copyfile(engine_library, staging / 'libsunrise_android.so')
     if args.profile != 'dev':
         run([ndk / 'bin' / ('llvm-strip' + suffix), '--strip-unneeded', staging / 'libsunrise_android.so'])

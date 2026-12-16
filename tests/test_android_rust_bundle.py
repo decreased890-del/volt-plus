@@ -72,7 +72,7 @@ class AndroidRustBundleTests(unittest.TestCase):
         build = (ROOT / "tools/android_build.py").read_text(encoding="utf-8")
         self.assertIn("fetch_starling_apk.fetch_and_stage(", build)
         self.assertIn("volt_engine_ui.build(", build)
-        self.assertIn("volt_engine_ui.remove_stock_rust_dylibs(staging)", build)
+        self.assertIn("volt_engine_ui.prepare_staging_for_engine(staging, args.abi)", build)
         self.assertIn("save_sunrise_crash_symbols(", build)
         self.assertTrue((ROOT / "tools/volt_engine_ui.py").is_file())
         self.assertTrue((ROOT / "packaging/android/engine-ui/volt-ui.patch").is_file())

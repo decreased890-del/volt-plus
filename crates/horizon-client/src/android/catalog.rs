@@ -679,14 +679,13 @@ pub enum Page {
     Shaders,
     Compiler,
     Installed,
-    Replays,
     Settings,
     Skins,
     Music,
     SkinOnline,
 }
 impl Page {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 9] = [
         Self::Play,
         Self::Worlds,
         Self::Mods,
@@ -694,7 +693,6 @@ impl Page {
         Self::ControlsStudio,
         Self::Shaders,
         Self::Installed,
-        Self::Replays,
         Self::Settings,
         Self::Skins,
     ];
@@ -709,7 +707,6 @@ impl Page {
             Page::Shaders => "Shaders",
             Page::Compiler => "Compiler",
             Page::Installed => "Installed",
-            Page::Replays => "Replays",
             Page::Settings => "Settings",
             Page::Skins => "Skins",
             Page::Music => "Musics",
@@ -718,6 +715,9 @@ impl Page {
     }
     pub fn is_catalog(self) -> bool {
         matches!(self, Self::Packs | Self::Mods | Self::Shaders)
+    }
+    pub fn is_discover(self) -> bool {
+        matches!(self, Self::Mods | Self::Packs | Self::Shaders | Self::Worlds)
     }
 }
 enum Reply {
@@ -1067,6 +1067,7 @@ pub struct Catalog {
     cancelled: Arc<AtomicBool>,
     failed: Option<(browser::SourceId, String)>,
     pub page: Page,
+    pub discover_page: Page,
     pub query: String,
     pub results: Vec<Project>,
     pub icons: HashMap<String, (u32, u32, Vec<u8>)>,
@@ -1180,6 +1181,7 @@ impl Catalog {
             cancelled: Arc::new(AtomicBool::new(false)),
             failed: None,
             page: Page::Play,
+            discover_page: Page::Mods,
             query: String::new(),
             results: vec![],
             replays_sub_tab: ReplaysSubTab::Raw,
@@ -3029,9 +3031,7 @@ impl Catalog {
     }
     pub fn browse(&mut self, home: &Path) {
         self.searches.cancel_interest();
-        if self.page == Page::Replays {
-            self.refresh_replays(home);
-        } else if self.page.is_catalog() {
+        if self.page.is_catalog() {
             self.request_search(home, false);
         }
     }

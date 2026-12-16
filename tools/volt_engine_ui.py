@@ -17,6 +17,7 @@ SOURCE_SHA256 = '96f42d43c63d5d5e510a781536aeac2cfd5a1517e24b7867c73ce05415d1130
 SOURCE_URL = f'https://codeload.github.com/starling-client/starling/tar.gz/{SOURCE_COMMIT}'
 PATCH = ROOT / 'packaging/android/engine-ui/volt-ui.patch'
 MARK = PATCH.parent / 'assets/volt-mark.rgba'
+STOCK_LIBRARY = 'libsunrise_stock.so'
 
 
 def digest(path):
@@ -149,3 +150,32 @@ def remove_stock_rust_dylibs(staging):
     for path in Path(staging).glob('*.so'):
         if re.fullmatch(r'lib.+-[0-9a-f]{16}\.so', path.name) or path.name == 'libemutls.so':
             path.unlink()
+
+
+def has_stock_store_dylibs(staging):
+    """Whether `staging` contains the stock dynamic Rust runtime required by Compile v2 mods."""
+    staging = Path(staging)
+    return (staging / 'libemutls.so').is_file() and any(
+        path.name.startswith('libsunrise_mod_host') and path.name.endswith('.so')
+        for path in staging.iterdir()
+    )
+
+
+def prepare_staging_for_engine(staging, abi):
+    """Prepare staged Starling `.so` files before installing the static patched Volt engine.
+
+    On `arm64-v8a`, Starling's Compile v2 mod store serves prebuilt native mods built against the
+    exact unmodified `v0.9.1` dynamic runtime. Preserve that entry library as `libsunrise_stock.so`
+    alongside its untouched Rust dylibs so `StarlingActivity` can boot it only while Compile v2
+    native mods are active, while the static Volt UI `libsunrise_android.so` (which has zero
+    `NEEDED` entries on those dylibs) runs by default. On other ABIs, strip the stock Rust dylibs.
+    """
+    staging = Path(staging)
+    stock_out = staging / STOCK_LIBRARY
+    stock_out.unlink(missing_ok=True)
+    stock_in = staging / 'libsunrise_android.so'
+    if abi == 'arm64-v8a' and stock_in.is_file() and has_stock_store_dylibs(staging):
+        stock_in.replace(stock_out)
+        return True
+    remove_stock_rust_dylibs(staging)
+    return False

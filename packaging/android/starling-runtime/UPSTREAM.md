@@ -48,6 +48,20 @@ Reviewed Volt Plus host integration differences from stock v0.9.1:
   `GameRecordingService.java`, `StarlingActivity.java`, `AndroidManifest.xml`):
   Volt Plus's existing original `MediaProjection` capture overlay and foreground
   service.
+- **Dual-engine Compile v2 native-mod runtime** (`StarlingActivity.java`,
+  `NativeMods.java`): on `arm64-v8a`, `tools/android_build.py` preserves the
+  pinned stock v0.9.1 dynamic entry library as `libsunrise_stock.so` alongside
+  its unmodified Rust dylibs (`libemutls.so`, `libsunrise_mod_host*.so`,
+  `lib*-<hash>.so`). By default `StarlingActivity` runs Volt Plus's static
+  patched `libsunrise_android.so` (setting `VOLT_STOCK_RUNTIME=1` so the store
+  compiler targets v0.9.1 commit `8eb271b31629aa7941618596b70ca93fc576fcb5`).
+  When `files/native-libs/native-mods.json` lists active libraries for that
+  commit (guarded by the existing 2-try `files/native/starts` crash-loop
+  counter), `StarlingActivity` loads `libsunrise_stock.so` with
+  `STARLING_GAME_LIBRARY` and `VOLT_STOCK_RUNTIME_ACTIVE=1` (keeping
+  `modBuild = null`), and the patched `android.rs::on_create` clears both
+  environment variables before handing over to `ANativeActivity_onCreate`.
+  Turning native mods off returns the next launch to Volt Plus's patched UI.
 
 The legacy `starling-engine/` source snapshot is not built or bundled (and is no
 longer a workflow trigger for Android debug builds).

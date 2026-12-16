@@ -27,6 +27,12 @@ final class NativeMods {
     private NativeMods() {}
 
     static final String LIBRARY = "libsunrise_android.so";
+    /** Bundled unmodified Starling v0.9.1 arm64 entry library used when Compile v2 mods are on. */
+    static final String STOCK_LIBRARY = "libsunrise_stock.so";
+    /** Pinned Starling v0.9.1 commit matching the bundled stock runtime and Compile v2 store. */
+    static final String STOCK_BUILD_COMMIT = "8eb271b31629aa7941618596b70ca93fc576fcb5";
+    private static final String NATIVE_LIBS = "native-libs";
+    private static final String NATIVE_LIBS_RECORD = "native-mods.json";
     /** Beside a build's library: the `stamp` of the install it was made under (native_builds.rs). */
     private static final String APK = "apk";
     /** Starts that ended before the first frame, after which the build is set aside. */
@@ -73,6 +79,74 @@ final class NativeMods {
         }
         write(starts, Integer.toString(count + 1));
         return library;
+    }
+
+    /** The bundled stock v0.9.1 dynamic entry library, or null on ABIs that do not ship it. */
+    static File stockLibrary(Context context) {
+        String libDir = context.getApplicationInfo().nativeLibraryDir;
+        if (libDir == null || libDir.isEmpty()) {
+            return null;
+        }
+        File library = new File(libDir, STOCK_LIBRARY);
+        return library.isFile() ? library : null;
+    }
+
+    /** Whether Compile v2 `files/native-libs/` holds at least one mod for `STOCK_BUILD_COMMIT`. */
+    static boolean hasActiveStoreLibs(Context context) {
+        File folder = new File(context.getFilesDir(), NATIVE_LIBS);
+        String recordText = read(new File(folder, NATIVE_LIBS_RECORD));
+        String aboutText = read(new File(folder, "build.json"));
+        if (recordText == null || aboutText == null) {
+            return false;
+        }
+        try {
+            if (!STOCK_BUILD_COMMIT.equals(new JSONObject(aboutText).optString("build"))) {
+                return false;
+            }
+            JSONArray libraries = new JSONObject(recordText).optJSONArray("libraries");
+            return libraries != null && libraries.length() > 0;
+        } catch (JSONException e) {
+            return false;
+        }
+    }
+
+    /**
+     * The bundled stock v0.9.1 runtime when active Compile v2 mods are staged for it, else null
+     * so the patched Volt UI library runs. Shares the `starts` crash-loop guard with `chosen`.
+     */
+    static File chosenStock(Context context) {
+        File library = stockLibrary(context);
+        if (library == null || !hasActiveStoreLibs(context)) {
+            return null;
+        }
+        File dir = dir(context);
+        File starts = new File(dir, "starts");
+        int count = 0;
+        try {
+            count = Integer.parseInt(String.valueOf(read(starts)));
+        } catch (NumberFormatException e) {
+            // None counted.
+        }
+        if (count >= TRIES) {
+            setAsideStock(context, "The build with native mods closed twice before it showed, so "
+                    + "Volt started without them.");
+            return null;
+        }
+        write(starts, Integer.toString(count + 1));
+        return library;
+    }
+
+    /** The bundled stock runtime could not be loaded: clear the staged record and note why. */
+    static void failedStock(Context context, String why) {
+        setAsideStock(context, "The native-mod runtime could not be loaded (" + why
+                + "), so Volt started without native mods.");
+    }
+
+    private static void setAsideStock(Context context, String notice) {
+        new File(new File(context.getFilesDir(), NATIVE_LIBS), NATIVE_LIBS_RECORD).delete();
+        File dir = dir(context);
+        new File(dir, "starts").delete();
+        write(new File(dir, "notice"), notice);
     }
 
     /**

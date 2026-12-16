@@ -1332,7 +1332,6 @@ impl Launcher {
             Page::Mods => LauncherSection::Mods,
             Page::Shaders => LauncherSection::Shaders,
             Page::Packs => LauncherSection::Resources,
-            Page::Replays => LauncherSection::Replays,
             Page::Skins | Page::SkinOnline => LauncherSection::Account,
             Page::Music => LauncherSection::Music,
             Page::Settings => match self.catalog.settings_category {

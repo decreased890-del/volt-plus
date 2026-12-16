@@ -41,15 +41,56 @@ class VoltUiTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ui.verify_page_alignment(headers)
 
+    def test_prepare_staging_for_engine_dual_engine_and_fallback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stock_entry = b'stock-v091-entry'
+            for name in ['libhorizon_android.so', 'libemutls.so', 'libsunrise_mod_host.so',
+                         'libstd-0123456789abcdef.so', 'libc++_shared.so']:
+                (root / name).write_bytes(b'x')
+            (root / 'libsunrise_android.so').write_bytes(stock_entry)
+            self.assertTrue(ui.has_stock_store_dylibs(root))
+            self.assertTrue(ui.prepare_staging_for_engine(root, 'arm64-v8a'))
+            self.assertEqual((root / ui.STOCK_LIBRARY).read_bytes(), stock_entry)
+            self.assertFalse((root / 'libsunrise_android.so').exists())
+            self.assertTrue((root / 'libemutls.so').is_file())
+            self.assertTrue((root / 'libsunrise_mod_host.so').is_file())
+            self.assertTrue((root / 'libstd-0123456789abcdef.so').is_file())
+
+        # Non-arm64 ABIs strip stale stock runtime and Rust dylibs.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name in ['libhorizon_android.so', 'libemutls.so', 'libstd-0123456789abcdef.so',
+                         'libsunrise_android.so', ui.STOCK_LIBRARY]:
+                (root / name).touch()
+            self.assertFalse(ui.prepare_staging_for_engine(root, 'armeabi-v7a'))
+            self.assertEqual(
+                sorted(p.name for p in root.iterdir()),
+                ['libhorizon_android.so', 'libsunrise_android.so'],
+            )
+
+        # arm64-v8a without dynamic store dylibs strips Rust dylibs and returns False.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name in ['libsunrise_android.so', 'libstd-0123456789abcdef.so']:
+                (root / name).touch()
+            self.assertFalse(ui.has_stock_store_dylibs(root))
+            self.assertFalse(ui.prepare_staging_for_engine(root, 'arm64-v8a'))
+            self.assertEqual(sorted(p.name for p in root.iterdir()), ['libsunrise_android.so'])
+
     def test_patch_is_limited_to_reviewed_ui_files(self):
         patch = ui.PATCH.read_text()
-        self.assertEqual(patch.count('--- a/'), 15)
+        self.assertEqual(patch.count('--- a/'), 17)
         for expected in ['("Volt",', 'Volt Settings...', 'Page::Video | Page::Credits',
                          'cfg!(target_os = "android") || logs.is_empty()',
-                         'sunrise.pages.settings', 'CONTROL STUDIO']:
+                         'sunrise.pages.settings', 'CONTROL STUDIO',
+                         'VOLT_STOCK_RUNTIME', 'VOLT_STOCK_RUNTIME_ACTIVE',
+                         '8eb271b31629aa7941618596b70ca93fc576fcb5',
+                         'TRUST CHECK', 'Compile failed', 'draw_satin_bar', 'draw_step_row']:
             self.assertIn(expected, patch)
         for unwanted in ['LauncherActivity', 'access_token', 'refresh_token',
-                         '--- a/crates/sunrise-client-render/src/options_ui/layout.rs']:
+                         '--- a/crates/sunrise-client-render/src/options_ui/layout.rs',
+                         '+    fishing:', '+    mining:', '+    Switch,']:
             self.assertNotIn(unwanted, patch)
 
     def test_title_cleanup_disables_both_visual_and_input_paths(self):
