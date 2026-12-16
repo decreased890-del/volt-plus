@@ -5367,9 +5367,18 @@ index a882536d..59ed997a 100644
              None,
          ),
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
-index 530d3d0b..4aa79e68 100644
+index 530d3d0b..146f7441 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
+@@ -140,7 +140,7 @@ pub(super) fn save_custom_buttons(buttons: Vec<sunrise_client::settings::CustomB
+ pub(super) struct Touch {
+     controls: TouchControls,
+     /// The finger acting as the mouse off the playing screen.
+-    pointer: touch::TouchPointer,
++    pub(in crate::game) pointer: touch::TouchPointer,
+     /// The finger on a slot and the stack it picked (slots.rs).
+     slots: slots::SlotTouch,
+     /// A touch was seen (`has_touch`). The controls show while the input mode is the touch
 @@ -960,7 +960,7 @@ impl crate::game::ClientGame<'_> {
              } else if self.on_options_button(p) {
                  self.client.touch.pointer.prefer_scroll();
