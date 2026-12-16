@@ -151,6 +151,7 @@ pub type IconNetLoader = fn(&Path, &str, &str) -> Result<(u32, u32, Vec<u8>), St
 
 struct SharedState {
     home: Option<PathBuf>,
+    extra_roots: Vec<PathBuf>,
     library: MusicLibrary,
     loaded: bool,
     backend: Option<MusicBackend>,
@@ -172,6 +173,7 @@ impl Default for SharedState {
     fn default() -> Self {
         Self {
             home: None,
+            extra_roots: Vec::new(),
             library: MusicLibrary::default(),
             loaded: false,
             backend: None,
@@ -226,6 +228,25 @@ fn is_audio_file(path: &Path) -> bool {
         ext.to_ascii_lowercase().as_str(),
         "mp3" | "wav" | "ogg" | "opus" | "flac" | "aac" | "m4a" | "aiff"
     )
+}
+
+pub fn is_supported_audio_path(path: &Path) -> bool {
+    is_audio_file(path)
+}
+
+pub fn exported_track_for_path(path: &Path) -> MusicTrack {
+    let path_str = path.to_string_lossy().into_owned();
+    MusicTrack {
+        id: format!("local:exp:{path_str}"),
+        title: nice_file_title(path),
+        artist: "Local Audio".to_owned(),
+        duration_secs: 0,
+        stream_url: path_str,
+        icon_url: None,
+        source: EXPORTED_PLAYLIST_NAME.to_owned(),
+        play_count: 0,
+        fallback_urls: Vec::new(),
+    }
 }
 
 fn nice_file_title(path: &Path) -> String {
@@ -287,24 +308,42 @@ fn save_downloaded_meta(home: &Path, tracks: &[MusicTrack]) {
     }
 }
 
-fn rescan_offline_playlists(home: &Path) -> (Vec<MusicTrack>, Vec<MusicTrack>) {
+fn canonical_key(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn rescan_offline_playlists(home: &Path, extra_roots: &[PathBuf]) -> (Vec<MusicTrack>, Vec<MusicTrack>) {
     let root = musics_dir(home);
     let dl_dir = downloaded_dir(home);
     let _ = std::fs::create_dir_all(&root);
     let _ = std::fs::create_dir_all(&dl_dir);
 
+    let mut scan_roots: Vec<PathBuf> = Vec::new();
+    let mut seen_scan_roots: HashSet<PathBuf> = HashSet::new();
+    for base in std::iter::once(home).chain(extra_roots.iter().map(PathBuf::as_path)) {
+        for folder in ["musics", "Musics"] {
+            let candidate = base.join(folder);
+            if candidate.is_dir() && seen_scan_roots.insert(canonical_key(&candidate)) {
+                scan_roots.push(candidate);
+            }
+        }
+    }
+
     let mut meta = load_downloaded_meta(home);
     meta.retain(|t| Path::new(&t.stream_url).is_file());
-    let mut known_paths: HashSet<PathBuf> = meta
+    let mut known_dl: HashSet<PathBuf> = meta
         .iter()
-        .map(|t| PathBuf::from(&t.stream_url))
+        .map(|t| canonical_key(Path::new(&t.stream_url)))
         .collect();
 
     let mut dl_files = Vec::new();
-    collect_audio_files(&dl_dir, None, 0, &mut dl_files);
+    for mroot in &scan_roots {
+        collect_audio_files(&mroot.join("downloaded"), None, 0, &mut dl_files);
+        collect_audio_files(&mroot.join("Downloaded"), None, 0, &mut dl_files);
+    }
     dl_files.sort();
     for p in dl_files {
-        if known_paths.insert(p.clone()) {
+        if known_dl.insert(canonical_key(&p)) {
             let path_str = p.to_string_lossy().into_owned();
             meta.push(MusicTrack {
                 id: format!("local:dl:{path_str}"),
@@ -321,42 +360,119 @@ fn rescan_offline_playlists(home: &Path) -> (Vec<MusicTrack>, Vec<MusicTrack>) {
     }
 
     let mut exp_files = Vec::new();
-    collect_audio_files(&root, Some("downloaded"), 0, &mut exp_files);
+    for mroot in &scan_roots {
+        collect_audio_files(mroot, Some("downloaded"), 0, &mut exp_files);
+    }
     exp_files.sort();
-    let exported = exp_files
-        .into_iter()
-        .map(|p| {
-            let path_str = p.to_string_lossy().into_owned();
-            MusicTrack {
-                id: format!("local:exp:{path_str}"),
-                title: nice_file_title(&p),
-                artist: "Local Audio".to_owned(),
-                duration_secs: 0,
-                stream_url: path_str,
-                icon_url: None,
-                source: EXPORTED_PLAYLIST_NAME.to_owned(),
-                play_count: 0,
-                fallback_urls: Vec::new(),
-            }
-        })
-        .collect();
+    let mut seen_exp: HashSet<PathBuf> = HashSet::new();
+    let mut exported = Vec::new();
+    for p in exp_files {
+        let key = canonical_key(&p);
+        if known_dl.contains(&key) || !seen_exp.insert(key) {
+            continue;
+        }
+        exported.push(exported_track_for_path(&p));
+    }
+    exported.sort_by(|a, b| {
+        a.title
+            .to_ascii_lowercase()
+            .cmp(&b.title.to_ascii_lowercase())
+            .then_with(|| a.stream_url.cmp(&b.stream_url))
+    });
 
     (meta, exported)
+}
+
+fn drain_pending_playlist_adds_locked(st: &mut SharedState) -> bool {
+    let Some(home) = st.home.clone() else {
+        return false;
+    };
+    let pending = home.join("music").join(".pending-playlist-adds");
+    if !pending.is_file() {
+        return false;
+    }
+    let draining = home.join("music").join(".pending-playlist-adds.draining");
+    if std::fs::rename(&pending, &draining).is_err() {
+        return false;
+    }
+    let raw = std::fs::read_to_string(&draining).unwrap_or_default();
+    let _ = std::fs::remove_file(&draining);
+    let mut dirty = false;
+    for line in raw.lines() {
+        let Some((pl_raw, path_raw)) = line.split_once('\t') else {
+            continue;
+        };
+        let pl_name = pl_raw.trim();
+        let file_path = Path::new(path_raw.trim());
+        if pl_name.is_empty() || is_virtual_playlist(pl_name) || !file_path.is_file() {
+            continue;
+        }
+        let track = exported_track_for_path(file_path);
+        let idx = match st
+            .library
+            .playlists
+            .iter()
+            .position(|p| p.name.eq_ignore_ascii_case(pl_name))
+        {
+            Some(i) => i,
+            None => {
+                st.library.playlists.push(MusicPlaylist {
+                    name: pl_name.to_owned(),
+                    tracks: Vec::new(),
+                });
+                st.library.playlists.len() - 1
+            }
+        };
+        let list = &mut st.library.playlists[idx];
+        if !list
+            .tracks
+            .iter()
+            .any(|t| t.stream_url == track.stream_url || t.id == track.id)
+        {
+            list.tracks.push(track);
+            dirty = true;
+        }
+    }
+    if dirty {
+        save_locked(st);
+    }
+    true
 }
 
 fn ensure_offline_fresh_locked(st: &mut SharedState) {
     let Some(home) = st.home.clone() else {
         return;
     };
-    if let Some(last) = st.cached_offline_poll
-        && last.elapsed() < Duration::from_secs(3)
-    {
-        return;
+    let had_pending = drain_pending_playlist_adds_locked(st);
+    if !had_pending {
+        if let Some(last) = st.cached_offline_poll {
+            if last.elapsed() < Duration::from_secs(3) {
+                return;
+            }
+        }
     }
-    let (dl, exp) = rescan_offline_playlists(&home);
+    let extra = st.extra_roots.clone();
+    let (dl, exp) = rescan_offline_playlists(&home, &extra);
     st.cached_downloaded = dl;
     st.cached_exported = exp;
     st.cached_offline_poll = Some(Instant::now());
+}
+
+/// Registers an additional root directory (such as a profile folder in shared storage) whose
+/// `musics` / `Musics` subdirectory is also scanned for `Exported Music's` and `Downloaded`.
+pub fn register_extra_root(root: &Path) {
+    let mut st = state().lock().unwrap_or_else(|e| e.into_inner());
+    let key = canonical_key(root);
+    if let Some(home) = &st.home {
+        if canonical_key(home) == key {
+            return;
+        }
+    }
+    if st.extra_roots.iter().any(|r| canonical_key(r) == key) {
+        return;
+    }
+    st.extra_roots.push(root.to_path_buf());
+    st.cached_offline_poll = None;
 }
 
 pub fn invalidate_offline_cache() {

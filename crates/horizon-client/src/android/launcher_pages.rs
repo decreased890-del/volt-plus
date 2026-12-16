@@ -677,6 +677,7 @@ pub(super) enum Action {
     MusicCloseSave,
     MusicAddToPlaylist(usize),
     MusicCreatePlaylist,
+    MusicImportSongs,
     MusicCreateAndAdd,
     MusicTogglePause,
     MusicNext,
@@ -5902,11 +5903,12 @@ impl Launcher {
         } else {
             "Downloads".to_owned()
         };
-        let vanilla_w = 104.0;
-        let dl_w = 106.0;
-        let tab_w = 88.0;
-        let right_block_w = vanilla_w + dl_w + tab_w * 2.0 + 18.0;
-        let tabs_x = (w - pad - right_block_w - 4.0).max(pad + 195.0);
+        let vanilla_w = 100.0;
+        let dl_w = 102.0;
+        let add_w = 92.0;
+        let tab_w = 82.0;
+        let right_block_w = vanilla_w + dl_w + add_w + tab_w * 2.0 + 24.0;
+        let tabs_x = (w - pad - right_block_w - 4.0).max(pad + 190.0);
         button(
             ui,
             &mut self.targets,
@@ -5926,7 +5928,15 @@ impl Launcher {
         button(
             ui,
             &mut self.targets,
-            [tabs_x + tab_w * 2.0 + 12.0, 16.0, dl_w, 32.0],
+            [tabs_x + tab_w * 2.0 + 12.0, 16.0, add_w, 32.0],
+            "+ Add Songs",
+            Action::MusicImportSongs,
+            false,
+        );
+        button(
+            ui,
+            &mut self.targets,
+            [tabs_x + tab_w * 2.0 + add_w + 18.0, 16.0, dl_w, 32.0],
             &dl_lbl,
             Action::MusicOpenDownloads,
             active_dl_count > 0,
@@ -5934,7 +5944,7 @@ impl Launcher {
         button(
             ui,
             &mut self.targets,
-            [tabs_x + tab_w * 2.0 + dl_w + 18.0, 16.0, vanilla_w, 32.0],
+            [tabs_x + tab_w * 2.0 + add_w + dl_w + 24.0, 16.0, vanilla_w, 32.0],
             vanilla_lbl,
             Action::MusicToggleDisableVanilla,
             vanilla_off,
@@ -6285,10 +6295,11 @@ impl Launcher {
                 .unwrap_or_else(|| "Favorites".to_owned());
             let is_virtual = internet_music::is_virtual_playlist(&selected_name);
 
-            // Create New Playlist Row
+            // Create New Playlist + Add Own Songs Row
             let new_y = 58.0;
-            let create_w = 132.0;
-            let field_w = (inner_w - create_w - 16.0).max(120.0);
+            let create_w = 128.0;
+            let import_w = 116.0;
+            let field_w = (inner_w - create_w - import_w - 24.0).max(120.0);
             let np_rect = ui.text_field(
                 pad + 4.0,
                 new_y,
@@ -6308,6 +6319,14 @@ impl Launcher {
                 "+ Create Playlist",
                 Action::MusicCreatePlaylist,
                 true,
+            );
+            button(
+                ui,
+                &mut self.targets,
+                [pad + 4.0 + field_w + create_w + 16.0, new_y, import_w, 34.0],
+                "+ Add Songs",
+                Action::MusicImportSongs,
+                selected_name != internet_music::DOWNLOADED_PLAYLIST_NAME,
             );
 
             // Wrapping Playlist Selector Chips so Downloaded & Exported Music's are always visible
@@ -6375,11 +6394,27 @@ impl Launcher {
                 let empty_msg = if selected_name == internet_music::DOWNLOADED_PLAYLIST_NAME {
                     "No downloaded songs yet. Tap the Download icon beside any song in Discover."
                 } else if selected_name == internet_music::EXPORTED_PLAYLIST_NAME {
-                    "Put .mp3 / .ogg / .m4a / .wav / .flac files in the musics folder (File Manager -> Musics) to play offline!"
+                    "No local songs yet. Tap '+ Add Songs from Device' below or drop .mp3/.ogg/.m4a/.wav/.flac files in musics."
                 } else {
-                    "This playlist is empty. Go to Discover and tap + next to any song to add it!"
+                    "This playlist is empty. Add songs from your device below or tap + next to any song in Discover!"
                 };
                 ui.text(Face::Regular, 12.5, pad + 12.0, top + 20.0, my3_muted(), empty_msg);
+                if selected_name != internet_music::DOWNLOADED_PLAYLIST_NAME {
+                    let cta_lbl = if is_virtual {
+                        "+ Add Songs from Device".to_owned()
+                    } else {
+                        format!("+ Add Songs to \"{selected_name}\"")
+                    };
+                    let cta_w = (cta_lbl.len() as f32 * 7.4 + 28.0).clamp(190.0, (inner_w - 24.0).max(190.0));
+                    button(
+                        ui,
+                        &mut self.targets,
+                        [pad + 12.0, top + 46.0, cta_w, 34.0],
+                        &cta_lbl,
+                        Action::MusicImportSongs,
+                        true,
+                    );
+                }
             }
             for (idx, track) in tracks.iter().enumerate() {
                 let y = top + idx as f32 * row_h - self.catalog.scroll;
@@ -13007,6 +13042,10 @@ impl Launcher {
                 if self.catalog.page != Page::Music {
                     self.catalog.music_return_page = self.catalog.page;
                 }
+                horizon_client::internet_music::register_extra_root(
+                    &self.catalog.config.game_home(&self.home),
+                );
+                horizon_client::internet_music::invalidate_offline_cache();
                 self.catalog.page = Page::Music;
                 self.catalog.scroll = 0.0;
                 self.catalog.editing = None;
@@ -13344,6 +13383,37 @@ impl Launcher {
                     }
                     self.catalog.editing = None;
                     crate::platform::hide();
+                }
+            }
+            Some(Action::MusicImportSongs) => {
+                self.catalog.editing = None;
+                crate::platform::hide();
+                let target_playlist = if self.catalog.music_tab_playlists {
+                    let playlists = horizon_client::internet_music::playlists();
+                    let sel = self
+                        .catalog
+                        .music_selected_playlist
+                        .clone()
+                        .filter(|n| playlists.iter().any(|p| p.name == *n))
+                        .or_else(|| playlists.first().map(|p| p.name.clone()));
+                    sel.filter(|n| !horizon_client::internet_music::is_virtual_playlist(n))
+                } else {
+                    None
+                };
+                if target_playlist.is_none() {
+                    self.catalog.music_tab_playlists = true;
+                    self.catalog.music_selected_playlist = Some(
+                        horizon_client::internet_music::EXPORTED_PLAYLIST_NAME.to_owned(),
+                    );
+                }
+                match crate::documents::begin_music_import(self.home.clone(), target_playlist) {
+                    Ok(()) => {
+                        self.catalog.music_status =
+                            "Choose one or more songs from your device...".to_owned();
+                    }
+                    Err(e) => {
+                        self.catalog.music_status = e;
+                    }
                 }
             }
             Some(Action::MusicCreatePlaylist) => {

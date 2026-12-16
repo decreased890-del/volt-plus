@@ -2599,14 +2599,23 @@ impl Launcher {
         self.wardrobe.poll();
         self.skin_online.poll();
         if let Some(notice) = crate::documents::poll() {
+            horizon_client::internet_music::invalidate_offline_cache();
+            horizon_client::internet_music::register_extra_root(
+                &self.catalog.config.game_home(&self.home),
+            );
             self.wardrobe.reload();
+            if self.catalog.page == Page::Music {
+                self.catalog.music_status = notice.text.clone();
+            }
             self.catalog.status = notice.text;
             if notice.changed {
                 self.catalog.refresh(&self.home);
                 self.catalog.refresh_worlds(&self.home);
                 self.catalog.refresh_screenshots(&self.home);
                 if notice.kind.is_some()
-                    || (self.catalog.page != Page::Inventory && self.catalog.page != Page::Skins)
+                    || (self.catalog.page != Page::Inventory
+                        && self.catalog.page != Page::Skins
+                        && self.catalog.page != Page::Music)
                 {
                     self.catalog.show_installed(notice.kind);
                 }

@@ -80,7 +80,7 @@ class VoltUiTests(unittest.TestCase):
 
     def test_patch_is_limited_to_reviewed_ui_files(self):
         patch = ui.PATCH.read_text()
-        self.assertEqual(patch.count('--- a/'), 64)
+        self.assertEqual(patch.count('--- a/'), 79)
         self.assertEqual(patch.count('--- /dev/null'), 3)
         for expected in ['("Volt",', 'Volt Settings...', 'Page::Video | Page::Credits',
                          'cfg!(target_os = "android") || logs.is_empty()',
@@ -106,7 +106,13 @@ class VoltUiTests(unittest.TestCase):
                          'Now: Volt %s from the APK, without native mods.',
                          'Now: Volt %s from the APK, with native mods: %s.',
                          'Now: Volt %s with %s, compiled %s.',
-                         'earlier install of Volt']:
+                         'earlier install of Volt',
+                         'apply_slider_drag_settings',
+                         'prefer_slider_track',
+                         'active_menu_blur',
+                         'kept_menu_blur_radius',
+                         'prime_from_cache_and_refresh',
+                         'pub fn pick_music_files(']:
             self.assertIn(expected, patch)
         for unwanted in ['LauncherActivity', 'access_token', 'refresh_token',
                          '--- a/crates/sunrise-client-render/src/options_ui/layout.rs',

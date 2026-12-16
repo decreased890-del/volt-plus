@@ -1987,6 +1987,7 @@ impl Catalog {
 
     pub fn refresh_fm(&mut self, home: &Path) {
         let game = self.config.game_home(home);
+        horizon_client::internet_music::register_extra_root(&game);
         match crate::document_store::list_fm_dir(home, &game, &self.fm_current_dir) {
             Ok(entries) => {
                 self.fm_selected
@@ -2086,6 +2087,7 @@ impl Catalog {
         let game = self.config.game_home(home);
         match crate::document_store::fm_paste(home, &game, &sources, is_cut, &self.fm_current_dir) {
             Ok(count) => {
+                horizon_client::internet_music::invalidate_offline_cache();
                 if is_cut {
                     self.fm_clipboard = None;
                 }
@@ -2110,6 +2112,7 @@ impl Catalog {
         let game = self.config.game_home(home);
         match crate::document_store::fm_delete(home, &game, &paths) {
             Ok(count) => {
+                horizon_client::internet_music::invalidate_offline_cache();
                 self.fm_selected.clear();
                 self.status = format!("Deleted {count} item(s).");
                 self.refresh(home);
@@ -2128,6 +2131,7 @@ impl Catalog {
         let new_name = self.fm_input_text.trim().to_owned();
         match crate::document_store::fm_rename(home, &game, &target_rel, &new_name) {
             Ok(_) => {
+                horizon_client::internet_music::invalidate_offline_cache();
                 self.fm_modal = None;
                 self.editing = None;
                 self.fm_selected.clear();
@@ -2149,6 +2153,7 @@ impl Catalog {
         let folder_name = self.fm_input_text.trim().to_owned();
         match crate::document_store::fm_mkdir(home, &game, &self.fm_current_dir, &folder_name) {
             Ok(_) => {
+                horizon_client::internet_music::invalidate_offline_cache();
                 self.fm_modal = None;
                 self.editing = None;
                 crate::platform::hide();

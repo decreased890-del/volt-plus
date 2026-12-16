@@ -23,6 +23,9 @@ struct Request {
     kind: Kind,
     appearance: Option<(crate::skins::library::Kind, String)>,
     target_dir: Option<PathBuf>,
+    /// `Some(None)` imports audio into `musics/` (`Exported Music's`);
+    /// `Some(Some(name))` also adds each imported song to custom playlist `name`.
+    music_import: Option<Option<String>>,
     control_import: bool,
     auto_replace_batch: bool,
     export_bytes: Option<(Vec<u8>, String)>,
@@ -149,6 +152,7 @@ pub fn begin(kind: Kind, home: PathBuf) -> std::result::Result<(), String> {
             kind,
             appearance: None,
             target_dir: None,
+            music_import: None,
             control_import: false,
             auto_replace_batch: false,
             export_bytes: None,
@@ -197,6 +201,7 @@ pub fn begin_appearance(
             kind: Kind::Packs,
             appearance: Some((kind, account_key)),
             target_dir: None,
+            music_import: None,
             control_import: false,
             auto_replace_batch: false,
             export_bytes: None,
@@ -241,6 +246,7 @@ pub fn begin_into_dir(target_dir: PathBuf) -> std::result::Result<(), String> {
             kind: dir_kind,
             appearance: None,
             target_dir: Some(target_dir),
+            music_import: None,
             control_import: false,
             auto_replace_batch: false,
             export_bytes: None,
@@ -285,6 +291,7 @@ pub fn begin_folder_into_dir(target_dir: PathBuf) -> std::result::Result<(), Str
             kind: dir_kind,
             appearance: None,
             target_dir: Some(target_dir),
+            music_import: None,
             control_import: false,
             auto_replace_batch: false,
             export_bytes: None,
@@ -304,6 +311,92 @@ pub fn begin_folder_into_dir(target_dir: PathBuf) -> std::result::Result<(), Str
 /// Opens Android's `ACTION_OPEN_DOCUMENT` picker to import a control preset JSON file,
 /// import an `MCPE` or `GoyControl` layout. Pojav and Zalith files are
 /// preserved separately but cannot be activated until their engines are wired.
+pub fn begin_music_import(
+    home: PathBuf,
+    playlist_name: Option<String>,
+) -> std::result::Result<(), String> {
+    if busy() {
+        return Err("Finish or cancel the current import first".into());
+    }
+    CANCEL.store(false, Ordering::Relaxed);
+    crate::platform::hide();
+    let cache = crate::platform::cache_dir()
+        .ok_or("Could not access the Android import cache")?
+        .join("music-imports");
+    let target_dir = horizon_client::internet_music::musics_dir(&home);
+    let _ = std::fs::create_dir_all(&target_dir);
+    let clean_playlist = playlist_name
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty() && !horizon_client::internet_music::is_virtual_playlist(s));
+    {
+        let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        s.status_title = match &clean_playlist {
+            Some(pl) => format!("Adding songs to '{pl}'..."),
+            None => "Adding songs to Exported Music's...".into(),
+        };
+        s.status_detail =
+            "Choose one or more audio files (.mp3, .ogg, .m4a, .wav, .flac)...".into();
+        s.progress = Some(0.08);
+        s.request = Some(Request {
+            kind: Kind::Packs,
+            appearance: None,
+            target_dir: Some(target_dir),
+            music_import: Some(clean_playlist.clone()),
+            control_import: false,
+            auto_replace_batch: false,
+            export_bytes: None,
+            export_source_path: None,
+            home,
+            cache,
+        });
+    }
+    if !crate::native_ime::pick_document() {
+        picker_failed("Android document picker is unavailable");
+        return Err("Android document picker is unavailable".into());
+    }
+    let prompt = match clean_playlist {
+        Some(pl) => format!("Select audio files to add to '{pl}'"),
+        None => "Select audio files to add to Exported Music's".into(),
+    };
+    notice(prompt, false);
+    Ok(())
+}
+
+fn sanitize_music_filename(raw: &str) -> String {
+    let base = raw.trim().rsplit(['/', '\\']).next().unwrap_or("").trim();
+    let mut cleaned: String = base
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|' | '/' | '\\') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    while cleaned.contains("..") {
+        cleaned = cleaned.replace("..", "_");
+    }
+    cleaned = cleaned.trim_start_matches('.').trim().to_owned();
+    if cleaned.len() > 180 {
+        let (stem, ext) = match cleaned.rfind('.') {
+            Some(dot) if dot > 0 && cleaned.len() - dot <= 10 => (&cleaned[..dot], &cleaned[dot..]),
+            _ => (cleaned.as_str(), ""),
+        };
+        let budget = 180usize.saturating_sub(ext.len());
+        let mut end = budget.min(stem.len());
+        while end > 0 && !stem.is_char_boundary(end) {
+            end -= 1;
+        }
+        cleaned = format!("{}{ext}", &stem[..end]);
+    }
+    if cleaned.is_empty() {
+        "song.mp3".to_owned()
+    } else {
+        cleaned
+    }
+}
+
 pub fn begin_control_import(game_home: PathBuf) -> std::result::Result<(), String> {
     if busy() {
         return Err("Finish or cancel the current import first".into());
@@ -322,6 +415,7 @@ pub fn begin_control_import(game_home: PathBuf) -> std::result::Result<(), Strin
             kind: Kind::Packs,
             appearance: None,
             target_dir: None,
+            music_import: None,
             control_import: true,
             auto_replace_batch: false,
             export_bytes: None,
@@ -365,6 +459,7 @@ pub fn begin_control_export(
             kind: Kind::Packs,
             appearance: None,
             target_dir: None,
+            music_import: None,
             control_import: false,
             auto_replace_batch: false,
             export_bytes: Some((bytes, suggested_name.clone())),
@@ -409,6 +504,7 @@ pub fn begin_file_export(
             kind: Kind::Packs,
             appearance: None,
             target_dir: None,
+            music_import: None,
             control_import: false,
             auto_replace_batch: false,
             export_bytes: None,
@@ -773,6 +869,8 @@ pub extern "system" fn document_result(
                 let mut env = vm.attach_current_thread()?;
                 let fallback = if pending.appearance.is_some() {
                     "skin.png"
+                } else if pending.music_import.is_some() {
+                    "song.mp3"
                 } else if pending.kind == Kind::Mods {
                     "import.hmod"
                 } else {
@@ -831,7 +929,14 @@ pub extern "system" fn document_result(
                         .unwrap_or_else(|| "No files could be imported".to_owned())
                         .into());
                 }
-                let msg = if let Some(err) = first_err {
+                let msg = if let Some(pl) = &batch_req.music_import {
+                    let target_lbl = pl.as_deref().unwrap_or("Exported Music's");
+                    if let Some(err) = first_err {
+                        format!("Added {ok_count}/{total} song(s) to '{target_lbl}' ({err})")
+                    } else {
+                        format!("Added {ok_count} song(s) to '{target_lbl}'!")
+                    }
+                } else if let Some(err) = first_err {
                     format!("Imported {ok_count}/{total} files ({err})")
                 } else {
                     format!("Imported all {ok_count} files successfully!")
@@ -899,7 +1004,22 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
         return Ok(());
     }
     if let Some(target_dir) = request.target_dir {
+        let in_musics = request.music_import.is_some()
+            || target_dir
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.eq_ignore_ascii_case("musics"));
+        let name = if in_musics {
+            sanitize_music_filename(&name)
+        } else {
+            name
+        };
         crate::document_store::validate_entry_name(&name)?;
+        if request.music_import.is_some()
+            && !horizon_client::internet_music::is_supported_audio_path(std::path::Path::new(&name))
+        {
+            return Err("Choose audio files (.mp3, .ogg, .m4a, .wav, .flac, .opus, .aac, .aiff)".into());
+        }
         std::fs::create_dir_all(&target_dir)?;
         if std::fs::symlink_metadata(&target_dir)?
             .file_type()
@@ -1089,10 +1209,21 @@ fn stage(request: Request, mut input: std::fs::File, name: String) -> Result<()>
                 std::fs::copy(&staged, &dest)?;
                 let _ = std::fs::remove_file(&staged);
             }
-            notice(
-                format!("Imported '{final_name}' into current folder."),
-                true,
-            );
+            horizon_client::internet_music::invalidate_offline_cache();
+            if let Some(maybe_playlist) = &request.music_import {
+                if let Some(pl_name) = maybe_playlist {
+                    let track = horizon_client::internet_music::exported_track_for_path(&dest);
+                    let _ = horizon_client::internet_music::add_track_to_playlist(pl_name, track);
+                    notice(format!("Added '{final_name}' to '{pl_name}'."), true);
+                } else {
+                    notice(format!("Added '{final_name}' to Exported Music's."), true);
+                }
+            } else {
+                notice(
+                    format!("Imported '{final_name}' into current folder."),
+                    true,
+                );
+            }
             Ok(())
         })();
         if res.is_err() {

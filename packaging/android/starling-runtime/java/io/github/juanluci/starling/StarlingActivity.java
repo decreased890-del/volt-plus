@@ -88,6 +88,9 @@ public class StarlingActivity extends NativeActivity {
     private static final int MOD_PERMISSIONS = 3;
     /** The launcher's file picker (Horizon Android's): its answer goes to nativeDocumentResult. */
     private static final int PICK_DOCUMENT = 4101;
+    /** In-game Music's tab file picker for adding local songs directly into musics/. */
+    private static final int PICK_MUSIC = 4104;
+    private volatile String pendingMusicPlaylist;
 
     /** The build with native mods this game runs (loadGame), or null for the APK's own. */
     private File modBuild;
@@ -249,9 +252,10 @@ public class StarlingActivity extends NativeActivity {
         String selected = playerFolder(context);
         // A profile can contain short-lived session files. Only player files may be
         // exported by the DocumentsProvider, even when the folder is in shared storage.
-        return selected != null
+        GameFolder folder = selected != null
                 ? new GameFolder(new File(selected), true)
                 : new GameFolder(context.getFilesDir(), true);
+        return folder.withSharedMusics(new File(context.getFilesDir(), "musics"));
     }
 
     static String bootstrapFolder(Context context, String requested) {
@@ -644,6 +648,12 @@ public class StarlingActivity extends NativeActivity {
         } else if (requestCode == PICK_DOCUMENT) {
             nativeDocumentResult(requestCode, resultCode,
                     data == null || data.getData() == null ? null : data.getData().toString());
+        } else if (requestCode == PICK_MUSIC) {
+            final String playlist = pendingMusicPlaylist;
+            pendingMusicPlaylist = null;
+            if (resultCode == RESULT_OK && data != null) {
+                importPickedMusic(data, playlist);
+            }
         }
     }
 
@@ -1073,6 +1083,217 @@ public class StarlingActivity extends NativeActivity {
                 }
             }
         });
+    }
+
+    /** Opens Android's file picker (multi-select) to add local songs into the shared musics
+     * folder and optionally attach them to {@code playlistName}. */
+    public boolean pickMusicFiles(final String playlistName) {
+        pendingMusicPlaylist = (playlistName != null && !playlistName.trim().isEmpty())
+                ? playlistName.trim()
+                : null;
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivityForResult(intent, PICK_MUSIC);
+                } catch (ActivityNotFoundException e) {
+                    pendingMusicPlaylist = null;
+                }
+            }
+        });
+        return true;
+    }
+
+    private static String sanitizeAudioFilename(String raw) {
+        String base = (raw == null || raw.trim().isEmpty()) ? "song.mp3" : raw.trim();
+        int slash = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
+        if (slash >= 0) {
+            base = base.substring(slash + 1);
+        }
+        StringBuilder sb = new StringBuilder(base.length());
+        for (int i = 0; i < base.length(); i++) {
+            char c = base.charAt(i);
+            if (c < 0x20 || c == ':' || c == '*' || c == '?' || c == '"'
+                    || c == '<' || c == '>' || c == '|' || c == '/' || c == '\\') {
+                sb.append('_');
+            } else {
+                sb.append(c);
+            }
+        }
+        String cleaned = sb.toString().replace("..", "_").trim();
+        while (cleaned.startsWith(".")) {
+            cleaned = cleaned.substring(1).trim();
+        }
+        if (cleaned.isEmpty()) {
+            cleaned = "song.mp3";
+        }
+        return cleaned;
+    }
+
+    private static boolean isSupportedAudioName(String name) {
+        int dot = name.lastIndexOf('.');
+        if (dot < 0) return false;
+        String ext = name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+        switch (ext) {
+            case "mp3":
+            case "wav":
+            case "ogg":
+            case "opus":
+            case "flac":
+            case "aac":
+            case "m4a":
+            case "aiff":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void importPickedMusic(Intent data, final String playlistName) {
+        final java.util.List<android.net.Uri> uris = new java.util.ArrayList<>();
+        android.content.ClipData clip = data.getClipData();
+        if (clip != null && clip.getItemCount() > 0) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                android.net.Uri u = clip.getItemAt(i) != null ? clip.getItemAt(i).getUri() : null;
+                if (u != null) uris.add(u);
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        if (uris.isEmpty()) return;
+        final Context appCtx = getApplicationContext();
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                File musicsDir = new File(appCtx.getFilesDir(), "musics");
+                musicsDir.mkdirs();
+                new File(musicsDir, "downloaded").mkdirs();
+                StringBuilder pendingLines = new StringBuilder();
+                int imported = 0;
+                int skipped = 0;
+                final long maxBytes = 256L * 1024L * 1024L;
+                byte[] buf = new byte[65536];
+                for (android.net.Uri uri : uris) {
+                    String display = null;
+                    try (android.database.Cursor c = appCtx.getContentResolver().query(
+                            uri,
+                            new String[] {android.provider.OpenableColumns.DISPLAY_NAME},
+                            null, null, null)) {
+                        if (c != null && c.moveToFirst() && !c.isNull(0)) {
+                            display = c.getString(0);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    String name = sanitizeAudioFilename(display != null ? display : "song.mp3");
+                    if (!isSupportedAudioName(name)) {
+                        String mime = null;
+                        try {
+                            mime = appCtx.getContentResolver().getType(uri);
+                        } catch (Throwable ignored) {
+                        }
+                        if (mime != null && mime.toLowerCase(java.util.Locale.ROOT).startsWith("audio/")
+                                && name.indexOf('.') < 0) {
+                            String ext = android.webkit.MimeTypeMap.getSingleton()
+                                    .getExtensionFromMimeType(mime.toLowerCase(java.util.Locale.ROOT));
+                            name = name + "." + (ext != null && !ext.isEmpty() ? ext : "mp3");
+                        }
+                    }
+                    if (!isSupportedAudioName(name)) {
+                        skipped++;
+                        continue;
+                    }
+                    File part = new File(musicsDir, ".import-" + System.nanoTime() + ".part");
+                    try (java.io.InputStream in = appCtx.getContentResolver().openInputStream(uri);
+                         java.io.OutputStream out = new java.io.FileOutputStream(part)) {
+                        if (in == null) {
+                            skipped++;
+                            part.delete();
+                            continue;
+                        }
+                        long total = 0;
+                        int n;
+                        boolean tooBig = false;
+                        while ((n = in.read(buf)) >= 0) {
+                            total += n;
+                            if (total > maxBytes) {
+                                tooBig = true;
+                                break;
+                            }
+                            out.write(buf, 0, n);
+                        }
+                        out.flush();
+                        if (tooBig || total == 0) {
+                            skipped++;
+                            part.delete();
+                            continue;
+                        }
+                    } catch (Throwable ignored) {
+                        skipped++;
+                        part.delete();
+                        continue;
+                    }
+                    int dot = name.lastIndexOf('.');
+                    String stem = dot > 0 ? name.substring(0, dot) : name;
+                    String ext = dot > 0 ? name.substring(dot) : "";
+                    File dest = null;
+                    for (int i = 0; i < 1000; i++) {
+                        File cand = new File(musicsDir, i == 0 ? name : stem + " (" + i + ")" + ext);
+                        if (!cand.exists()) {
+                            dest = cand;
+                            break;
+                        }
+                    }
+                    if (dest == null || !part.renameTo(dest)) {
+                        part.delete();
+                        skipped++;
+                        continue;
+                    }
+                    imported++;
+                    if (playlistName != null) {
+                        String cleanPl = playlistName.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
+                        pendingLines.append(cleanPl).append('\t').append(dest.getAbsolutePath()).append('\n');
+                    }
+                }
+                if (imported > 0) {
+                    try {
+                        File musicMeta = new File(appCtx.getFilesDir(), "music");
+                        musicMeta.mkdirs();
+                        File pendingFile = new File(musicMeta, ".pending-playlist-adds");
+                        java.nio.file.Files.write(
+                                pendingFile.toPath(),
+                                pendingLines.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                                java.nio.file.StandardOpenOption.CREATE,
+                                java.nio.file.StandardOpenOption.APPEND);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                final int ok = imported;
+                final int bad = skipped;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        String msg;
+                        if (ok > 0 && playlistName != null) {
+                            msg = "Added " + ok + " song(s) to \"" + playlistName + "\"";
+                        } else if (ok > 0) {
+                            msg = "Added " + ok + " song(s) to Exported Music's";
+                        } else if (bad > 0) {
+                            msg = "Choose audio files (.mp3, .ogg, .m4a, .wav, .flac)";
+                        } else {
+                            return;
+                        }
+                        android.widget.Toast.makeText(appCtx, msg, android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+        }, "volt-music-import");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** The system's file picker; the file chosen goes to the game's import inbox. */

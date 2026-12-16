@@ -138,3 +138,38 @@ class FollowupContracts(unittest.TestCase):
         self.assertGreaterEqual(launcher.count('mirror_launcher_touch('), 4)
         self.assertGreaterEqual(pages.count('mirror_launcher_touch('), 3)
         self.assertGreaterEqual(catalog.count('mirror_launcher_touch('), 2)
+
+    def test_music_saf_import_and_v121_regressions(self):
+        sr = ROOT / 'packaging/android/starling-runtime/java/io/github/juanluci/starling'
+        gf = (sr / 'GameFolder.java').read_text()
+        gfp = (sr / 'GameFolderProvider.java').read_text()
+        sa = (sr / 'StarlingActivity.java').read_text()
+        for needle in ['"musics"', 'withSharedMusics', 'copyTreeVerified',
+                       'FileAlreadyExistsException', 'String move(']:
+            self.assertIn(needle, gf)
+        for needle in ['FLAG_SUPPORTS_COPY', 'FLAG_SUPPORTS_MOVE',
+                       'copyDocument(', 'moveDocument(', 'removeDocument(',
+                       'audioExtensionForMime']:
+            self.assertIn(needle, gfp)
+        self.assertIn('new GameFolder(new File(selected), true)', sa)
+        self.assertIn('PICK_MUSIC = 4104', sa)
+        self.assertIn('pickMusicFiles(', sa)
+
+        ha = ROOT / 'crates/horizon-client/src/android'
+        im = (ROOT / 'crates/horizon-client/src/internet_music.rs').read_text()
+        ds = (ha / 'document_store.rs').read_text()
+        docs = (ha / 'documents.rs').read_text()
+        plat = (ha / 'platform.rs').read_text()
+        pages = (ha / 'launcher_pages.rs').read_text()
+        launcher = (ha / 'launcher.rs').read_text()
+        for needle in ['pub fn register_extra_root(', 'drain_pending_playlist_adds_locked',
+                       'pub fn is_supported_audio_path(', 'pub fn exported_track_for_path(']:
+            self.assertIn(needle, im)
+        self.assertIn('verify_no_symlinks_in', ds)
+        self.assertIn('["performance", "recordings", "musics"]', ds)
+        self.assertIn('pub fn begin_music_import(', docs)
+        self.assertIn('sanitize_music_filename', docs)
+        self.assertIn('map_to_game_folder_id', plat)
+        self.assertIn('Action::MusicImportSongs', pages)
+        self.assertIn('+ Add Songs', pages)
+        self.assertIn('self.catalog.page != Page::Music', launcher)

@@ -1,3 +1,124 @@
+diff --git a/crates/starling-catalog/src/lib.rs b/crates/starling-catalog/src/lib.rs
+index 56896d9d..872937ec 100644
+--- a/crates/starling-catalog/src/lib.rs
++++ b/crates/starling-catalog/src/lib.rs
+@@ -75,15 +75,33 @@ impl Pages {
+         limit: usize,
+         all: impl FnOnce() -> Result<Vec<Project>, String>,
+     ) -> Result<Vec<Project>, String> {
+-        let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
+-        let current = kept
+-            .as_ref()
+-            .is_some_and(|(t, at, _)| offset > 0 && t == text && at.elapsed() < PAGES_LAST);
+-        if !current {
+-            *kept = Some((text.to_owned(), std::time::Instant::now(), all()?));
++        {
++            let kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
++            if let Some((t, at, list)) = kept.as_ref() {
++                if t == text && at.elapsed() < PAGES_LAST {
++                    return Ok(list
++                        .iter()
++                        .filter(|p| !hidden_native_mod(p))
++                        .skip(offset)
++                        .take(limit)
++                        .cloned()
++                        .collect());
++                }
++            }
+         }
+-        let (_, _, list) = kept.as_ref().expect("kept above");
+-        Ok(list.iter().skip(offset).take(limit).cloned().collect())
++        // Fetch without holding the mutex so a slow request never blocks tab switches, new
++        // searches, or retries.
++        let fresh = all()?;
++        let slice = fresh
++            .iter()
++            .filter(|p| !hidden_native_mod(p))
++            .skip(offset)
++            .take(limit)
++            .cloned()
++            .collect();
++        *self.0.lock().unwrap_or_else(|e| e.into_inner()) =
++            Some((text.to_owned(), std::time::Instant::now(), fresh));
++        Ok(slice)
+     }
+ }
+ 
+@@ -98,6 +116,9 @@ pub fn search(
+ ) -> Result<Vec<Project>, String> {
+     match shelf {
+         Shelf::Mods => {
++            // Serve the last verified signed index immediately when present on disk and refresh it
++            // in the background so opening Browse does not stall on a cold network request.
++            let _ = browser::sunrise::prime_from_cache_and_refresh();
+             // Left out first, then paged: a page that lost all its rows would look like the end.
+             let all = || {
+                 let mut query = Query::new(text, Kind::Mod);
+@@ -108,7 +129,6 @@ pub fn search(
+                         .into_iter()
+                         .filter(|p| p.support().installable())
+                         .filter(|p| NATIVE_MODS_BUILD || !is_native_mod(p))
+-                        .filter(|p| !hidden_native_mod(p))
+                         .collect(),
+                 )
+             };
+@@ -147,12 +167,18 @@ pub fn search(
+ /// format, and Starling converts these. Only Iris's and OptiFine's: what Modrinth files as a shader
+ /// for the other loaders is no pack the game can read.
+ fn modrinth_shader_packs(text: &str, offset: usize, limit: usize) -> Result<Vec<Project>, String> {
+-    let mut request = ureq::AgentBuilder::new()
+-        .user_agent(USER_AGENT)
+-        .timeout_connect(std::time::Duration::from_secs(15))
+-        .timeout_read(std::time::Duration::from_secs(30))
+-        .build()
++    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
++    let agent = AGENT.get_or_init(|| {
++        ureq::AgentBuilder::new()
++            .resolver(browser::download::PreferIpv4Resolver)
++            .user_agent(USER_AGENT)
++            .timeout_connect(std::time::Duration::from_secs(8))
++            .timeout_read(std::time::Duration::from_secs(15))
++            .build()
++    });
++    let mut request = agent
+         .get(MODRINTH_API)
++        .timeout(std::time::Duration::from_secs(15))
+         .query(
+             "facets",
+             r#"[["project_type:shader"],["categories:iris","categories:optifine"]]"#,
+@@ -222,13 +248,16 @@ pub fn caution(project: &Project) -> Option<String> {
+     }
+ }
+ 
+-/// The native mods this game can't play, which the Mods shelf leaves out: the game says which
+-/// (`sunrise_client::starling_store::catalog_hidden`), once, before its first search.
+-static HIDDEN_NATIVE_MODS: std::sync::OnceLock<HashSet<String>> = std::sync::OnceLock::new();
++/// The native mods this game can't play, which the Mods shelf leaves out: the game populates this
++/// asynchronously from `sunrise_client::starling_store::catalog_hidden` so opening the catalog
++/// never waits on GitHub before showing mods.
++static HIDDEN_NATIVE_MODS: std::sync::Mutex<Option<HashSet<String>>> = std::sync::Mutex::new(None);
+ 
+-/// Leaves the native mods `ids` off the Mods shelf. Only the first call counts.
++/// Leaves the native mods `ids` off the Mods shelf.
+ pub fn hide_native_mods(ids: impl IntoIterator<Item = String>) {
+-    let _ = HIDDEN_NATIVE_MODS.set(ids.into_iter().collect());
++    *HIDDEN_NATIVE_MODS
++        .lock()
++        .unwrap_or_else(|e| e.into_inner()) = Some(ids.into_iter().collect());
+ }
+ 
+ /// Starling: any mod of the registries the store lists as failed for good, not only native ones (a Horizon
+@@ -236,7 +265,9 @@ pub fn hide_native_mods(ids: impl IntoIterator<Item = String>) {
+ fn hidden_native_mod(project: &Project) -> bool {
+     project.source == SourceId::Sunrise
+         && HIDDEN_NATIVE_MODS
+-            .get()
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .as_ref()
+             .is_some_and(|ids| ids.contains(&project.id))
+ }
+ 
 diff --git a/crates/starling-platform/assets/lang/en_us.json b/crates/starling-platform/assets/lang/en_us.json
 index b9d0555f..7334458e 100644
 --- a/crates/starling-platform/assets/lang/en_us.json
@@ -324,7 +445,7 @@ index 04e1690b..734f9d85 100644
              .map(|hit| (hit.distance, hit.pickable.then_some(hit.id)))
      }
 diff --git a/crates/sunrise-client-gameplay/src/game/game_client.rs b/crates/sunrise-client-gameplay/src/game/game_client.rs
-index 9947579f..e173b219 100644
+index 9947579f..dda01814 100644
 --- a/crates/sunrise-client-gameplay/src/game/game_client.rs
 +++ b/crates/sunrise-client-gameplay/src/game/game_client.rs
 @@ -2583,6 +2583,7 @@ impl crate::game::ClientGame<'_> {
@@ -368,6 +489,15 @@ index 9947579f..e173b219 100644
          let player = (self.common.player.as_ref()).map_or(camera.to_array(), |p| {
              [p.position.x, p.position.y, p.position.z]
          });
+@@ -5162,7 +5169,7 @@ impl crate::game::ClientGame<'_> {
+                 .client
+                 .boss_overlay
+                 .darken_amount(self.common.clock.fraction() as f32),
+-            menu_blur: self.menu_blur(),
++            menu_blur: self.active_menu_blur(),
+             menu_blur_cache,
+             post_effects: sunrise_client::post_chain::Request {
+                 effects: &requested_post_effects,
 diff --git a/crates/sunrise-client-gameplay/src/game/interface/fov.rs b/crates/sunrise-client-gameplay/src/game/interface/fov.rs
 index 818e2d06..d0055542 100644
 --- a/crates/sunrise-client-gameplay/src/game/interface/fov.rs
@@ -464,9 +594,18 @@ index 2a167b4d..5a7bda6b 100644
          music_layers.tick(&layers, &mut HookedSounds(self));
          self.client.music_layers = music_layers;
 diff --git a/crates/sunrise-client-gameplay/src/game/interface/options.rs b/crates/sunrise-client-gameplay/src/game/interface/options.rs
-index 719d0b2a..071f5958 100644
+index 719d0b2a..bd38b0b9 100644
 --- a/crates/sunrise-client-gameplay/src/game/interface/options.rs
 +++ b/crates/sunrise-client-gameplay/src/game/interface/options.rs
+@@ -623,7 +623,7 @@ impl crate::game::ClientGame<'_> {
+                 Event::SliderDrag => {
+                     #[cfg(target_os = "android")]
+                     self.mobile_options_apply(false);
+-                    self.apply_settings();
++                    self.apply_slider_drag_settings();
+                 }
+                 // Options.createSoundSliderOptionInstance: the preview plays
+                 // only without a level (on the title screen's options).
 @@ -913,7 +913,7 @@ impl crate::game::ClientGame<'_> {
          let vsync = self.effective_vsync();
          let s = &self.client.settings;
@@ -504,6 +643,31 @@ index 29bdc506..1d43b1d2 100644
              ..Keys::default()
          }
          .with_stick(stick);
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/render_settings.rs b/crates/sunrise-client-gameplay/src/game/interface/render_settings.rs
+index 75ea2705..dd760e81 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/render_settings.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/render_settings.rs
+@@ -173,6 +173,20 @@ impl crate::game::ClientGame<'_> {
+         Ok(())
+     }
+ 
++    /// Lightweight update run while actively dragging a slider: updates audio gains and gamma
++    /// immediately without flushing the cached menu blur, rebuilding chunk meshes, or recompiling
++    /// post-processing pipelines until release (`Event::Changed`).
++    pub fn apply_slider_drag_settings(&mut self) {
++        let s = &self.client.settings;
++        self.client.audio.0.master = s.master_volume as f32;
++        let mut volumes = s.volumes.map(|gain| gain as f32);
++        volumes[0] = 1.0;
++        sunrise_client::settings::set_source_volumes(volumes);
++        if let Some(r) = self.client.renderer.0.as_mut() {
++            r.gamma = sunrise_client::volt_mods::fullbright_gamma(s.gamma as f32);
++        }
++    }
++
+     pub fn apply_settings(&mut self) {
+         #[cfg(target_os = "android")]
+         crate::android::apply_display_settings(&self.client.settings);
 diff --git a/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs b/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
 index bf3642fd..e603e9f8 100644
 --- a/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
@@ -612,6 +776,41 @@ index bf3642fd..e603e9f8 100644
          let frame = self
              .client
              .client_pack
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/screen_backgrounds/starling.rs b/crates/sunrise-client-gameplay/src/game/interface/screen_backgrounds/starling.rs
+index 61084604..ceb503f6 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/screen_backgrounds/starling.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/screen_backgrounds/starling.rs
+@@ -13,8 +13,29 @@ impl crate::game::ClientGame<'_> {
+     /// one. Adapted from Vasysik/sunrise-android (`was_menu_blurred`, `skip_world_for_blur`,
+     /// its commit 77b9e17f76), MIT, copyright (c) 2026 Ludovic Marie and the Horizon
+     /// contributors.
+-    pub(in crate::game) fn menu_blur_cache(&mut self) -> (bool, bool) {
++    /// Effective blur radius for the current frame. While actively dragging an options slider in a
++    /// paused game, hold the already-cached blurred frame radius so scrubbing sliders (especially
++    /// Menu Background Blur) stays at full frame rate; releasing applies the new blur radius once.
++    pub(in crate::game) fn active_menu_blur(&self) -> Option<f32> {
+         let radius = self.menu_blur();
++        if self.client.screen == sunrise_gameplay_common::game::Screen::Options
++            && self.client.chat_ui.options.dragging_slider()
++            && self.pauses_game()
++            && !self.shows_panorama()
++            && let Some(kept) = self
++                .client
++                .renderer
++                .0
++                .as_ref()
++                .and_then(|r| r.kept_menu_blur_radius())
++        {
++            return Some(kept);
++        }
++        radius
++    }
++
++    pub(in crate::game) fn menu_blur_cache(&mut self) -> (bool, bool) {
++        let radius = self.active_menu_blur();
+         let keep = radius.is_some() && self.pauses_game() && !self.shows_panorama();
+         let was = std::mem::replace(&mut self.client.menu_blur_kept, keep);
+         let Some(renderer) = self.client.renderer.0.as_mut() else {
 diff --git a/crates/sunrise-client-gameplay/src/game/interface/shader_packs.rs b/crates/sunrise-client-gameplay/src/game/interface/shader_packs.rs
 index 39dd8d33..4095f111 100644
 --- a/crates/sunrise-client-gameplay/src/game/interface/shader_packs.rs
@@ -625,10 +824,22 @@ index 39dd8d33..4095f111 100644
      }
  
 diff --git a/crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs b/crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
-index be9332e9..bcc25cf6 100644
+index be9332e9..0a70a044 100644
 --- a/crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
 +++ b/crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
-@@ -724,6 +724,8 @@ impl Loading {
+@@ -718,12 +718,19 @@ impl Loading {
+                     self.apply_menu_settings();
+                 }
+                 Event::SliderDrag => {
+-                    self.apply_menu_settings();
++                    if let Some(renderer) = &mut self.renderer {
++                        renderer.gamma = self.settings.gamma as f32;
++                    }
++                    let mut volumes = self.settings.volumes.map(|gain| gain as f32);
++                    volumes[0] = 1.0;
++                    sunrise_client::settings::set_source_volumes(volumes);
+                 }
+                 Event::Close if self.menu.options.resource_error.is_some() => {}
                  Event::Close => {
                      self.menu.options_open = false;
                      self.menu.dragging = false;
@@ -637,6 +848,19 @@ index be9332e9..bcc25cf6 100644
                      self.save_menu_settings();
                  }
                  Event::Language(code) => {
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs b/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+index 6898ea1b..39c621e2 100644
+--- a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+@@ -386,7 +386,7 @@ impl Loading {
+                     && !self.touch_pointer.down()
+                     && self.menu_options_slider_at(touch)
+                 {
+-                    self.touch_pointer.prefer_slider();
++                    self.touch_pointer.prefer_slider_track();
+                 }
+                 self.touch_pointer.event(touch, slop, Instant::now())
+             }
 diff --git a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen/starling.rs b/crates/sunrise-client-gameplay/src/game/runtime/loading_screen/starling.rs
 index 404a96e7..ba279cc1 100644
 --- a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen/starling.rs
@@ -701,7 +925,7 @@ index fa081974..843b95c5 100644
               Allow. They are copied: Horizon Android keeps its own.",
              "Bring them over",
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
-index 9101805a..09b3ed84 100644
+index 9101805a..9d443b30 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 @@ -15,6 +15,15 @@ use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
@@ -1584,7 +1808,19 @@ index 9101805a..09b3ed84 100644
          self.client.mobile.ui.clear_modifiers();
          if cancelled && matches!(self.client.screen, Screen::Inventory | Screen::Creative) {
              self.client.inv_clicks = Default::default();
-@@ -2586,6 +3151,305 @@ impl crate::game::ClientGame<'_> {
+@@ -2192,7 +2757,10 @@ impl crate::game::ClientGame<'_> {
+         }
+     }
+     fn android_menu_touch_release(&mut self, phase: TouchPhase) {
+-        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
++        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled)
++            && !self.client.touch.pointer.down()
++            && !self.client.mobile.ui.is_dragging_pointer()
++        {
+             self.client.chat_ui.options.release_touch_focus();
+             self.client.cursor = (-1., -1.);
+         }
+@@ -2586,6 +3154,305 @@ impl crate::game::ClientGame<'_> {
              _ => false,
          })
      }
@@ -1891,7 +2127,7 @@ index 9101805a..09b3ed84 100644
  
  #[cfg(test)]
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs b/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
-index 4b396a08..19adc0e1 100644
+index 4b396a08..bfcb18c5 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
 @@ -11,7 +11,8 @@ use starling_catalog::{
@@ -1968,7 +2204,7 @@ index 4b396a08..19adc0e1 100644
  }
  
  #[derive(Default)]
-@@ -244,10 +255,168 @@ fn auto_updates_on(home: &std::path::Path) -> bool {
+@@ -244,10 +255,187 @@ fn auto_updates_on(home: &std::path::Path) -> bool {
      !home.join(AUTO_UPDATES_OFF).exists()
  }
  
@@ -2065,14 +2301,33 @@ index 4b396a08..19adc0e1 100644
 +}
 +
 +fn load_icon_blocking(home: &std::path::Path, url: &str) -> Option<DecodedIcon> {
++    struct PreferIpv4Resolver;
++    impl ureq::Resolver for PreferIpv4Resolver {
++        fn resolve(&self, netloc: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
++            use std::net::ToSocketAddrs;
++            let mut addrs: Vec<std::net::SocketAddr> = netloc.to_socket_addrs()?.collect();
++            addrs.sort_by_key(|a| !a.is_ipv4());
++            Ok(addrs)
++        }
++    }
++    static ICON_AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
 +    let bytes = if let Ok(path) = starling_catalog::browser::images::fetch(home, url, 64) {
 +        std::fs::read(path).ok()
 +    } else {
 +        None
 +    }
 +    .or_else(|| {
-+        let resp = ureq::get(url)
-+            .timeout(Duration::from_secs(6))
++        let agent = ICON_AGENT.get_or_init(|| {
++            ureq::AgentBuilder::new()
++                .resolver(PreferIpv4Resolver)
++                .user_agent("volt-plus/1.2.1")
++                .timeout_connect(Duration::from_secs(4))
++                .timeout_read(Duration::from_secs(6))
++                .build()
++        });
++        let resp = agent
++            .get(url)
++            .timeout(Duration::from_secs(8))
 +            .call()
 +            .ok()?;
 +        let mut buf = Vec::new();
@@ -2140,7 +2395,7 @@ index 4b396a08..19adc0e1 100644
      (state, remove)
  }
  
-@@ -352,73 +521,165 @@ fn draw_list(
+@@ -352,73 +540,165 @@ fn draw_list(
  ) {
      let (top, bottom) = (HEAD_H, ui.h - FOOT_H);
      let row_w = edge - MARGIN;
@@ -2344,7 +2599,7 @@ index 4b396a08..19adc0e1 100644
              if let Some(part) = list::shown_part(rect, top, bottom) {
                  drawn.push((part, Act::Install(i)));
              }
-@@ -430,125 +691,160 @@ fn draw_list(
+@@ -430,125 +710,160 @@ fn draw_list(
          return;
      }
      let (line, ink) = match shared.feed.tail() {
@@ -2577,7 +2832,7 @@ index 4b396a08..19adc0e1 100644
  fn draw_foot(
      ui: &mut Ui<'_>,
      card: &Catalog,
-@@ -556,7 +852,9 @@ fn draw_foot(
+@@ -556,7 +871,9 @@ fn draw_foot(
      edge: f32,
      drawn: &mut Vec<([f32; 4], Act)>,
  ) {
@@ -2588,7 +2843,7 @@ index 4b396a08..19adc0e1 100644
      let mut right = edge;
      if card.shelf == Shelf::Mods {
          let on = auto_updates_on(&card.home);
-@@ -565,54 +863,59 @@ fn draw_foot(
+@@ -565,54 +882,59 @@ fn draw_foot(
          } else {
              "Update mods automatically: Off"
          };
@@ -2683,7 +2938,75 @@ index 4b396a08..19adc0e1 100644
      }
  }
  
-@@ -850,6 +1153,77 @@ impl crate::game::ClientGame<'_> {
+@@ -629,12 +951,27 @@ impl crate::game::ClientGame<'_> {
+         // A native mod installs as the newest version the store built for this APK's build.
+         let _ = starling_catalog::browser::sunrise::BUILT
+             .set(sunrise_client::starling_store::built_here);
++        // Fetch the hidden-native-mods index once in the background so opening Browse never waits
++        // on GitHub before showing mods.
++        static HIDDEN_STARTED: std::sync::Once = std::sync::Once::new();
++        HIDDEN_STARTED.call_once(|| {
++            let _ = std::thread::Builder::new()
++                .name("catalog hidden".into())
++                .spawn(|| {
++                    starling_catalog::hide_native_mods(
++                        sunrise_client::starling_store::catalog_hidden()
++                            .iter()
++                            .cloned(),
++                    );
++                });
++        });
+         let card = &mut self.client.catalog;
+         card.home = Self::game_dir();
+         card.shown = true;
+         card.notice = card.auto_notice.take().map(|said| (said, false));
+         card.installed = starling_catalog::installed_projects(&Self::game_dir());
+         self.catalog_search();
++        self.catalog_look_for_updates();
+     }
+ 
+     /// Android's Back while the screen is open: it answers the question about a deletion with no,
+@@ -805,21 +1142,25 @@ impl crate::game::ClientGame<'_> {
+         let started = std::thread::Builder::new()
+             .name("catalog search".into())
+             .spawn(move || {
+-                // The native mods Compile v2 can't play on this build are left off the shelf.
+-                if shelf == Shelf::Mods {
+-                    starling_catalog::hide_native_mods(
+-                        sunrise_client::starling_store::catalog_hidden()
+-                            .iter()
+-                            .cloned(),
+-                    );
+-                }
+-                let found =
++                // Deliver rows as soon as search finishes; hidden-native-mod filtering and update
++                // checks run asynchronously so they cannot stall `Loading mods...`.
++                let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                     starling_catalog::search(shelf, &query, everything, ask.offset, list::PAGE)
+-                        .map_err(|e| search_failed(&e));
+-                let updates = starling_catalog::updates(&home);
+-                let mut s = worker.lock().unwrap_or_else(PoisonError::into_inner);
+-                s.feed.answer(ask, found);
+-                s.updates = updates;
++                }))
++                .unwrap_or_else(|_| Err("The catalog search stopped unexpectedly.".to_owned()))
++                .map_err(|e| search_failed(&e));
++                let ok = found.is_ok();
++                {
++                    let mut s = worker.lock().unwrap_or_else(PoisonError::into_inner);
++                    s.feed.answer(ask, found);
++                }
++                if ok && shelf == Shelf::Mods && ask.offset == 0 {
++                    let updates = starling_catalog::updates(&home);
++                    worker
++                        .lock()
++                        .unwrap_or_else(PoisonError::into_inner)
++                        .updates = updates;
++                }
+             });
+         if let Err(e) = started {
+             shared
+@@ -850,6 +1191,77 @@ impl crate::game::ClientGame<'_> {
      }
  
      /// While the screen is open: the list inside its ends, and its next page once the end is near.
@@ -2761,7 +3084,7 @@ index 4b396a08..19adc0e1 100644
      fn catalog_keep_up(&mut self) {
          let (view, content) = self.catalog_list_size();
          let card = &mut self.client.catalog;
-@@ -886,6 +1260,7 @@ impl crate::game::ClientGame<'_> {
+@@ -886,6 +1298,7 @@ impl crate::game::ClientGame<'_> {
          }
          if self.client.catalog.shown {
              self.catalog_keep_up();
@@ -2769,7 +3092,7 @@ index 4b396a08..19adc0e1 100644
          }
          self.catalog_auto_update();
          self.catalog_check_files();
-@@ -1044,12 +1419,12 @@ impl crate::game::ClientGame<'_> {
+@@ -1044,12 +1457,12 @@ impl crate::game::ClientGame<'_> {
          let (w, h) = (ui.w, ui.h);
          let edge = w - MARGIN - if card.typing { w * NAV_BAR_SHARE } else { 0.0 };
          let mut drawn = Vec::new();
@@ -5043,6 +5366,19 @@ index a882536d..59ed997a 100644
              "The game files are ready.".into(),
              None,
          ),
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
+index 530d3d0b..4aa79e68 100644
+--- a/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
+@@ -960,7 +960,7 @@ impl crate::game::ClientGame<'_> {
+             } else if self.on_options_button(p) {
+                 self.client.touch.pointer.prefer_scroll();
+             } else if self.on_options_slider(p) {
+-                self.client.touch.pointer.prefer_slider();
++                self.client.touch.pointer.prefer_slider_track();
+             }
+         }
+         let gui_scale =
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/update_offer.rs b/crates/sunrise-client-gameplay/src/game/starling/update_offer.rs
 index 8eb0c509..40f8753c 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/update_offer.rs
@@ -6132,6 +6468,32 @@ index 2e6742c8..cce3a6f9 100644
      }
      /// The settings of `text` from [`Self::read_text`]; `keep` leaves the file as it is.
      pub fn from_text(text: &str, keep: bool) -> Self {
+diff --git a/crates/sunrise-client-render/src/gfx/culling_control/starling.rs b/crates/sunrise-client-render/src/gfx/culling_control/starling.rs
+index a2c3a31b..75a6d2a1 100644
+--- a/crates/sunrise-client-render/src/gfx/culling_control/starling.rs
++++ b/crates/sunrise-client-render/src/gfx/culling_control/starling.rs
+@@ -72,6 +72,21 @@ impl Renderer {
+                 .is_some_and(|b| b.kept([self.config.width, self.config.height], radius))
+     }
+ 
++    /// Returns the cached blurred-frame radius for the current window size when a reusable menu
++    /// blur snapshot is already held.
++    pub fn kept_menu_blur_radius(&self) -> Option<f32> {
++        if !self.config.usage.contains(wgpu::TextureUsages::COPY_SRC)
++            || self.screenshot.is_some()
++            || self.hdr.is_some()
++            || self.output.frame.overlay_format != self.output.frame.format
++        {
++            return None;
++        }
++        self.menu_blur
++            .as_ref()
++            .and_then(|b| b.kept_any([self.config.width, self.config.height]))
++    }
++
+     /// Whether per-section draws are indirect multi-draws rather than one call per section.
+     pub fn indirect_draws(&self) -> bool {
+         self.multi_draw
 diff --git a/crates/sunrise-client-render/src/gfx/draw_frame.rs b/crates/sunrise-client-render/src/gfx/draw_frame.rs
 index 683bd984..858d8c00 100644
 --- a/crates/sunrise-client-render/src/gfx/draw_frame.rs
@@ -6221,11 +6583,17 @@ index 67b7b2c2..4c46aed3 100644
              // No swapchain paces offscreen frames: keep two on the GPU at most.
              self.in_flight.push_back(submission);
 diff --git a/crates/sunrise-client-render/src/gfx/overlay.rs b/crates/sunrise-client-render/src/gfx/overlay.rs
-index f5ef293f..878666b5 100644
+index f5ef293f..84e20322 100644
 --- a/crates/sunrise-client-render/src/gfx/overlay.rs
 +++ b/crates/sunrise-client-render/src/gfx/overlay.rs
-@@ -442,16 +442,75 @@ impl Renderer {
-         } else if let Some(blur) = &mut self.menu_blur {
+@@ -439,19 +439,80 @@ impl Renderer {
+             if let Some(view) = &coverage {
+                 hud_coverage::clear(encoder, view);
+             }
+-        } else if let Some(blur) = &mut self.menu_blur {
++        } else if !frame.menu_blur_cache
++            && let Some(blur) = &mut self.menu_blur
++        {
              blur.release();
          }
 -        self.hud.draw_range(
@@ -6749,6 +7117,24 @@ index fc4a627c..a452be0a 100644
      }
      /// Paper white, in nits: the player's, or on Auto the desktop's SDR white as the
      /// system `reported` it for the renderer's display, else 203 (BT.2408's reference white).
+diff --git a/crates/sunrise-client-render/src/graphics_style.rs b/crates/sunrise-client-render/src/graphics_style.rs
+index cda9ff99..db02718e 100644
+--- a/crates/sunrise-client-render/src/graphics_style.rs
++++ b/crates/sunrise-client-render/src/graphics_style.rs
+@@ -357,7 +357,12 @@ pub fn slider(
+     let (track, handle) =
+         ui::slider_sprites_ext(hover, live, state.focused, state.editing, state.held);
+     ui::nine_slice(batch, atlas, track, x, y, w, h, tint);
+-    let at = x + (position.clamp(0.0, 1.0) * (w - 8.0)).floor();
++    let raw = position.clamp(0.0, 1.0) * (w - 8.0).max(0.0);
++    let at = x + if batch.scale > 0.0 {
++        (raw * batch.scale).round() / batch.scale
++    } else {
++        raw.floor()
++    };
+     ui::nine_slice(batch, atlas, handle, at, y, 8.0, h, tint);
+     let color = match label_text_color {
+         Some(argb) => crate::widgets::label_abgr_color(live, Some(argb), alpha),
 diff --git a/crates/sunrise-client-render/src/hud/batch.rs b/crates/sunrise-client-render/src/hud/batch.rs
 index 27820127..6ed803ce 100644
 --- a/crates/sunrise-client-render/src/hud/batch.rs
@@ -6794,6 +7180,25 @@ index 27820127..6ed803ce 100644
          };
          let mut rollback = HudDrawRollback {
              batch: self,
+diff --git a/crates/sunrise-client-render/src/menu_blur.rs b/crates/sunrise-client-render/src/menu_blur.rs
+index 1e2d5020..309d93d3 100644
+--- a/crates/sunrise-client-render/src/menu_blur.rs
++++ b/crates/sunrise-client-render/src/menu_blur.rs
+@@ -209,6 +209,14 @@ impl MenuBlur {
+     pub fn kept(&self, size: [u32; 2], radius: f32) -> bool {
+         self.kept == Some((size, radius)) && !self.targets.is_empty()
+     }
++    /// Returns the radius of any cached blurred menu frame matching `size`, allowing active slider
++    /// drags (such as Menu Background Blur) to reuse the cached backdrop until release.
++    pub fn kept_any(&self, size: [u32; 2]) -> Option<f32> {
++        if self.targets.is_empty() {
++            return None;
++        }
++        self.kept.filter(|(s, _)| *s == size).map(|(_, r)| r)
++    }
+     /// The target `keep` copies into: one of the frame's size that `apply`'s
+     /// last pass has already read (the copied frame at half size, else the
+     /// first ping-pong target).
 diff --git a/crates/sunrise-client-render/src/offline_name.rs b/crates/sunrise-client-render/src/offline_name.rs
 index 8ffb9b16..660e73b9 100644
 --- a/crates/sunrise-client-render/src/offline_name.rs
@@ -6826,6 +7231,41 @@ index 8ffb9b16..660e73b9 100644
      let mut done = vec![false; values.len()];
      let mut out = String::new();
      fn put(out: &mut String, key: &str, value: &str) {
+diff --git a/crates/sunrise-client-render/src/options_ui.rs b/crates/sunrise-client-render/src/options_ui.rs
+index 4a77ce10..7012a8b8 100644
+--- a/crates/sunrise-client-render/src/options_ui.rs
++++ b/crates/sunrise-client-render/src/options_ui.rs
+@@ -4199,8 +4199,13 @@ impl OptionsUi {
+         {
+             let v = ui::slider_value(wd.x, wd.w, x);
+             self.slider_value = Some((opt, v as f32, Instant::now()));
+-            drag_slider(opt, s, v, &mut events);
+-            self.relayout();
++            let before = opt.slider_position(s);
++            let mut pending = Vec::new();
++            drag_slider(opt, s, v, &mut pending);
++            if before.is_none() || opt.slider_position(s) != before {
++                events.extend(pending);
++                self.relayout();
++            }
+             return (true, events);
+         }
+         (false, events)
+diff --git a/crates/sunrise-client-render/src/options_ui/shell_pages.rs b/crates/sunrise-client-render/src/options_ui/shell_pages.rs
+index ec1f8b09..2f7d1aff 100644
+--- a/crates/sunrise-client-render/src/options_ui/shell_pages.rs
++++ b/crates/sunrise-client-render/src/options_ui/shell_pages.rs
+@@ -4,6 +4,10 @@ use super::{Event, OptionsUi, Page};
+ use crate::{settings::Settings, settings_shell as shell};
+ 
+ impl OptionsUi {
++    /// Whether any options slider (classic widget or settings shell) is currently being dragged.
++    pub fn dragging_slider(&self) -> bool {
++        self.dragging.is_some() || self.shell().is_some_and(shell::Hosted::dragging)
++    }
+     /// The open page's screen on the settings shell. This, with `shell_mut`, is all a screen
+     /// needs here: drawing, clicks, the wheel, keys and typing all go through them, so no input
+     /// path can miss one.
 diff --git a/crates/sunrise-client-render/src/options_ui/starling.rs b/crates/sunrise-client-render/src/options_ui/starling.rs
 index 9b9586a6..4af42f34 100644
 --- a/crates/sunrise-client-render/src/options_ui/starling.rs
@@ -6983,9 +7423,18 @@ index b4a075da..0821eed7 100644
              for (file, e) in sunrise_hooks::settings::engine::save_own(
                  dir,
 diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise-client-render/src/settings_shell.rs
-index a7fa05f5..5148ae9b 100644
+index a7fa05f5..8dad97da 100644
 --- a/crates/sunrise-client-render/src/settings_shell.rs
 +++ b/crates/sunrise-client-render/src/settings_shell.rs
+@@ -149,7 +149,7 @@ impl Columns {
+     /// A slider's value for the pointer at `x`: the handle's middle follows it.
+     pub(crate) fn slider_at(&self, x: f32) -> f64 {
+         let (tx, tw) = self.track();
+-        ((f64::from(x) - f64::from(tx) - 5.0) / (f64::from(tw) - 10.0)).clamp(0.0, 1.0)
++        ((f64::from(x) - f64::from(tx) - 4.0) / (f64::from(tw) - 8.0)).clamp(0.0, 1.0)
+     }
+     /// A row's whole width at `y`.
+     pub(crate) fn row(&self, y: f32) -> [f32; 4] {
 @@ -241,7 +241,7 @@ pub(crate) fn backdrop(batch: &mut HudBatch, atlas: &HudAtlas, in_world: bool) {
  pub(crate) fn mark(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, title: &str) {
      let (x, y) = (cols.side_x, cols.side_y);
@@ -6995,6 +7444,227 @@ index a7fa05f5..5148ae9b 100644
      batch.text_styled(atlas, &sunrise, x + 10.0, y, style::WHITE, true);
      let title = Text::literal(title);
      batch.text_styled(atlas, &title, x, y + 10.0, style::muted(), true);
+@@ -558,7 +558,7 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
+     let kind = match slider {
+         Some(value) => crate::widgets::Kind::Slider {
+             value,
+-            track: [tx + 5.0, tw - 10.0],
++            track: [tx + 4.0, tw - 8.0],
+         },
+         None => crate::widgets::Kind::Button,
+     };
+@@ -1594,6 +1594,8 @@ pub(crate) trait Hosted {
+     /// Starling: whether a finger at `at` is on a slider's row: it takes the slider only when it
+     /// moves clearly sideways, and scrolls the list otherwise (touch.rs, `prefer_slider`).
+     fn slider_at(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32)) -> bool;
++    /// Whether the pointer is currently dragging a slider on this shell.
++    fn dragging(&self) -> bool;
+     /// `waiting`: the binding the host waits on.
+     fn discard_draw(&mut self);
+     fn draw_background(
+@@ -1757,6 +1759,11 @@ pub(crate) struct Shell<S: Screen> {
+     pub(crate) screen: S,
+     scroll: ui::Scroll,
+     dragging: Option<S::Row>,
++    /// Unsnapped 0..1 handle position while a slider is actively dragged (for smooth motion
++    /// between discrete steps); cleared on release, cancel, reset, or page change.
++    drag_pos: Option<f32>,
++    /// Last 0..1 position at which `DRAGGED` was emitted during the current drag.
++    drag_last_pos: Option<f64>,
+     focus: Option<Target<S::Page, S::Row>>,
+     /// The focus came from this screen's keys, so it shows. A click only leaves it for the next
+     /// key to go on from: a controller presses with a click and moves its own focus, which would
+@@ -1808,6 +1815,8 @@ impl<S: Screen + Default> Default for Shell<S> {
+             screen: S::default(),
+             scroll: ui::Scroll::default(),
+             dragging: None,
++            drag_pos: None,
++            drag_last_pos: None,
+             focus: None,
+             keyed: false,
+             can_change_value: false,
+@@ -1871,6 +1880,9 @@ impl<S: Screen> Shell<S> {
+             && !view.pages.iter().any(|p| p.id == page)
+         {
+             self.page = None;
++            self.dragging = None;
++            self.drag_pos = None;
++            self.drag_last_pos = None;
+             self.path.clear();
+         }
+         view
+@@ -1921,6 +1933,9 @@ impl<S: Screen> Shell<S> {
+     pub(crate) fn show(&mut self, page: S::Page) {
+         self.reveal_page = true;
+         self.page = Some(page);
++        self.dragging = None;
++        self.drag_pos = None;
++        self.drag_last_pos = None;
+         self.path.clear();
+     }
+     #[cfg(test)]
+@@ -1948,6 +1963,9 @@ impl<S: Screen> Shell<S> {
+             self.path.push(from);
+         }
+         self.page = Some(page);
++        self.dragging = None;
++        self.drag_pos = None;
++        self.drag_last_pos = None;
+         self.scroll.amount = 0.0;
+         self.search.set_value("");
+         self.picked = None;
+@@ -2270,6 +2288,9 @@ impl<S: Screen> Shell<S> {
+     /// Pick `page`: the plate shows it alone or, while searching, scrolls to its matches.
+     fn pick(&mut self, page: S::Page, view: &View<S::Page, S::Row>) {
+         self.page = Some(page);
++        self.dragging = None;
++        self.drag_pos = None;
++        self.drag_last_pos = None;
+         self.path.clear();
+         self.scroll.amount = 0.0;
+         if self.query().is_empty() {
+@@ -2337,6 +2358,8 @@ impl<S: Screen> Shell<S> {
+                 };
+                 if !crate::widgets::is_programmatic_widget_press() {
+                     self.dragging = Some(row.id);
++                    self.drag_pos = Some(position as f32);
++                    self.drag_last_pos = Some(position);
+                 }
+                 self.screen.slide(s, row.id, position);
+                 self.did(&[DRAGGED]);
+@@ -2551,6 +2574,10 @@ impl<S: Screen> Shell<S> {
+     /// A binding row's reset: the binding goes back to its default and, as the reset goes away
+     /// with it, the focus to its row.
+     fn reset(&mut self, s: &mut Settings, row: S::Row) -> Vec<Output> {
++        if self.dragging == Some(row) {
++            self.drag_pos = None;
++            self.drag_last_pos = None;
++        }
+         let mut outputs = vec![CLICK];
+         outputs.extend(self.screen.reset(s, row));
+         self.did(&outputs);
+@@ -2610,7 +2637,7 @@ impl<S: Screen> Shell<S> {
+             return;
+         }
+         let over = |[x, y, w, h]: [f32; 4]| pointer.is_some_and(|at| ui::hovered(at, x, y, w, h));
+-        let hover = over(row_rect(row, cols, y));
++        let hover = !self.dragging.is_some_and(|d| d != row.id) && over(row_rect(row, cols, y));
+         let waits = self.waits(row);
+         let value = row
+             .value_text()
+@@ -2634,7 +2661,14 @@ impl<S: Screen> Shell<S> {
+                 _ => None,
+             },
+             slider: match row.value {
+-                Value::Slider { position, .. } => Some(position as f32),
++                Value::Slider { position, .. } => {
++                    let pos = if self.dragging == Some(row.id) {
++                        self.drag_pos.unwrap_or(position as f32)
++                    } else {
++                        position as f32
++                    };
++                    Some(pos)
++                }
+                 _ => None,
+             },
+             live: row.live,
+@@ -2750,7 +2784,10 @@ impl<S: Screen> Shell<S> {
+                 if self.waits(row) {
+                     waiting = Some(i);
+                 }
+-                if hover || self.dragging == Some(row.id) || (focused && described.is_none()) {
++                if self.dragging == Some(row.id)
++                    || (self.dragging.is_none()
++                        && (hover || (focused && described.is_none())))
++                {
+                     described = Some(i);
+                 }
+                 self.draw_row(batch, atlas, &cols, row, y, over_list.then_some(cursor));
+@@ -2801,8 +2838,15 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+     }
+     fn slider_at(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32)) -> bool {
+         let view = self.view(s, size);
+-        self.row_at(&view, at)
+-            .is_some_and(|(row, _)| matches!(row.value, Value::Slider { .. }))
++        let (tx, tw) = view.cols.track();
++        at.0 >= tx
++            && at.0 <= tx + tw
++            && self.row_at(&view, at).is_some_and(|(row, _)| {
++                row.live && matches!(row.value, Value::Slider { .. })
++            })
++    }
++    fn dragging(&self) -> bool {
++        self.dragging.is_some()
+     }
+     fn discard_draw(&mut self) {
+         self.frame_draw = None;
+@@ -3096,9 +3140,33 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+             return (true, Vec::new());
+         }
+         if let Some(row) = self.dragging {
+-            self.screen.slide(s, row, cols.slider_at(x));
+-            self.did(&[DRAGGED]);
+-            return (true, vec![DRAGGED]);
++            let pos = cols.slider_at(x);
++            let prev_pos = self.drag_last_pos;
++            self.drag_pos = Some(pos as f32);
++            let steps = view
++                .rows
++                .iter()
++                .find(|r| r.id == row)
++                .and_then(|r| match r.value {
++                    Value::Slider { steps, .. } => steps,
++                    _ => None,
++                });
++            let before_stamp = self.screen.stamp(s);
++            self.screen.slide(s, row, pos);
++            let after_stamp = self.screen.stamp(s);
++            let step_changed = match (steps.filter(|&n| n > 0), prev_pos) {
++                (Some(n), Some(prev)) => {
++                    (pos * f64::from(n)).round() != (prev * f64::from(n)).round()
++                }
++                (None, Some(prev)) => (pos - prev).abs() > 1e-4,
++                (_, None) => true,
++            };
++            if after_stamp != before_stamp || step_changed {
++                self.drag_last_pos = Some(pos);
++                self.did(&[DRAGGED]);
++                return (true, vec![DRAGGED]);
++            }
++            return (true, Vec::new());
+         }
+         (false, Vec::new())
+     }
+@@ -3121,7 +3189,10 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+     fn release_with_outcome(&mut self) -> (Option<Vec<Output>>, bool) {
+         let scrolled = self.scroll.held();
+         self.scroll.release();
++        self.drag_pos = None;
++        self.drag_last_pos = None;
+         if self.dragging.take().is_some() {
++            self.rebuild();
+             (Some(self.screen.slider_released()), true)
+         } else {
+             (None, scrolled)
+@@ -3129,6 +3200,8 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+     }
+     fn cancel_drag(&mut self) {
+         self.dragging = None;
++        self.drag_pos = None;
++        self.drag_last_pos = None;
+         self.scroll.release();
+     }
+     fn reveal(&mut self, s: &Settings, size: (f32, f32), [x, y, w, h]: [f32; 4]) -> Option<f32> {
+@@ -3261,6 +3334,9 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+             // Back out of a page a link opened, then out of the screen.
+             if let Some(from) = self.path.pop() {
+                 self.page = Some(from);
++                self.dragging = None;
++                self.drag_pos = None;
++                self.drag_last_pos = None;
+                 self.scroll.amount = 0.0;
+                 self.focus = None;
+                 return Vec::new();
 diff --git a/crates/sunrise-client-render/src/shader_ui.rs b/crates/sunrise-client-render/src/shader_ui.rs
 index f1267cd3..c9f8103b 100644
 --- a/crates/sunrise-client-render/src/shader_ui.rs
@@ -7008,6 +7678,29 @@ index f1267cd3..c9f8103b 100644
          Item::Reset => lang::get("Puts every option of this pack back to its default."),
          Item::Resolution => {
              lang::get("Packs cost by the pixel: fewer run faster, and the world looks softer.")
+diff --git a/crates/sunrise-client-render/src/ui.rs b/crates/sunrise-client-render/src/ui.rs
+index 4c5da162..2e8eb3ac 100644
+--- a/crates/sunrise-client-render/src/ui.rs
++++ b/crates/sunrise-client-render/src/ui.rs
+@@ -1384,11 +1384,17 @@ pub fn slider_ext(
+     let sprite_tint = crate::widgets::white_abgr_alpha(alpha);
+     let (track, handle) = slider_sprites_ext(hover, active, focused, can_change_value, dragging);
+     nine_slice(batch, atlas, track, x, y, w, h, sprite_tint);
++    let raw = value.clamp(0.0, 1.0) * (w - 8.0).max(0.0);
++    let handle_x = x + if batch.scale > 0.0 {
++        (raw * batch.scale).round() / batch.scale
++    } else {
++        raw.floor()
++    };
+     nine_slice(
+         batch,
+         atlas,
+         handle,
+-        x + (value.clamp(0.0, 1.0) * (w - 8.0)).floor(),
++        handle_x,
+         y,
+         8.0,
+         h,
 diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
 index 6fa4c016..7927010e 100644
 --- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
@@ -7104,7 +7797,7 @@ index 6fa4c016..7927010e 100644
 +  "Catalog": "Browse"
  }
 diff --git a/crates/sunrise-client/src/android.rs b/crates/sunrise-client/src/android.rs
-index 0a5c6660..d5c75777 100644
+index 0a5c6660..3d90cac7 100644
 --- a/crates/sunrise-client/src/android.rs
 +++ b/crates/sunrise-client/src/android.rs
 @@ -78,6 +78,18 @@ pub unsafe fn on_create(
@@ -7262,7 +7955,7 @@ index 0a5c6660..d5c75777 100644
              Some("profiles") => {
                  for profile in std::fs::read_dir(&path).into_iter().flatten().flatten() {
                      if profile.path().is_dir() {
-@@ -1969,3 +2032,263 @@ fn adopt_horizon_names(dir: &std::path::Path) -> Vec<String> {
+@@ -1969,3 +2032,291 @@ fn adopt_horizon_names(dir: &std::path::Path) -> Vec<String> {
      }
      notes
  }
@@ -7432,6 +8125,25 @@ index 0a5c6660..d5c75777 100644
 +    }
 +}
 +
++/// Opens Android's file picker (multi-select) to add local songs into `musics/` and optionally
++/// append them to `playlist`.
++pub fn pick_music_files(playlist: Option<&str>) -> bool {
++    let target = playlist.unwrap_or("");
++    with_activity(|env, activity| {
++        let j = env.new_string(target)?;
++        let ok = env
++            .call_method(
++                activity,
++                "pickMusicFiles",
++                "(Ljava/lang/String;)Z",
++                &[jni::objects::JValue::Object(&j)],
++            )?
++            .z()?;
++        Ok(ok)
++    })
++    .unwrap_or(false)
++}
++
 +/// Initializes the shared Volt+ music library at `getFilesDir()` (same directory as the dashboard)
 +/// and installs the JNI bridge to `StarlingActivity` -> `VoltMusicPlayer`.
 +pub fn init_volt_music() {
@@ -7439,6 +8151,15 @@ index 0a5c6660..d5c75777 100644
 +    INIT.call_once(|| {
 +        if let Some(private) = APP.get().and_then(AndroidApp::internal_data_path) {
 +            crate::internet_music::initialize(&private);
++            if let Ok(raw) = std::fs::read_to_string(private.join(".volt-player-folder")) {
++                let p = PathBuf::from(raw.trim());
++                if p.is_absolute() && p.is_dir() {
++                    crate::internet_music::register_extra_root(&p);
++                }
++            }
++        }
++        if let Some(shared) = SHARED_FOLDER.get() {
++            crate::internet_music::register_extra_root(shared);
 +        }
 +        crate::internet_music::install_backend(crate::internet_music::MusicBackend {
 +            play_queue: music_play_queue,
@@ -7764,7 +8485,7 @@ index 73320fb2..6a03527e 100644
      }
      let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
 diff --git a/crates/sunrise-client/src/android_control_ui.rs b/crates/sunrise-client/src/android_control_ui.rs
-index 2d7d8d71..2af42d68 100644
+index 2d7d8d71..e8a0e1e8 100644
 --- a/crates/sunrise-client/src/android_control_ui.rs
 +++ b/crates/sunrise-client/src/android_control_ui.rs
 @@ -101,6 +101,39 @@ pub struct TouchUi {
@@ -7843,7 +8564,27 @@ index 2d7d8d71..2af42d68 100644
      /// Toggle in-game animations (animated textures, view bobbing, chunk fade, UI transitions).
      ToggleGameAnimations,
      /// Pause the game and its sound when the app leaves the screen (Options' pauseOnLostFocus).
-@@ -1163,17 +1206,186 @@ pub fn point_between_strips(px: [f32; 2], scale: f32, left: f32) -> [f32; 2] {
+@@ -906,7 +949,7 @@ impl TouchUi {
+                 self.slider_pending = None;
+             } else if dx.hypot(dy) > self.slider_slop {
+                 self.slider_pending = None;
+-                if dx.abs() > 2.0 * dy.abs() {
++                if dx.abs() >= dy.abs() * 0.85 {
+                     self.gesture = None;
+                     self.pointer_drag = Some(id);
+                     self.slider_press = Some(start);
+@@ -921,6 +964,10 @@ impl TouchUi {
+         }
+         false
+     }
++    /// Whether a finger is currently dragging a direct-pointer target (slider or scrollbar).
++    pub fn is_dragging_pointer(&self) -> bool {
++        self.pointer_drag.is_some()
++    }
+     /// Where the finger that just took a slider landed, in GUI pixels: the host presses there
+     /// before the finger's move, as the finger's own press would have.
+     pub fn take_slider_press(&mut self) -> Option<[f32; 2]> {
+@@ -1163,17 +1210,186 @@ pub fn point_between_strips(px: [f32; 2], scale: f32, left: f32) -> [f32; 2] {
  
  /// Where the hub's title ends, and the line under it ("Configure touch controls..."), from the
  /// hub's left edge.
@@ -8038,7 +8779,7 @@ index 2d7d8d71..2af42d68 100644
  fn button(b: &mut HudBatch, a: &HudAtlas, label: &str, x: f32, y: f32, w: f32) {
      if !crate::android_controls::theme_button(
          b,
-@@ -1779,15 +1991,16 @@ pub fn draw_goy_hud(
+@@ -1779,15 +1995,16 @@ pub fn draw_goy_hud(
  }
  
  fn hub_metrics(w: f32, h: f32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32) {
@@ -8062,7 +8803,7 @@ index 2d7d8d71..2af42d68 100644
      (dw, dh, dx, dy, side_w, cx, cw, body_top, body_h)
  }
  
-@@ -1854,7 +2067,7 @@ impl TouchUi {
+@@ -1854,7 +2071,7 @@ impl TouchUi {
      ) -> Option<InGameMenuAction> {
          use crate::android_controls::ControlStyle;
          self.goy_mode = settings.control_style == ControlStyle::GoyControl;
@@ -8071,7 +8812,7 @@ index 2d7d8d71..2af42d68 100644
              self.floating_menu = false;
              self.floating_drag = None;
              return None;
-@@ -1934,6 +2147,10 @@ impl TouchUi {
+@@ -1934,6 +2151,10 @@ impl TouchUi {
                              self.gyro_sensitivity_dragging = false;
                              self.button_scale_dragging = false;
                              self.hub_scroll_drag = None;
@@ -8082,7 +8823,7 @@ index 2d7d8d71..2af42d68 100644
                          }
                      }
                      return Some(InGameMenuAction::Close);
-@@ -1942,7 +2159,7 @@ impl TouchUi {
+@@ -1942,7 +2163,7 @@ impl TouchUi {
              }
          }
  
@@ -8091,7 +8832,7 @@ index 2d7d8d71..2af42d68 100644
              self.floating_drag = Some((id, [p[0] - btn_x, p[1] - btn_y], false));
              return Some(InGameMenuAction::Close);
          }
-@@ -1951,7 +2168,8 @@ impl TouchUi {
+@@ -1951,7 +2172,8 @@ impl TouchUi {
              return None;
          }
  
@@ -8101,7 +8842,7 @@ index 2d7d8d71..2af42d68 100644
          let content_pane = [cx - 4.0, body_top, cw + 8.0, body_h];
  
          // A vertical swipe beginning on a slider scrolls the pane. Defer its
-@@ -1998,8 +2216,7 @@ impl TouchUi {
+@@ -1998,8 +2220,7 @@ impl TouchUi {
          if self.resolution_scale_dragging {
              match phase {
                  TouchPhase::Moved => {
@@ -8111,7 +8852,7 @@ index 2d7d8d71..2af42d68 100644
                      let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
                      let pct = (((25.0 + t * 75.0) / 5.0).round() as u32 * 5).clamp(25, 100);
                      return Some(InGameMenuAction::SetResolutionScale(pct));
-@@ -2016,8 +2233,11 @@ impl TouchUi {
+@@ -2016,8 +2237,11 @@ impl TouchUi {
          if self.sensitivity_dragging {
              match phase {
                  TouchPhase::Moved => {
@@ -8125,7 +8866,7 @@ index 2d7d8d71..2af42d68 100644
                      let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
                      let sens = (0.10 + t * 2.90).clamp(0.10, 3.00);
                      return Some(InGameMenuAction::SetTouchSensitivity(sens));
-@@ -2034,8 +2254,11 @@ impl TouchUi {
+@@ -2034,8 +2258,11 @@ impl TouchUi {
          if self.mouse_speed_dragging {
              match phase {
                  TouchPhase::Moved => {
@@ -8139,7 +8880,7 @@ index 2d7d8d71..2af42d68 100644
                      let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
                      return Some(InGameMenuAction::SetVirtualMouseSpeed(0.25 + t * 2.75));
                  }
-@@ -2404,13 +2627,17 @@ impl TouchUi {
+@@ -2404,13 +2631,17 @@ impl TouchUi {
              return Some(InGameMenuAction::Close);
          }
  
@@ -8162,7 +8903,7 @@ index 2d7d8d71..2af42d68 100644
                  self.floating_menu = false;
                  self.resolution_scale_dragging = false;
                  self.sensitivity_dragging = false;
-@@ -2418,22 +2645,30 @@ impl TouchUi {
+@@ -2418,22 +2649,30 @@ impl TouchUi {
                  self.mouse_speed_dragging = false;
                  self.gyro_sensitivity_dragging = false;
                  self.button_scale_dragging = false;
@@ -8199,7 +8940,7 @@ index 2d7d8d71..2af42d68 100644
                      }
                      return Some(InGameMenuAction::Close);
                  }
-@@ -2441,43 +2676,30 @@ impl TouchUi {
+@@ -2441,43 +2680,30 @@ impl TouchUi {
  
              // Check if touch started on sliders or quick chips in Tab 0 (Recommended)
              if self.hub_tab == 0 && inside(content_pane) {
@@ -8251,7 +8992,7 @@ index 2d7d8d71..2af42d68 100644
                      self.slider_gesture = Some((
                          id,
                          p,
-@@ -2577,49 +2799,35 @@ impl TouchUi {
+@@ -2577,49 +2803,35 @@ impl TouchUi {
          let body_y = body_top - self.hub_scroll;
          match self.hub_tab {
              0 => {
@@ -8316,7 +9057,7 @@ index 2d7d8d71..2af42d68 100644
                      let next_style = if settings.control_style == ControlStyle::Mcpe {
                          ControlStyle::GoyControl
                      } else {
-@@ -2627,17 +2835,10 @@ impl TouchUi {
+@@ -2627,17 +2839,10 @@ impl TouchUi {
                      };
                      return Some(InGameMenuAction::SetControlStyle(next_style));
                  }
@@ -8335,7 +9076,7 @@ index 2d7d8d71..2af42d68 100644
              }
              1 => {
                  // Tab 1: Controls
-@@ -2765,7 +2966,7 @@ impl TouchUi {
+@@ -2765,7 +2970,7 @@ impl TouchUi {
                      return Some(InGameMenuAction::ToggleInventoryControls);
                  }
              }
@@ -8344,7 +9085,7 @@ index 2d7d8d71..2af42d68 100644
                  // Tab 3: Advanced & Quick Actions
                  let row_h = 46.0;
                  let step = 54.0;
-@@ -2818,12 +3019,176 @@ impl TouchUi {
+@@ -2818,12 +3023,176 @@ impl TouchUi {
                      self.floating_menu = false;
                      return Some(InGameMenuAction::OpenLogs);
                  }
@@ -8521,7 +9262,7 @@ index 2d7d8d71..2af42d68 100644
      /// Draws the Floating Menu Button (MCPE stone-slate `H` button vs GoyControl `=` bubble) and
      /// the redesigned Sunrise Control Hub with smooth motion, generous spacing, scrollable content pane,
      /// and authoritative Virtual Mouse & gameplay settings.
-@@ -2835,7 +3200,7 @@ impl TouchUi {
+@@ -2835,7 +3204,7 @@ impl TouchUi {
      ) {
          use crate::android_control_theme::{Face, Icon, Ui, color};
          use crate::android_controls::ControlStyle;
@@ -8530,7 +9271,7 @@ index 2d7d8d71..2af42d68 100644
              return;
          }
          let hud_scale = crate::android_controls::current_hud_opacity_scale();
-@@ -2848,18 +3213,17 @@ impl TouchUi {
+@@ -2848,18 +3217,17 @@ impl TouchUi {
          let open_ease = 1.0 - (1.0 - open_t).powi(3);
          let tab_ease = 1.0 - (1.0 - tab_t).powi(3);
  
@@ -8560,7 +9301,7 @@ index 2d7d8d71..2af42d68 100644
  
          let bubble_alpha = if self.floating_menu {
              1.0
-@@ -2867,7 +3231,7 @@ impl TouchUi {
+@@ -2867,7 +3235,7 @@ impl TouchUi {
              hud_scale.clamp(0.0, 1.0)
          };
  
@@ -8569,7 +9310,7 @@ index 2d7d8d71..2af42d68 100644
              let gui_unit = ui.batch.scale / ui.density;
              let (bx, by, bw, bh) = if settings.control_style == ControlStyle::Mcpe {
                  (
-@@ -2885,20 +3249,36 @@ impl TouchUi {
+@@ -2885,20 +3253,36 @@ impl TouchUi {
                      bh,
                  )
              };
@@ -8614,7 +9355,7 @@ index 2d7d8d71..2af42d68 100644
                  );
              } else {
                  ui.rounded(
-@@ -2906,169 +3286,230 @@ impl TouchUi {
+@@ -2906,169 +3290,230 @@ impl TouchUi {
                      by + 3.0,
                      bw,
                      bh,
@@ -8808,32 +9549,7 @@ index 2d7d8d71..2af42d68 100644
 +                } else {
 +                    rgba(13, 15, 19, 255)
 +                },
-             );
--            ui.border(badge_r[0], badge_r[1], badge_r[2], badge_r[3], 8.0, accent);
--            ui.centered_fit(Face::SemiBold, 9.5, badge_r, accent_hi, mode_badge_txt);
--        }
--
--        // Starling: the way back to Horizon Android's launcher, from any screen, in the header
--        // beside the controls' badge.
--        if let Some(r) = hub_launcher_button(dx, dy, dw) {
--            ui.rounded(r[0], r[1], r[2], r[3], 9.0, card_bg);
--            ui.border(r[0], r[1], r[2], r[3], 9.0, border_c);
--            ui.centered_fit(Face::SemiBold, 11.0, r, text_c, "Launcher");
--        }
--
--        // "Done" Button in top-right
--        let done_r = [dx + dw - 76.0, dy + 10.0, 62.0, 28.0];
--        ui.rounded(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, card_bg);
--        ui.border(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, border_c);
--        ui.centered_fit(Face::SemiBold, 11.0, done_r, text_c, "Done");
--
--        // Left Sidebar Navigation Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
--        let tabs: [(Icon, &str); 5] = [
--            (Icon::SunriseLogo, "Recommended"),
--            (Icon::Gamepad, "Controls"),
--            (Icon::Crosshair, "Aiming"),
--            (Icon::MicrosoftGrid, "Buttons"),
--            (Icon::Flask, "Advanced"),
++            );
 +            if primary {
 +                ui.stroke_rounded(
 +                    r[0],
@@ -8869,7 +9585,32 @@ index 2d7d8d71..2af42d68 100644
 +                [sx + ic_s + 5.0, r[1], (tw + 1.0).min(avail), r[3]],
 +                fg,
 +                label,
-+            );
+             );
+-            ui.border(badge_r[0], badge_r[1], badge_r[2], badge_r[3], 8.0, accent);
+-            ui.centered_fit(Face::SemiBold, 9.5, badge_r, accent_hi, mode_badge_txt);
+-        }
+-
+-        // Starling: the way back to Horizon Android's launcher, from any screen, in the header
+-        // beside the controls' badge.
+-        if let Some(r) = hub_launcher_button(dx, dy, dw) {
+-            ui.rounded(r[0], r[1], r[2], r[3], 9.0, card_bg);
+-            ui.border(r[0], r[1], r[2], r[3], 9.0, border_c);
+-            ui.centered_fit(Face::SemiBold, 11.0, r, text_c, "Launcher");
+-        }
+-
+-        // "Done" Button in top-right
+-        let done_r = [dx + dw - 76.0, dy + 10.0, 62.0, 28.0];
+-        ui.rounded(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, card_bg);
+-        ui.border(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, border_c);
+-        ui.centered_fit(Face::SemiBold, 11.0, done_r, text_c, "Done");
+-
+-        // Left Sidebar Navigation Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
+-        let tabs: [(Icon, &str); 5] = [
+-            (Icon::SunriseLogo, "Recommended"),
+-            (Icon::Gamepad, "Controls"),
+-            (Icon::Crosshair, "Aiming"),
+-            (Icon::MicrosoftGrid, "Buttons"),
+-            (Icon::Flask, "Advanced"),
 +        };
 +
 +        if let Some(r) = hub_mode_button(dx, dy, dw) {
@@ -8968,7 +9709,7 @@ index 2d7d8d71..2af42d68 100644
          };
          let max_scroll = (content_height - body_h).max(0.0);
          self.hub_max_scroll.set(max_scroll);
-@@ -3084,275 +3525,256 @@ impl TouchUi {
+@@ -3084,275 +3529,256 @@ impl TouchUi {
                                 on: Option<bool>,
                                 right_badge: Option<&str>| {
              let row_h = 46.0;
@@ -9123,7 +9864,17 @@ index 2d7d8d71..2af42d68 100644
 -                    sens_y + 6.0,
 -                    text_c,
 -                    "Touch Look Sensitivity",
--                );
++                ui.image_tinted(
++                    "volt-mark",
++                    VOLT_MARK_SIZE,
++                    VOLT_MARK_SIZE,
++                    VOLT_MARK_RGBA,
++                    logo_x,
++                    logo_y,
++                    logo_s,
++                    logo_s,
++                    u32::MAX,
+                 );
 -                let pct_txt = format!("{:.0}%", settings.sensitivity * 100.0);
 -                let pill_w = 48.0;
 -                ui.rounded(
@@ -9160,29 +9911,19 @@ index 2d7d8d71..2af42d68 100644
 -                ui.border(thumb_x - 7.0, sl_y - 4.0, 14.0, 14.0, 7.0, text_c);
 -
 -                draw_toggle_row(
--                    &mut ui,
++                let copy_x = h[0] + 16.0;
++                let copy_w = (logo_x - copy_x - 8.0).max(80.0);
++                draw_tracked_text(
+                     &mut ui,
 -                    body_y + 176.0,
 -                    "Virtual Mouse Button",
 -                    "Off by default; enable for desktop pointer in menus & inventory",
 -                    Some(settings.virtual_mouse_enabled),
 -                    None,
-+                ui.image_tinted(
-+                    "volt-mark",
-+                    VOLT_MARK_SIZE,
-+                    VOLT_MARK_SIZE,
-+                    VOLT_MARK_RGBA,
-+                    logo_x,
-+                    logo_y,
-+                    logo_s,
-+                    logo_s,
-+                    u32::MAX,
-                 );
+-                );
 -
 -                draw_toggle_row(
-+                let copy_x = h[0] + 16.0;
-+                let copy_w = (logo_x - copy_x - 8.0).max(80.0);
-+                draw_tracked_text(
-                     &mut ui,
+-                    &mut ui,
 -                    body_y + 230.,
 -                    "Keyboard Button",
 -                    "Show Keys beside Back; fields still open the keyboard automatically",
@@ -9471,7 +10212,7 @@ index 2d7d8d71..2af42d68 100644
              }
              1 => {
                  // 1. Control Mode Section
-@@ -3895,7 +4317,7 @@ impl TouchUi {
+@@ -3895,7 +4321,7 @@ impl TouchUi {
                      None,
                  );
              }
@@ -9480,7 +10221,7 @@ index 2d7d8d71..2af42d68 100644
                  // Tab 3: Advanced & Quick Actions
                  ui.text(
                      Face::SemiBold,
-@@ -4040,6 +4462,274 @@ impl TouchUi {
+@@ -4040,6 +4466,274 @@ impl TouchUi {
                      text_c,
                      "Open Logs",
                  );
@@ -9755,7 +10496,7 @@ index 2d7d8d71..2af42d68 100644
              }
          }
  
-@@ -4304,7 +4994,7 @@ impl TouchUi {
+@@ -4304,7 +4998,7 @@ impl TouchUi {
                  Face::SemiBold,
                  11.0,
                  save_r,
@@ -9764,7 +10505,7 @@ index 2d7d8d71..2af42d68 100644
                  if dlg.is_copy {
                      "Create Independent Preset Copy"
                  } else {
-@@ -4930,8 +5620,8 @@ pub fn draw_hud_editor(
+@@ -4930,8 +5624,8 @@ pub fn draw_hud_editor(
          );
      }
  
@@ -9775,7 +10516,7 @@ index 2d7d8d71..2af42d68 100644
      let pod_h = 48.0;
      let pod_x = (tc.settings.floating_menu_pos[0] * w).clamp(8.0, (w - pod_w - 8.0).max(8.0));
      let pod_y = (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - pod_h - 6.0).max(6.0));
-@@ -4969,12 +5659,41 @@ pub fn draw_hud_editor(
+@@ -4969,12 +5663,41 @@ pub fn draw_hud_editor(
      );
  
      if ed.pod_expanded {
@@ -9823,7 +10564,7 @@ index 2d7d8d71..2af42d68 100644
          ];
          let mut ix = pod_x + 50.0;
          for (ic, lbl, iw, enabled, hi) in items {
-@@ -6908,7 +7627,7 @@ pub fn touch_hud_editor(
+@@ -6908,7 +7631,7 @@ pub fn touch_hud_editor(
              {
                  match kind {
                      EditorDragKind::FloatingPod { offset, mut moved } => {
@@ -9832,7 +10573,7 @@ index 2d7d8d71..2af42d68 100644
                          let cur_x = (tc.settings.floating_menu_pos[0] * w)
                              .clamp(8.0, (w - pod_w - 8.0).max(8.0));
                          let cur_y =
-@@ -7651,7 +8370,22 @@ pub fn touch_hud_editor(
+@@ -7651,7 +8374,22 @@ pub fn touch_hud_editor(
                  |tc: &mut crate::android_controls::TouchControls,
                   ed: &crate::android_controls::Editor,
                   f: &dyn Fn(&mut crate::android_controls::Placement)| {
@@ -9856,7 +10597,7 @@ index 2d7d8d71..2af42d68 100644
                          if let Some(btn) = tc.settings.custom_buttons.get_mut(idx) {
                              for m in 0..3 {
                                  f(&mut btn.layouts[m]);
-@@ -8099,8 +8833,8 @@ pub fn touch_hud_editor(
+@@ -8099,8 +8837,8 @@ pub fn touch_hud_editor(
              return false;
          }
  
@@ -9867,7 +10608,7 @@ index 2d7d8d71..2af42d68 100644
          let pod_h = 48.0;
          let pod_x = (tc.settings.floating_menu_pos[0] * w).clamp(8.0, (w - pod_w - 8.0).max(8.0));
          let pod_y = (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - pod_h - 6.0).max(6.0));
-@@ -8116,7 +8850,7 @@ pub fn touch_hud_editor(
+@@ -8116,7 +8854,7 @@ pub fn touch_hud_editor(
              return false;
          }
          if ed.pod_expanded && inside([pod_x, pod_y, pod_w, pod_h]) {
@@ -9876,7 +10617,7 @@ index 2d7d8d71..2af42d68 100644
              let mut ix = pod_x + 50.0;
              for (btn_i, iw) in widths.into_iter().enumerate() {
                  if inside([ix, pod_y + 5.0, iw, 38.0]) {
-@@ -8142,11 +8876,88 @@ pub fn touch_hud_editor(
+@@ -8142,11 +8880,88 @@ pub fn touch_hud_editor(
                              }
                          }
                          2 => {
@@ -9966,7 +10707,7 @@ index 2d7d8d71..2af42d68 100644
                              // + Add Button (supported in BOTH MCPE and GoyControl modes!)
                              if tc.settings.custom_buttons.len() < 32 {
                                  push_undo_snapshot(&mut ed, &tc.settings);
-@@ -8394,23 +9205,15 @@ mod tests {
+@@ -8394,23 +9209,15 @@ mod tests {
          );
      }
  
@@ -10187,7 +10928,7 @@ index 185edbb6..93837ade 100644
      unpack(&bytes, dir)
  }
 diff --git a/crates/sunrise-client/src/starling_store.rs b/crates/sunrise-client/src/starling_store.rs
-index 7911df64..615be67b 100644
+index 7911df64..a31273e5 100644
 --- a/crates/sunrise-client/src/starling_store.rs
 +++ b/crates/sunrise-client/src/starling_store.rs
 @@ -155,7 +155,7 @@ pub fn builds(text: &str) -> Result<Vec<Build>, String> {
@@ -10199,6 +10940,36 @@ index 7911df64..615be67b 100644
              file.schema
          ));
      }
+@@ -305,15 +305,27 @@ pub fn catalog_hidden() -> &'static BTreeSet<String> {
+ /// This APK's own build's index (`mods-<build>/index.json`), read from GitHub once. None for a
+ /// game that doesn't say its build, or without the network. It blocks: the catalogs ask from
+ /// their search and install threads.
++struct PreferIpv4Resolver;
++impl ureq::Resolver for PreferIpv4Resolver {
++    fn resolve(&self, netloc: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
++        use std::net::ToSocketAddrs;
++        let mut addrs: Vec<std::net::SocketAddr> = netloc.to_socket_addrs()?.collect();
++        addrs.sort_by_key(|a| !a.is_ipv4());
++        Ok(addrs)
++    }
++}
++
+ pub fn own_index() -> Option<&'static Index> {
+     static OWN: std::sync::OnceLock<Option<Index>> = std::sync::OnceLock::new();
+     OWN.get_or_init(|| {
+         let build = option_env!("SUNRISE_ANDROID_BUILD_COMMIT").filter(|c| c.len() == 40)?;
+         let text = ureq::AgentBuilder::new()
+-            .timeout_connect(Duration::from_secs(10))
+-            .timeout_read(Duration::from_secs(20))
++            .resolver(PreferIpv4Resolver)
++            .timeout_connect(Duration::from_secs(5))
++            .timeout_read(Duration::from_secs(8))
+             .build()
+             .get(&download(STORE_REPO, &mods_tag(build), INDEX))
++            .timeout(Duration::from_secs(10))
+             .call()
+             .ok()
+             .and_then(|response| response.into_string().ok())?;
 diff --git a/crates/sunrise-client/src/title/preset_buttons.rs b/crates/sunrise-client/src/title/preset_buttons.rs
 index e194333c..ee3f0cc8 100644
 --- a/crates/sunrise-client/src/title/preset_buttons.rs
@@ -10212,6 +10983,65 @@ index e194333c..ee3f0cc8 100644
                      buttons.push(b(4.0, 4.0, 120.0, &account::main_label(), true, 80));
                  }
                  buttons
+diff --git a/crates/sunrise-client/src/touch.rs b/crates/sunrise-client/src/touch.rs
+index 91d616cd..aafa2b27 100644
+--- a/crates/sunrise-client/src/touch.rs
++++ b/crates/sunrise-client/src/touch.rs
+@@ -1714,6 +1714,9 @@ pub struct TouchPointer {
+     scroll_only: bool,
+     /// The finger landed on a slider in a list ([`TouchPointer::prefer_slider`]).
+     slider: bool,
++    /// The finger landed directly on a slider's draggable track
++    /// ([`TouchPointer::prefer_slider_track`]): accepts gentler horizontal drags and direct taps.
++    slider_track: bool,
+     /// A finger held still presses ([`TouchPointer::set_hold_presses`]).
+     hold_presses: bool,
+ }
+@@ -1755,6 +1758,13 @@ impl TouchPointer {
+         self.slider = true;
+     }
+ 
++    /// The finger landed directly on a slider's draggable track: accepts a tap to jump there and
++    /// switches into dragging with a gentler horizontal threshold than [`Self::prefer_slider`],
++    /// while still scrolling the list on clearly vertical swipes.
++    pub fn prefer_slider_track(&mut self) {
++        self.slider_track = true;
++    }
++
+     /// Whether a finger held still presses, which a carried item's drag needs. Elsewhere it would
+     /// click whatever is under a finger that rests before it scrolls a list.
+     pub fn set_hold_presses(&mut self, on: bool) {
+@@ -1791,10 +1801,13 @@ impl TouchPointer {
+             }
+             TouchPhase::Moved if self.owns(id) => {
+                 let mut out = Vec::new();
+-                if self.gesture == Gesture::Undecided && dist(p, self.start) > slop {
++                let trigger_slop = if self.slider_track { slop * 0.5 } else { slop };
++                if self.gesture == Gesture::Undecided && dist(p, self.start) > trigger_slop {
+                     let (dx, dy) = (p[0] - self.start[0], p[1] - self.start[1]);
+                     let sideways = if self.slider {
+                         dx.abs() > 2.0 * dy.abs()
++                    } else if self.slider_track {
++                        dx.abs() >= dy.abs() * 0.85
+                     } else {
+                         dy.abs() <= dx.abs()
+                     };
+@@ -1823,6 +1836,7 @@ impl TouchPointer {
+                 self.drag = false;
+                 self.scroll_only = false;
+                 let slider = std::mem::take(&mut self.slider);
++                self.slider_track = false;
+                 match self.gesture {
+                     // A tap on a slider leaves it be: it was likely meant for the list.
+                     Gesture::Undecided if phase == TouchPhase::Ended && !slider => {
+@@ -1878,6 +1892,7 @@ impl TouchPointer {
+         self.drag = false;
+         self.scroll_only = false;
+         self.slider = false;
++        self.slider_track = false;
+         match (held, self.device) {
+             (true, Some(device)) => vec![window_event(Pointer::Release, device)],
+             _ => Vec::new(),
 diff --git a/crates/sunrise-client/src/ui_theme.rs b/crates/sunrise-client/src/ui_theme.rs
 index 90d19876..766540af 100644
 --- a/crates/sunrise-client/src/ui_theme.rs
@@ -14561,10 +15391,10 @@ index 00000000..fad9ec83
 +}
 diff --git a/crates/sunrise-client/src/volt_music_ui.rs b/crates/sunrise-client/src/volt_music_ui.rs
 new file mode 100644
-index 00000000..a727a019
+index 00000000..c2661c69
 --- /dev/null
 +++ b/crates/sunrise-client/src/volt_music_ui.rs
-@@ -0,0 +1,1064 @@
+@@ -0,0 +1,1107 @@
 +//! Control Studio `MUSIC'S` tab UI — full in-game parity with the Volt+ dashboard music system
 +//! (Discover search with genre/sort/pagination, Playlists create/delete/play/add/remove, virtual
 +//! `Downloaded` & `Exported Music's` folders, offline downloads manager, live Now Playing transport
@@ -15204,22 +16034,33 @@ index 00000000..a727a019
 +        ui.rounded(cx + 8.0, y + 6.0, 44.0, 22.0, 4.0, rgba(22, 25, 32, 255));
 +        ui.centered_fit(Face::SemiBold, 7.4, [cx + 8.0, y + 6.0, 44.0, 22.0], text_c, "< Back");
 +        let count = pl.as_ref().map_or(0, |p| p.tracks.len());
++        let can_add = open_name != music::DOWNLOADED_PLAYLIST_NAME && cfg!(target_os = "android");
++        let right_pad = if can_add { 116.0 } else { 70.0 };
 +        ui.text_clipped(
 +            Face::SemiBold,
 +            9.0,
 +            cx + 60.0,
 +            y + 10.0,
-+            cw - 130.0,
++            (cw - 60.0 - right_pad).max(32.0),
 +            text_c,
 +            &format!("{open_name} ({count})"),
 +        );
++        if can_add {
++            ui.rounded(cx + cw - 110.0, y + 6.0, 42.0, 22.0, 4.0, rgba(28, 36, 48, 255));
++            ui.centered_fit(Face::SemiBold, 7.2, [cx + cw - 110.0, y + 6.0, 42.0, 22.0], rgba(164, 204, 252, 255), "+ Add");
++        }
 +        ui.rounded(cx + cw - 62.0, y + 6.0, 54.0, 22.0, 4.0, rgba(226, 232, 244, 255));
 +        ui.centered_fit(Face::SemiBold, 7.4, [cx + cw - 62.0, y + 6.0, 54.0, 22.0], rgba(10, 12, 16, 255), "Play All");
 +        y += 40.0;
 +
 +        if let Some(pl) = pl {
 +            if pl.tracks.is_empty() {
-+                ui.centered_fit(Face::Regular, 8.4, [cx, y, cw, 28.0], muted_c, "This playlist is empty");
++                let msg = if can_add {
++                    "Empty — tap + Add above to pick songs from your device"
++                } else {
++                    "This playlist is empty"
++                };
++                ui.centered_fit(Face::Regular, 8.2, [cx, y, cw, 28.0], muted_c, msg);
 +            } else {
 +                for track in &pl.tracks {
 +                    let is_cur = state.cached_snap.has_track() && state.cached_snap.current_url == track.stream_url;
@@ -15231,10 +16072,12 @@ index 00000000..a727a019
 +        return;
 +    }
 +
-+    // Create new playlist row + Refresh Offline
-+    let add_w = 50.0;
-+    let ref_w = 52.0;
-+    let iw = (cw - add_w - ref_w - 12.0).max(70.0);
++    // Create new playlist row + Import Songs (Android) + Refresh Offline
++    let add_w = 46.0;
++    let imp_w = if cfg!(target_os = "android") { 48.0 } else { 0.0 };
++    let imp_gap = if cfg!(target_os = "android") { 6.0 } else { 0.0 };
++    let ref_w = 48.0;
++    let iw = (cw - add_w - imp_w - imp_gap - ref_w - 12.0).max(58.0);
 +    ui.rounded(cx, y, iw, 26.0, 5.0, rgba(14, 16, 20, 255));
 +    ui.border(
 +        cx,
@@ -15250,9 +16093,15 @@ index 00000000..a727a019
 +        ui.text_clipped(Face::Medium, 8.2, cx + 10.0, y + 6.5, iw - 16.0, text_c, &state.new_playlist_input);
 +    }
 +    ui.rounded(cx + iw + 6.0, y, add_w, 26.0, 5.0, rgba(226, 232, 244, 255));
-+    ui.centered_fit(Face::SemiBold, 7.8, [cx + iw + 6.0, y, add_w, 26.0], rgba(10, 12, 16, 255), "+ New");
-+    ui.rounded(cx + iw + add_w + 12.0, y, ref_w, 26.0, 5.0, rgba(20, 23, 30, 255));
-+    ui.centered_fit(Face::SemiBold, 7.2, [cx + iw + add_w + 12.0, y, ref_w, 26.0], text_c, "Rescan");
++    ui.centered_fit(Face::SemiBold, 7.6, [cx + iw + 6.0, y, add_w, 26.0], rgba(10, 12, 16, 255), "+ New");
++    if cfg!(target_os = "android") {
++        let ix = cx + iw + add_w + 12.0;
++        ui.rounded(ix, y, imp_w, 26.0, 5.0, rgba(28, 36, 48, 255));
++        ui.centered_fit(Face::SemiBold, 7.2, [ix, y, imp_w, 26.0], rgba(164, 204, 252, 255), "+ Add");
++    }
++    let rx = cx + iw + add_w + 12.0 + imp_w + imp_gap;
++    ui.rounded(rx, y, ref_w, 26.0, 5.0, rgba(20, 23, 30, 255));
++    ui.centered_fit(Face::SemiBold, 7.2, [rx, y, ref_w, 26.0], text_c, "Rescan");
 +    y += 34.0;
 +
 +    for pl in pls {
@@ -15541,6 +16390,18 @@ index 00000000..a727a019
 +                    *scroll_reset = true;
 +                    return MusicUiEvent::HideKeyboard;
 +                }
++                #[cfg(target_os = "android")]
++                if open_name != music::DOWNLOADED_PLAYLIST_NAME
++                    && inside(p, [cx + cw - 112.0, y, 46.0, 34.0])
++                {
++                    let target = if is_virt { None } else { Some(open_name.as_str()) };
++                    if crate::android::pick_music_files(target) {
++                        state.set_toast("Choose audio files from your device...");
++                    } else {
++                        state.set_toast("File picker unavailable");
++                    }
++                    return MusicUiEvent::HideKeyboard;
++                }
 +                if inside(p, [cx + cw - 66.0, y, 62.0, 34.0]) {
 +                    music::play_playlist(&open_name, 0);
 +                    state.last_snap_at = None;
@@ -15574,9 +16435,11 @@ index 00000000..a727a019
 +                return MusicUiEvent::HideKeyboard;
 +            }
 +
-+            let add_w = 50.0;
-+            let ref_w = 52.0;
-+            let iw = (cw - add_w - ref_w - 12.0).max(70.0);
++            let add_w = 46.0;
++            let imp_w = if cfg!(target_os = "android") { 48.0 } else { 0.0 };
++            let imp_gap = if cfg!(target_os = "android") { 6.0 } else { 0.0 };
++            let ref_w = 48.0;
++            let iw = (cw - add_w - imp_w - imp_gap - ref_w - 12.0).max(58.0);
 +            if inside(p, [cx, y, iw, 26.0]) {
 +                state.focus = MusicInputFocus::NewPlaylist;
 +                return MusicUiEvent::ShowKeyboard;
@@ -15586,7 +16449,17 @@ index 00000000..a727a019
 +                state.submit_new_playlist();
 +                return MusicUiEvent::HideKeyboard;
 +            }
-+            if inside(p, [cx + iw + add_w + 12.0, y, ref_w, 26.0]) {
++            #[cfg(target_os = "android")]
++            if inside(p, [cx + iw + add_w + 12.0, y, imp_w, 26.0]) {
++                if crate::android::pick_music_files(None) {
++                    state.set_toast("Choose audio files from your device...");
++                } else {
++                    state.set_toast("File picker unavailable");
++                }
++                return MusicUiEvent::HideKeyboard;
++            }
++            let rx = cx + iw + add_w + 12.0 + imp_w + imp_gap;
++            if inside(p, [rx, y, ref_w, 26.0]) {
 +                music::invalidate_offline_cache();
 +                state.set_toast("Offline music folder rescanned");
 +                return MusicUiEvent::HideKeyboard;
@@ -15664,3 +16537,222 @@ index a912d9af..a7657ae6 100644
  version = "0.1.0"
  description = "Gamepad input, DualSense feedback, radial menu, gameplay guide, and on-screen keyboard."
  authors = ["The Sunrise contributors"]
+diff --git a/launcher/src/browser/download.rs b/launcher/src/browser/download.rs
+index dc923d5b..d71d3ea2 100644
+--- a/launcher/src/browser/download.rs
++++ b/launcher/src/browser/download.rs
+@@ -20,6 +20,19 @@ pub fn https_address(url: &str) -> bool {
+ /// Bigger than any pack these sources serve (Modrinth caps uploads at 500 MiB).
+ const MAX: u64 = 1 << 30;
+ 
++/// Prefer IPv4 addresses ahead of IPv6: many mobile and dual-stack networks blackhole AAAA
++/// routes, causing `ureq` to wait a full connect timeout per IPv6 record before trying IPv4.
++pub struct PreferIpv4Resolver;
++
++impl ureq::Resolver for PreferIpv4Resolver {
++    fn resolve(&self, netloc: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
++        use std::net::ToSocketAddrs;
++        let mut addrs: Vec<std::net::SocketAddr> = netloc.to_socket_addrs()?.collect();
++        addrs.sort_by_key(|a| !a.is_ipv4());
++        Ok(addrs)
++    }
++}
++
+ /// The HTTP agent the sources share, reaching `url` through the player's proxy when one is set
+ /// (`proxy`). Modrinth asks for a user agent that names the project.
+ ///
+@@ -38,14 +51,15 @@ pub(super) fn agent(url: &str) -> ureq::Agent {
+         return agent.clone();
+     }
+     let builder = ureq::AgentBuilder::new()
++        .resolver(PreferIpv4Resolver)
+         .user_agent(&format!(
+             "{} sunrise-launcher/{} (github.com/{})",
+             crate::backend::REPO,
+             crate::backend::VERSION,
+             crate::backend::REPO
+         ))
+-        .timeout_connect(std::time::Duration::from_secs(15))
+-        .timeout_read(std::time::Duration::from_secs(60));
++        .timeout_connect(std::time::Duration::from_secs(8))
++        .timeout_read(std::time::Duration::from_secs(20));
+     let agent = match spec.as_deref().and_then(|spec| ureq::Proxy::new(spec).ok()) {
+         Some(proxy) => builder.proxy(proxy).build(),
+         None => builder.build(),
+diff --git a/launcher/src/browser/modrinth.rs b/launcher/src/browser/modrinth.rs
+index da17f86b..ac57cf22 100644
+--- a/launcher/src/browser/modrinth.rs
++++ b/launcher/src/browser/modrinth.rs
+@@ -270,6 +270,7 @@ impl Source for Modrinth {
+ fn get(url: &str) -> Result<Value, String> {
+     let response = super::download::agent(url)
+         .get(url)
++        .timeout(std::time::Duration::from_secs(12))
+         .call()
+         .map_err(|e| match e {
+             ureq::Error::Status(429, _) => {
+diff --git a/launcher/src/browser/sunrise.rs b/launcher/src/browser/sunrise.rs
+index 5c16816f..fe22fbac 100644
+--- a/launcher/src/browser/sunrise.rs
++++ b/launcher/src/browser/sunrise.rs
+@@ -70,10 +70,55 @@ pub fn is_native_mod(id: &str) -> bool {
+         .unwrap_or(false)
+ }
+ 
++/// Loads the last verified signed v2 index from disk into `LOADED` if present so Browse can
++/// render immediately instead of blocking on a network round-trip, then refreshes once in the
++/// background. Returns `true` when a cached index was already fresh or loaded from disk.
++pub fn prime_from_cache_and_refresh() -> bool {
++    use std::sync::atomic::{AtomicBool, Ordering};
++    static REFRESHING: AtomicBool = AtomicBool::new(false);
++    if location() != INDEX_URL {
++        return false;
++    }
++    if LOADED
++        .lock()
++        .unwrap_or_else(|e| e.into_inner())
++        .as_ref()
++        .is_some_and(|(at, _)| at.elapsed() < FRESH)
++    {
++        return true;
++    }
++    let dir = crate::backend::game_home().join("mod-browser");
++    let Ok(cached) = index::v2_index(Err(String::new()), &dir, GAME) else {
++        return false;
++    };
++    let cached = Arc::new(cached);
++    *LOADED.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), cached));
++    if REFRESHING
++        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
++        .is_ok()
++    {
++        if std::thread::Builder::new()
++            .name("registry refresh".into())
++            .spawn(move || {
++                let fetched = fetch_bytes(INDEX_URL);
++                if let Ok(fresh) = index::v2_index(fetched, &dir, GAME) {
++                    *LOADED.lock().unwrap_or_else(|e| e.into_inner()) =
++                        Some((Instant::now(), Arc::new(fresh)));
++                }
++                REFRESHING.store(false, Ordering::Release);
++            })
++            .is_err()
++        {
++            REFRESHING.store(false, Ordering::Release);
++        }
++    }
++    true
++}
++
+ /// The index: the one fetched in the last ten minutes, else fetched again (and kept in the game
+ /// folder), else the copy kept last time.
+ pub fn index() -> Result<Arc<Index>, String> {
+-    if let Some((at, index)) = LOADED.lock().unwrap().as_ref() {
++    if let Some((at, index)) = LOADED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+         if at.elapsed() < FRESH {
+             return Ok(index.clone());
+         }
+@@ -89,7 +134,7 @@ pub fn index() -> Result<Arc<Index>, String> {
+             &crate::backend::game_home().join("mod-browser"),
+             GAME,
+         )?);
+-        *LOADED.lock().unwrap() = Some((Instant::now(), index.clone()));
++        *LOADED.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), index.clone()));
+         return Ok(index);
+     }
+     let cache = crate::backend::game_home().join(CACHE);
+@@ -143,10 +188,14 @@ fn fetch_index() -> Result<(Index, String), String> {
+ /// The bytes at `at`, at most [`MAX_INDEX`].
+ fn fetch_bytes(at: &str) -> Result<Vec<u8>, String> {
+     use std::io::Read;
+-    let response = download::agent(at).get(at).call().map_err(|e| match e {
+-        ureq::Error::Status(code, _) => format!("The mod registry answered {code}."),
+-        ureq::Error::Transport(t) => format!("The mod registry can't be reached: {t}"),
+-    })?;
++    let response = download::agent(at)
++        .get(at)
++        .timeout(std::time::Duration::from_secs(12))
++        .call()
++        .map_err(|e| match e {
++            ureq::Error::Status(code, _) => format!("The mod registry answered {code}."),
++            ureq::Error::Transport(t) => format!("The mod registry can't be reached: {t}"),
++        })?;
+     let mut bytes = Vec::new();
+     response
+         .into_reader()
+@@ -180,13 +229,14 @@ pub fn rate_url(id: &str) -> String {
+     format!("{RATE}{id}")
+ }
+ 
+-/// Fetches the ratings again when the last try is ten minutes old: from `SUNRISE_MOD_RATINGS`
+-/// (a file or an `https://` address, for a test registry), else [`RATINGS_URL`]; a local test
+-/// registry has none unless given. After a failure the browser shows downloads only.
++/// Fetches the ratings in the background when the last try is ten minutes old so slow or
++/// unreachable ratings never stall `Registry::search` on `Loading mods...`.
+ fn refresh_ratings() {
++    use std::sync::atomic::{AtomicBool, Ordering};
++    static FETCHING: AtomicBool = AtomicBool::new(false);
+     if RATINGS
+         .lock()
+-        .unwrap()
++        .unwrap_or_else(|e| e.into_inner())
+         .as_ref()
+         .is_some_and(|(at, _)| at.elapsed() < FRESH)
+     {
+@@ -198,22 +248,43 @@ fn refresh_ratings() {
+     if given.is_none() && local() {
+         return;
+     }
++    if FETCHING
++        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
++        .is_err()
++    {
++        return;
++    }
+     let at = given.unwrap_or_else(|| RATINGS_URL.to_owned());
+-    let text = if at.starts_with("https://") {
+-        download::agent(&at).get(&at).call().ok().and_then(|r| {
+-            use std::io::Read;
+-            let mut text = String::new();
+-            r.into_reader()
+-                .take(MAX_INDEX)
+-                .read_to_string(&mut text)
++    let run = move || {
++        let text = if at.starts_with("https://") {
++            download::agent(&at)
++                .get(&at)
++                .timeout(std::time::Duration::from_secs(6))
++                .call()
+                 .ok()
+-                .map(|_| text)
+-        })
+-    } else {
+-        fs::read_to_string(&at).ok()
++                .and_then(|r| {
++                    use std::io::Read;
++                    let mut text = String::new();
++                    r.into_reader()
++                        .take(MAX_INDEX)
++                        .read_to_string(&mut text)
++                        .ok()
++                        .map(|_| text)
++                })
++        } else {
++            fs::read_to_string(&at).ok()
++        };
++        let fetched = text.map(|t| Arc::new(parse_ratings(&t)));
++        *RATINGS.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), fetched));
++        FETCHING.store(false, Ordering::Release);
+     };
+-    let fetched = text.map(|t| Arc::new(parse_ratings(&t)));
+-    *RATINGS.lock().unwrap() = Some((Instant::now(), fetched));
++    if std::thread::Builder::new()
++        .name("registry ratings".into())
++        .spawn(run)
++        .is_err()
++    {
++        FETCHING.store(false, Ordering::Release);
++    }
+ }
+ 
+ /// `{"projects": {"<id>": {"average", "count"}}}`, keeping only well-formed entries.

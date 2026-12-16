@@ -323,15 +323,57 @@ pub fn cache_dir() -> Option<std::path::PathBuf> {
 pub fn open_repository() -> bool {
     open_url("https://github.com/decreased890-del/volt-plus")
 }
+fn map_to_game_folder_id(id: &str) -> String {
+    let trimmed = id.trim().trim_matches('/');
+    if trimmed.is_empty() || trimmed == "horizon" || trimmed == "starling" {
+        return "starling".to_owned();
+    }
+    if trimmed.starts_with("starling/") {
+        return trimmed.to_owned();
+    }
+    if trimmed == "musics" || trimmed.starts_with("musics/") {
+        return format!("starling/{trimmed}");
+    }
+    if trimmed == "reports" || trimmed == "recordings" {
+        return "starling".to_owned();
+    }
+    if let Some(rest) = trimmed.strip_prefix('p') {
+        if let Some((num, tail)) = rest.split_once('/') {
+            if !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit()) {
+                let (folder, sub) = match tail.split_once('/') {
+                    Some((f, s)) => (f, Some(s)),
+                    None => (tail, None),
+                };
+                let mapped = match folder {
+                    "worlds" => "saves",
+                    "packs" => "resourcepacks",
+                    "shaders" => "shaderpacks",
+                    "mods" => "mods",
+                    "configuration" => "config",
+                    "musics" => "musics",
+                    "raw_replays" | "rendered_replays" => "replays",
+                    _ => return "starling".to_owned(),
+                };
+                return match sub {
+                    Some(s) if !s.is_empty() => format!("starling/{mapped}/{s}"),
+                    _ => format!("starling/{mapped}"),
+                };
+            }
+        }
+    }
+    "starling".to_owned()
+}
+
 /// Browse our SAF directory through the system file manager, never a private path.
 pub fn open_documents(id: &str) -> bool {
+    let doc_id = map_to_game_folder_id(id);
     with_context(|env, activity| {
         let package = env
             .call_method(activity, "getPackageName", "()Ljava/lang/String;", &[])?
             .l()?;
         let package: String = env.get_string((&package).into())?.into();
         let authority = JObject::from(env.new_string(format!("{package}.documents"))?);
-        let document = JObject::from(env.new_string(id)?);
+        let document = JObject::from(env.new_string(&doc_id)?);
         let uri = env
             .call_static_method(
                 "android/provider/DocumentsContract",
