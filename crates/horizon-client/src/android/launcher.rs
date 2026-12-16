@@ -647,7 +647,15 @@ impl Launcher {
                 horizon_client::osk::Output::Key(_) => {}
             }
         } else {
+            let was_profile = matches!(
+                self.catalog.editing,
+                Some("profile_name" | "profile_desc")
+            );
             self.catalog.edit(output, &self.home);
+            if was_profile && self.catalog.editing.is_none() {
+                self.pending_touch_settings_save = false;
+                self.invalidate_settings_cache();
+            }
         }
     }
 
@@ -1511,9 +1519,16 @@ impl Launcher {
         if let Some(tc) = &mut self.control_editor {
             let game_home = self.catalog.config.game_home(&self.home);
             if tc.request_editor_back() {
-                if tc.settings.save_to(&game_home.join("volt-touch.json")).is_ok() {
+                let saved = if !tc.settings.is_default_preset() {
+                    tc.settings.save_replace_preset(&game_home).is_ok()
+                } else {
+                    tc.settings.save_to(&game_home.join("volt-touch.json")).is_ok()
+                };
+                if saved {
                     crate::rust_handoff::mirror_launcher_touch(&game_home);
                 }
+                self.pending_touch_settings_save = false;
+                self.invalidate_settings_cache();
                 self.control_editor = None;
             }
             return;

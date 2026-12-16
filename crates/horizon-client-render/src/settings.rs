@@ -349,8 +349,18 @@ impl Settings {
             .parent()
             .map(crate::mod_list::ModList::load)
             .unwrap_or_default();
-        let keypad = crate::keypad::Settings::load(&path.with_file_name("horizon-keypad.json"));
-        let touch = crate::touch::Settings::load_from(&path.with_file_name("horizon-touch.json"));
+        let keypad_path = {
+            let primary = path.with_file_name("volt-keypad.json");
+            if primary.exists() {
+                primary
+            } else if path.with_file_name("horizon-keypad.json").exists() {
+                path.with_file_name("horizon-keypad.json")
+            } else {
+                path.with_file_name("sunrise-keypad.json")
+            }
+        };
+        let keypad = crate::keypad::Settings::load(&keypad_path);
+        let touch = crate::touch::Settings::load_from(&path.with_file_name("volt-touch.json"));
         let settings = match fs::read(path) {
             Ok(bytes) => Self {
                 horizon,
@@ -662,7 +672,7 @@ impl Settings {
         self.save_without_touch(path);
         #[cfg(target_os = "android")]
         if let Some(dir) = path.parent() {
-            let _ = self.touch.save_to(&dir.join("horizon-touch.json"));
+            let _ = self.touch.save_to(&dir.join("volt-touch.json"));
         }
     }
     /// Write `options.txt` and its companion files without rewriting `horizon-touch.json`.
@@ -687,7 +697,7 @@ impl Settings {
         self.describe_for_crashes();
         self.horizon.save(dir);
         self.controller.save(dir);
-        let _ = self.keypad.save(&dir.join("horizon-keypad.json"));
+        let _ = self.keypad.save(&dir.join("volt-keypad.json"));
         self.extras.save(dir);
         self.mods.save(dir);
     }

@@ -20,6 +20,46 @@ index b9d0555f..a18bd112 100644
    "Screen orientation, aspect ratio, camera cutout and safe zones.": "Screen orientation, aspect ratio, camera cutout and safe zones.",
    "Choose whether the game window includes the area around the camera cutout.": "Choose whether the game window includes the area around the camera cutout.",
    "Choose which screen orientations the game may use.": "Choose which screen orientations the game may use.",
+diff --git a/crates/sunrise-client-gameplay/src/game/blocks/sculk.rs b/crates/sunrise-client-gameplay/src/game/blocks/sculk.rs
+index 8f98755e..f51cacd7 100644
+--- a/crates/sunrise-client-gameplay/src/game/blocks/sculk.rs
++++ b/crates/sunrise-client-gameplay/src/game/blocks/sculk.rs
+@@ -89,18 +89,19 @@ impl ClientGame<'_> {
+     /// (`GameRenderer.nightVisionScale`), or conduit power's water vision.
+     pub fn night_vision_intensity(&self, partial: f32) -> f32 {
+         use mod_api::client::fog::FogType;
++        let mod_nv = sunrise_client::volt_mods::fullbright_night_vision();
+         if let Some(e) = self.common.potions.effects.get("night_vision") {
+             // `GameRenderer.nightVisionScale`: the one shared computation, so this
+             // path and a shader pack read the same value.
+-            return night_vision_scale(e.duration, partial);
++            return night_vision_scale(e.duration, partial).max(mod_nv);
+         }
+         if self.common.potions.effects.get("conduit_power").is_some()
+             && let Some(eye) = self.common.eye_position()
+         {
+             let in_water = self.camera_fog_type(eye) == FogType::Water;
+-            return self.client.fog.water_vision(in_water);
++            return self.client.fog.water_vision(in_water).max(mod_nv);
+         }
+-        0.0
++        mod_nv
+     }
+ 
+     // ---- particles ----
+diff --git a/crates/sunrise-client-gameplay/src/game/entities/pick_entity.rs b/crates/sunrise-client-gameplay/src/game/entities/pick_entity.rs
+index 04e1690b..734f9d85 100644
+--- a/crates/sunrise-client-gameplay/src/game/entities/pick_entity.rs
++++ b/crates/sunrise-client-gameplay/src/game/entities/pick_entity.rs
+@@ -253,7 +253,7 @@ impl ClientGame<'_> {
+     }
+ 
+     /// Entity under the crosshair before any block (`Some(None)` when `getPickResult` is empty).
+-    pub(in crate::game::client_side) fn pick_entity_hit_at(&self) -> Option<(f64, Option<i32>)> {
++    pub(in crate::game) fn pick_entity_hit_at(&self) -> Option<(f64, Option<i32>)> {
+         self.crosshair_entity_hit()
+             .map(|hit| (hit.distance, hit.pickable.then_some(hit.id)))
+     }
 diff --git a/crates/sunrise-client-gameplay/src/game/game_client.rs b/crates/sunrise-client-gameplay/src/game/game_client.rs
 index 9947579f..e173b219 100644
 --- a/crates/sunrise-client-gameplay/src/game/game_client.rs
@@ -173,11 +213,52 @@ index 719d0b2a..071f5958 100644
              r.improved_transparency = s.improved_transparency;
              r.set_present_mode(vsync, s.sunrise.present_mode);
              r.animated_textures = s.sunrise.animated_textures;
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/perspective.rs b/crates/sunrise-client-gameplay/src/game/interface/perspective.rs
+index 838b479d..df156f48 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/perspective.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/perspective.rs
+@@ -720,6 +720,9 @@ impl crate::game::ClientGame<'_> {
+     /// The model's old pitch is the player's `xRotO`, which the turn moves
+     /// with `xRot` (`turn_rotation`).
+     pub(in crate::game::client_side) fn apply_player_turn(&mut self, mut xo: f64, mut yo: f64) {
++        let zoom_sens = sunrise_client::volt_mods::zoom_sensitivity_scale() as f64;
++        xo *= zoom_sens;
++        yo *= zoom_sens;
+         if self.common.player.is_some() && mod_api::__private::listened(mod_api::HookId::PlayerTurn)
+         {
+             let (orig_x, orig_y) = (xo, yo);
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/play_input.rs b/crates/sunrise-client-gameplay/src/game/interface/play_input.rs
+index 29bdc506..1d43b1d2 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/play_input.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/play_input.rs
+@@ -569,7 +569,8 @@ impl crate::game::ClientGame<'_> {
+             right: self.mapped_key_down("key.right"),
+             jump: self.mapped_key_down("key.jump"),
+             shift: self.mapped_key_down("key.sneak"),
+-            sprint: self.mapped_key_down("key.sprint"),
++            sprint: self.mapped_key_down("key.sprint")
++                || sunrise_client::volt_mods::auto_sprint_active(),
+             ..Keys::default()
+         }
+         .with_stick(stick);
 diff --git a/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs b/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
-index bf3642fd..1c658508 100644
+index bf3642fd..e603e9f8 100644
 --- a/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
 +++ b/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
-@@ -441,27 +441,40 @@ impl crate::game::ClientGame<'_> {
+@@ -296,7 +296,11 @@ impl crate::game::ClientGame<'_> {
+             fluid_fog: self.client.client_pack.polytone_colors.fluid_fog,
+         };
+         let mut fog = sunrise_client::fog::setup_fog(tables, &self.client.fog, &input);
+-        if !self.client.settings.sunrise.fog {
++        let volt_clear_fog = sunrise_client::volt_mods::no_distance_fog(
++            self.common.potions.effects.get("blindness").is_some()
++                || self.common.potions.effects.get("darkness").is_some(),
++        );
++        if !self.client.settings.sunrise.fog || volt_clear_fog {
+             sunrise_client::fog::clear_distance_fog(&mut fog, &input);
+         }
+         if self.client.title.0.is_none() {
+@@ -441,27 +445,40 @@ impl crate::game::ClientGame<'_> {
              scoping: self.scoping(),
              game_time_delta: 0.0,
              // `EquipmentSlot.values()` order across all 8 player equipment slots (including body and saddle).
@@ -236,7 +317,7 @@ index bf3642fd..1c658508 100644
              screen_effect_scale: self.screen_effect_scale(),
          };
          let mut scope = self.client.scope_scale;
-@@ -475,9 +488,19 @@ impl crate::game::ClientGame<'_> {
+@@ -475,9 +492,19 @@ impl crate::game::ClientGame<'_> {
              flags: &self.client.gui.atlas.flags,
              aspect: size[0] as f32 / size[1].max(1) as f32,
              partial,
@@ -259,7 +340,7 @@ index bf3642fd..1c658508 100644
              gui_overlays: &gui_overlays,
              custom: [&custom[0], &custom[1], &custom[2]],
          })
-@@ -1150,7 +1173,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1150,7 +1177,7 @@ impl crate::game::ClientGame<'_> {
      /// weather alone when no Polytone pack makes one.
      fn update_animation_inputs(&mut self) {
          let (rain, thunder) = self.weather_levels(0.0);
@@ -310,7 +391,7 @@ index 404a96e7..ba279cc1 100644
              crate::diagnostics::request_flush();
          }
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
-index 9101805a..3ae01558 100644
+index 9101805a..09b3ed84 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 @@ -15,6 +15,15 @@ use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
@@ -388,7 +469,20 @@ index 9101805a..3ae01558 100644
          else {
              return false;
          };
-@@ -256,6 +296,12 @@ impl crate::game::ClientGame<'_> {
+@@ -157,6 +197,12 @@ impl crate::game::ClientGame<'_> {
+                 self.client.mobile.controls.request_editor_back();
+                 return true;
+             }
++            if self.client.mobile.ui.mods.hud_editor {
++                self.client.mobile.ui.mods.hud_editor = false;
++                self.client.mobile.ui.mods.dragging_mod = None;
++                self.client.mobile.ui.mods.dirty = true;
++                return true;
++            }
+             if self.client.mobile.ui.floating_menu {
+                 self.client.mobile.ui.floating_menu = false;
+                 return true;
+@@ -256,6 +302,12 @@ impl crate::game::ClientGame<'_> {
          self.client.mobile.controls.settings.virtual_mouse_hidden = true;
          self.client.mobile.ui.menu_direct_pointer = true;
          self.client.mobile.ui.goy_in_game_mouse = false;
@@ -401,7 +495,7 @@ index 9101805a..3ae01558 100644
          self.client
              .mobile
              .ui
-@@ -270,24 +316,137 @@ impl crate::game::ClientGame<'_> {
+@@ -270,24 +322,137 @@ impl crate::game::ClientGame<'_> {
          self.client.mobile.controls.open_editor();
          self.capture(false);
      }
@@ -553,7 +647,7 @@ index 9101805a..3ae01558 100644
          self.android_poll_keyboard();
          let now = Instant::now();
          let dt = self
-@@ -310,6 +469,27 @@ impl crate::game::ClientGame<'_> {
+@@ -310,6 +475,27 @@ impl crate::game::ClientGame<'_> {
              self.android_release_touch_keys(true);
              self.client.pad.set_touch_state(Default::default());
          }
@@ -581,7 +675,15 @@ index 9101805a..3ae01558 100644
          let shown = self.touch_shown() || self.client.settings.keypad.enabled;
          let context_use = self.touch_context_use();
          let rocket_boost = self.mobile_rocket_boost();
-@@ -438,6 +618,7 @@ impl crate::game::ClientGame<'_> {
+@@ -400,6 +586,7 @@ impl crate::game::ClientGame<'_> {
+                 && self.client.screen == Screen::Playing
+             {
+                 self.remote_start_attack();
++                self.client.mobile.ui.mods.note_lmb_click();
+             } else if !held_use && !rocket_boost {
+                 state.triggers[0] = 1.;
+             }
+@@ -438,6 +625,7 @@ impl crate::game::ClientGame<'_> {
              }
          }
          self.touch_gyro();
@@ -589,10 +691,11 @@ index 9101805a..3ae01558 100644
      }
      pub(in crate::game) fn mobile_draw(&self, b: &mut HudBatch) {
          use sunrise_client::android_control_ui as ui;
-@@ -445,15 +626,26 @@ impl crate::game::ClientGame<'_> {
+@@ -445,20 +633,64 @@ impl crate::game::ClientGame<'_> {
              && !self.client.settings.keypad.enabled
              && self.client.mobile.controls.editor.is_none()
              && !self.client.mobile.ui.floating_menu
++            && !self.client.mobile.ui.mods.hud_editor
 +            && self.client.mobile.ui.mods.enabled_count() == 0
          {
              return;
@@ -601,22 +704,82 @@ index 9101805a..3ae01558 100644
              && self.client.mobile.controls.editor.is_none()
              && !self.client.mobile.ui.floating_menu
 +            && !self.client.mobile.ui.hub_visible
++            && !self.client.mobile.ui.mods.hud_editor
          {
              return;
          }
-+        if !self.client.chat_ui.hide_gui
++        let mods_editing = self.client.mobile.ui.mods.hud_editor;
++        if (!self.client.chat_ui.hide_gui || mods_editing)
 +            && self.client.mobile.controls.editor.is_none()
 +            && !self.client.mobile.ui.floating_menu
 +        {
-+            self.client
++            let mod_items = self
++                .client
 +                .mobile
 +                .ui
 +                .draw_mods_hud(b, &self.client.gui.atlas);
++            for draw in mod_items {
++                use sunrise_client::volt_mods_ui::HudItemKind;
++                match draw.kind {
++                    HudItemKind::Armor(i) => {
++                        if let Some(st) = self.common.armor.get(i).and_then(|o| o.as_ref()) {
++                            self.draw_item_model(b, st, draw.gx, draw.gy, i as i32);
++                        }
++                    }
++                    HudItemKind::MainHand => {
++                        if let Some(st) = self
++                            .common
++                            .inventory
++                            .get(self.common.selected)
++                            .and_then(|o| o.as_ref())
++                        {
++                            self.draw_item_model(b, st, draw.gx, draw.gy, 10);
++                        }
++                    }
++                    HudItemKind::OffHand => {
++                        if let Some(st) = self.common.offhand.as_ref() {
++                            self.draw_item_model(b, st, draw.gx, draw.gy, 11);
++                        }
++                    }
++                    HudItemKind::Static(id) => {
++                        let st = sunrise_items::items::ItemStack::new(id, 1);
++                        self.draw_item_model(b, &st, draw.gx, draw.gy, 12);
++                    }
++                }
++            }
 +        }
          let tc = &self.client.mobile.controls;
          // Starling: while editing, only Horizon Android's editor draws. `TouchControls::draw`
          // would add Sunrise's own editor (Done, Grid, Add buttons...) under its canvas, seen
-@@ -625,6 +817,59 @@ impl crate::game::ClientGame<'_> {
+         // through it but never reached by a touch.
+-        if tc.editor.is_none() {
++        if tc.editor.is_none() && !mods_editing {
+             // Not before `mobile_frame` has set the controls' menu state for this screen, and
+             // not off a world: the handoff from the loading screen to the title has no screen
+             // and no player for a few frames, and drew the in-world controls over it.
+@@ -542,6 +774,21 @@ impl crate::game::ClientGame<'_> {
+             self.mobile_click_feedback();
+             return;
+         }
++        if !self.client.mobile.ui.floating_menu
++            && self.client.mobile.ui.touch_mods_overlay(
++                &mut b,
++                &self.client.gui.atlas,
++                t.id,
++                [t.location.x as f32, t.location.y as f32],
++                t.phase == TouchPhase::Started,
++                matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled),
++            )
++        {
++            if t.phase == TouchPhase::Started {
++                self.mobile_click_feedback();
++            }
++            return;
++        }
+         if t.phase == TouchPhase::Started
+             && let Some(out) =
+                 self.client
+@@ -625,6 +872,59 @@ impl crate::game::ClientGame<'_> {
                  return;
              }
          }
@@ -676,7 +839,7 @@ index 9101805a..3ae01558 100644
          if self.client.mobile.controls.consume_ignored(
              t.id,
              matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled),
-@@ -654,7 +899,16 @@ impl crate::game::ClientGame<'_> {
+@@ -654,7 +954,16 @@ impl crate::game::ClientGame<'_> {
              )
          {
              self.selected = slot;
@@ -694,7 +857,7 @@ index 9101805a..3ae01558 100644
              return;
          }
          if !self.client.captured && self.client.focused {
-@@ -794,6 +1048,12 @@ impl crate::game::ClientGame<'_> {
+@@ -794,6 +1103,12 @@ impl crate::game::ClientGame<'_> {
              } else {
                  &dlg.name_input
              });
@@ -707,7 +870,7 @@ index 9101805a..3ae01558 100644
          } else {
              self.touch_request_keyboard();
          }
-@@ -817,6 +1077,15 @@ impl crate::game::ClientGame<'_> {
+@@ -817,6 +1132,15 @@ impl crate::game::ClientGame<'_> {
      }
      fn android_poll_keyboard(&mut self) {
          self.android_custom_events();
@@ -723,7 +886,7 @@ index 9101805a..3ae01558 100644
          self.android_sync_pointer();
          if let Some(ed) = &mut self.client.mobile.controls.editor
              && std::mem::take(&mut ed.keyboard_request)
-@@ -860,6 +1129,78 @@ impl crate::game::ClientGame<'_> {
+@@ -860,6 +1184,78 @@ impl crate::game::ClientGame<'_> {
              if self.android_preset_typing(&out) {
                  continue;
              }
@@ -802,7 +965,7 @@ index 9101805a..3ae01558 100644
              self.mobile_osk_output(out);
          }
      }
-@@ -982,6 +1323,23 @@ impl crate::game::ClientGame<'_> {
+@@ -982,6 +1378,23 @@ impl crate::game::ClientGame<'_> {
      pub(super) fn android_dispatch_custom_token(&mut self, name: &str, down: bool) {
          self.client.last_input = Instant::now();
          self.client.pad.in_use = true;
@@ -826,7 +989,7 @@ index 9101805a..3ae01558 100644
          if down && !self.pad_in_menu() && !self.client.captured && self.client.focused {
              self.capture(true);
          }
-@@ -1074,6 +1432,18 @@ impl crate::game::ClientGame<'_> {
+@@ -1074,6 +1487,18 @@ impl crate::game::ClientGame<'_> {
              }
              return;
          }
@@ -845,7 +1008,7 @@ index 9101805a..3ae01558 100644
          if name == "mouse.scroll.up" || name == "mouse.scroll.down" {
              if down {
                  // The wheel's direction, as MouseHandler.onScroll gives it: only its sign counts
-@@ -1143,6 +1513,21 @@ impl crate::game::ClientGame<'_> {
+@@ -1143,6 +1568,21 @@ impl crate::game::ClientGame<'_> {
          let Some(key) = sunrise_client::keybinds::key_code(name) else {
              return;
          };
@@ -867,7 +1030,7 @@ index 9101805a..3ae01558 100644
          if down {
              self.client.mobile.custom_keys.insert(key);
              self.client.physical_keys.insert(key);
-@@ -1367,6 +1752,13 @@ impl crate::game::ClientGame<'_> {
+@@ -1367,6 +1807,13 @@ impl crate::game::ClientGame<'_> {
      }
  
      fn android_custom_mouse(&mut self, button: MouseButton, down: bool) -> Result<()> {
@@ -881,7 +1044,7 @@ index 9101805a..3ae01558 100644
          // A press an inventory held (below) lets go wherever its release comes: the inventory
          // may have closed under the held button, and in play the button stayed held for good.
          if !down {
-@@ -1600,8 +1992,10 @@ impl crate::game::ClientGame<'_> {
+@@ -1600,8 +2047,10 @@ impl crate::game::ClientGame<'_> {
              // The hub answers a finger on an empty part of it with `Close` too, to keep it from the
              // game: only a tap that did something (an action, or a page, tab or dialog changed)
              // clicks and buzzes.
@@ -894,12 +1057,82 @@ index 9101805a..3ae01558 100644
              if t.phase == TouchPhase::Started && did {
                  self.client.audio.0.play_button_click();
                  self.android_touch_haptic(12);
-@@ -1901,21 +2295,14 @@ impl crate::game::ClientGame<'_> {
+@@ -1624,6 +2073,7 @@ impl crate::game::ClientGame<'_> {
+                     self.client.mobile.ui.goy_mode =
+                         style == sunrise_client::android_controls::ControlStyle::GoyControl;
+                     self.client.mobile.ui.refresh_presets_cache(style);
++                    self.client.settings.touch = self.client.mobile.controls.settings.clone();
+                     self.android_sync_pointer();
+                 }
+                 InGameMenuAction::SelectPreset(preset_id) => {
+@@ -1633,6 +2083,7 @@ impl crate::game::ClientGame<'_> {
+                         cur_style,
+                         &preset_id,
+                     );
++                    self.client.settings.touch = self.client.mobile.controls.settings.clone();
+                     self.client.mobile.ui.refresh_presets_cache(cur_style);
+                 }
+                 InGameMenuAction::DeletePreset(preset_id) => {
+@@ -1644,6 +2095,7 @@ impl crate::game::ClientGame<'_> {
+                     ) {
+                         log::warn!("Sunrise: control preset {preset_id} was not deleted: {e}");
+                     }
++                    self.client.settings.touch = self.client.mobile.controls.settings.clone();
+                     self.client.mobile.ui.refresh_presets_cache(cur_style);
+                 }
+                 InGameMenuAction::CopyPreset {
+@@ -1664,6 +2116,7 @@ impl crate::game::ClientGame<'_> {
+                             cur_style,
+                             &meta.id,
+                         );
++                        self.client.settings.touch = self.client.mobile.controls.settings.clone();
+                         self.client.mobile.ui.refresh_presets_cache(cur_style);
+                     }
+                 }
+@@ -1680,11 +2133,13 @@ impl crate::game::ClientGame<'_> {
+                         &name,
+                         &description,
+                     );
++                    self.client.settings.touch = self.client.mobile.controls.settings.clone();
+                     self.client.mobile.ui.refresh_presets_cache(cur_style);
+                 }
+                 InGameMenuAction::ApplyPreset(name) => {
+                     self.client.mobile.controls.settings.apply_preset(name);
+                     let _ = self.client.mobile.controls.settings.save();
++                    self.client.settings.touch = self.client.mobile.controls.settings.clone();
+                 }
+                 InGameMenuAction::LoadSavedProfile(idx) => {
+                     let saved = sunrise_client::android_controls::Settings::list_profiles(
+@@ -1696,6 +2151,7 @@ impl crate::game::ClientGame<'_> {
+                                 std::path::Path::new("."),
+                                 name,
+                             );
++                        self.client.settings.touch = self.client.mobile.controls.settings.clone();
+                     }
+                 }
+                 InGameMenuAction::PresetVisibilityAll => {
+@@ -1705,6 +2161,7 @@ impl crate::game::ClientGame<'_> {
+                         .settings
+                         .apply_visibility_preset_all();
+                     let _ = self.client.mobile.controls.settings.save();
++                    self.client.settings.touch = self.client.mobile.controls.settings.clone();
+                 }
+                 InGameMenuAction::CycleMovementMode => {
+                     use sunrise_client::android_controls::Mode;
+@@ -1901,21 +2358,22 @@ impl crate::game::ClientGame<'_> {
                  InGameMenuAction::OpenKeyboard => {
                      self.android_show_keyboard();
                  }
 +                InGameMenuAction::CloseKeyboard => {
 +                    mobile_platform::hide();
++                }
++                InGameMenuAction::OpenModsHudEditor => {
++                    mobile_platform::hide();
++                    self.android_release_touch_keys(true);
++                    self.client.mobile.controls.clear();
++                    self.client.mobile.ui.floating_menu = false;
++                    self.client.mobile.ui.mods.hud_editor = true;
++                    self.client.mobile.ui.mods.dragging_mod = None;
 +                }
                  InGameMenuAction::ForceKill => {
                      let _ = self.client.mobile.controls.settings.save();
@@ -920,7 +1153,7 @@ index 9101805a..3ae01558 100644
                  InGameMenuAction::OpenLogs => {
                      // Logs are private to the app; the SAF provider shares the Reports
                      // folder the diagnostics exporter writes into.
-@@ -1988,6 +2375,109 @@ impl crate::game::ClientGame<'_> {
+@@ -1988,6 +2446,109 @@ impl crate::game::ClientGame<'_> {
                      self.client.settings.save(&Self::options_path());
                      self.client.mobile.ui.pause_in_background = next;
                  }
@@ -1030,7 +1263,7 @@ index 9101805a..3ae01558 100644
                  InGameMenuAction::SendCustomInput(token) => {
                      self.android_sync_pointer();
                      self.android_custom_token_tap(&token);
-@@ -2152,6 +2642,10 @@ impl crate::game::ClientGame<'_> {
+@@ -2152,6 +2713,10 @@ impl crate::game::ClientGame<'_> {
          self.debug_key(key, KeyAction::Release);
      }
      pub(super) fn android_release_touch_keys(&mut self, cancelled: bool) {
@@ -1041,7 +1274,7 @@ index 9101805a..3ae01558 100644
          self.client.mobile.ui.clear_modifiers();
          if cancelled && matches!(self.client.screen, Screen::Inventory | Screen::Creative) {
              self.client.inv_clicks = Default::default();
-@@ -2586,6 +3080,247 @@ impl crate::game::ClientGame<'_> {
+@@ -2586,6 +3151,305 @@ impl crate::game::ClientGame<'_> {
              _ => false,
          })
      }
@@ -1053,8 +1286,10 @@ index 9101805a..3ae01558 100644
 +        s.playing = s.in_world
 +            && !self.pad_in_menu()
 +            && !self.pause
-+            && !self.client.mobile.ui.floating_menu;
-+        s.hide_gui = self.client.chat_ui.hide_gui;
++            && !self.client.mobile.ui.floating_menu
++            && !self.client.mobile.ui.mods.hud_editor;
++        s.hide_gui = self.client.chat_ui.hide_gui && !self.client.mobile.ui.mods.hud_editor;
++        s.base_fov = self.client.settings.fov;
 +        s.yaw = self.common.yaw;
 +        s.pitch = self.common.pitch;
 +        s.day_time = self.common.world.day_time;
@@ -1120,12 +1355,27 @@ index 9101805a..3ae01558 100644
 +            }
 +        }
 +
-+        s.key_w = self.client.keys.contains(&KeyCode::KeyW);
-+        s.key_a = self.client.keys.contains(&KeyCode::KeyA);
-+        s.key_s = self.client.keys.contains(&KeyCode::KeyS);
-+        s.key_d = self.client.keys.contains(&KeyCode::KeyD);
-+        s.key_space = self.client.keys.contains(&KeyCode::Space);
-+        s.key_shift = self.client.keys.contains(&KeyCode::ShiftLeft) || s.crouching;
++        if s.playing
++            && let Some((dist, maybe_id)) = self.pick_entity_hit_at()
++        {
++            s.target_entity_id = Some(maybe_id.unwrap_or(-1));
++            s.target_distance = dist as f32;
++        }
++
++        let mv = self.sample_movement_keys(self.touch_move_stick());
++        let pad_t = self.client.pad.touch_state();
++        let pad_m = self.client.pad.merged_state();
++        s.key_w = mv.forward;
++        s.key_a = mv.left;
++        s.key_s = mv.backward;
++        s.key_d = mv.right;
++        s.key_space = mv.jump
++            || pad_t.held(sunrise_client::gamepad::Button::South)
++            || pad_m.held(sunrise_client::gamepad::Button::South);
++        s.key_shift = mv.shift
++            || s.crouching
++            || pad_t.held(sunrise_client::gamepad::Button::RightStick)
++            || pad_m.held(sunrise_client::gamepad::Button::RightStick);
 +        let held_lmb = self.client.mobile.controls.held_custom_tokens().any(|t| {
 +            let k: &str = t.as_ref();
 +            k == "key.mouse.left" || k == "action:key.attack"
@@ -1134,20 +1384,29 @@ index 9101805a..3ae01558 100644
 +            let k: &str = t.as_ref();
 +            k == "key.mouse.right" || k == "action:key.use"
 +        });
-+        s.key_lmb = self.client.physical_buttons.contains(&MouseButton::Left) || held_lmb;
-+        s.key_rmb = self.client.physical_buttons.contains(&MouseButton::Right) || held_rmb;
++        s.key_lmb = self.client.physical_buttons.contains(&MouseButton::Left)
++            || held_lmb
++            || pad_t.triggers[1] > 0.35
++            || pad_m.triggers[1] > 0.35;
++        s.key_rmb = self.client.physical_buttons.contains(&MouseButton::Right)
++            || held_rmb
++            || pad_t.triggers[0] > 0.35
++            || pad_m.triggers[0] > 0.35;
 +
 +        let items = self.common.res.items();
 +        let dur_of = |st: &sunrise_items::items::ItemStack| -> Option<(i32, i32)> {
 +            let max_d = items.get(&st.item).map_or(0, |i| i.max_damage);
 +            (max_d > 0).then(|| (max_d.saturating_sub(st.damage) as i32, max_d as i32))
 +        };
-+        for slot in self.common.armor.iter().rev() {
-+            if let Some(st) = slot
-+                && let Some((rem, max_d)) = dur_of(st)
-+            {
-+                let pct = ((rem.max(0) as f32 / max_d.max(1) as f32) * 100.0).round() as u8;
-+                s.armor.push((pretty_item_name(&st.item), pct, rem, max_d));
++        for (raw_i, slot) in self.common.armor.iter().enumerate().rev() {
++            if let Some(st) = slot {
++                if let Some((rem, max_d)) = dur_of(st) {
++                    let pct = ((rem.max(0) as f32 / max_d.max(1) as f32) * 100.0).round() as u8;
++                    s.armor.push((pretty_item_name(&st.item), pct, rem, max_d));
++                    s.armor_slots.push((raw_i, pct, rem, max_d));
++                } else {
++                    s.armor_slots.push((raw_i, 100, 0, 0));
++                }
 +            }
 +        }
 +        if let Some(st) = self
@@ -1162,28 +1421,41 @@ index 9101805a..3ae01558 100644
 +            s.off_hand = Some((pretty_item_name(&st.item), st.count, dur_of(st)));
 +        }
 +        for eff in &self.common.potions.effects.list {
++            let raw = eff.id.strip_prefix("minecraft:").unwrap_or(eff.id);
++            if raw == "poison" {
++                s.has_poison = true;
++            } else if raw == "wither" {
++                s.has_wither = true;
++            }
 +            s.potions
 +                .push((pretty_item_name(eff.id), eff.amplifier, eff.duration));
++            s.potion_ids.push(raw.to_owned());
 +        }
++        let mut count_supply = |st: &sunrise_items::items::ItemStack| {
++            let id = st.item.strip_prefix("minecraft:").unwrap_or(&st.item);
++            if id == "arrow" || id == "spectral_arrow" || id == "tipped_arrow" {
++                s.arrows = s.arrows.saturating_add(st.count);
++            } else if id == "golden_apple" || id == "enchanted_golden_apple" {
++                s.gapples = s.gapples.saturating_add(st.count);
++            } else if id == "totem_of_undying" {
++                s.totems = s.totems.saturating_add(st.count);
++            } else if id == "ender_pearl" {
++                s.pearls = s.pearls.saturating_add(st.count);
++            }
++            if items.get(&st.item).is_some_and(|i| i.block.is_some()) {
++                s.blocks = s.blocks.saturating_add(st.count);
++            }
++        };
 +        for slot in self.common.inventory.iter().take(36) {
 +            if let Some(st) = slot {
 +                s.inv_used += 1;
-+                let id = st.item.strip_prefix("minecraft:").unwrap_or(&st.item);
-+                if id == "arrow" || id == "spectral_arrow" || id == "tipped_arrow" {
-+                    s.arrows = s.arrows.saturating_add(st.count);
-+                } else if id == "golden_apple" || id == "enchanted_golden_apple" {
-+                    s.gapples = s.gapples.saturating_add(st.count);
-+                } else if id == "totem_of_undying" {
-+                    s.totems = s.totems.saturating_add(st.count);
-+                } else if id == "ender_pearl" {
-+                    s.pearls = s.pearls.saturating_add(st.count);
-+                }
-+                if items.get(&st.item).is_some_and(|i| i.block.is_some()) {
-+                    s.blocks = s.blocks.saturating_add(st.count);
-+                }
++                count_supply(st);
 +            } else {
 +                s.inv_free += 1;
 +            }
++        }
++        if let Some(st) = self.common.offhand.as_ref() {
++            count_supply(st);
 +        }
 +        s
 +    }
@@ -1210,8 +1482,9 @@ index 9101805a..3ae01558 100644
 +        let sync_dynlights = mods.last_sync_dynlights != Some(want_dynlights);
 +        let want_nametag = mods.get(ModId::OwnNametag).enabled;
 +        let sync_nametag = mods.last_sync_nametag != Some(want_nametag);
-+        let want_particles = mods.get(ModId::HideBlockParticles).enabled;
-+        let sync_particles = mods.last_sync_particles != Some((want_particles, 0));
++        let part_cfg = mods.get(ModId::HideBlockParticles);
++        let want_particles = (part_cfg.enabled, part_cfg.mode);
++        let sync_particles = mods.last_sync_particles != Some(want_particles);
 +
 +        if sync_hitboxes {
 +            let had = mods.last_sync_hitboxes.is_some();
@@ -1269,9 +1542,27 @@ index 9101805a..3ae01558 100644
 +        let mods = &mut self.client.mobile.ui.mods;
 +        if sync_particles {
 +            let had = mods.last_sync_particles.is_some();
-+            mods.last_sync_particles = Some((want_particles, 0));
-+            if want_particles || had {
-+                self.client.settings.extras.hide_block_particles = want_particles;
++            mods.last_sync_particles = Some(want_particles);
++            if want_particles.0 || had {
++                self.client.settings.extras.hide_block_particles = want_particles.0;
++                let hide_shadows = want_particles.0 && want_particles.1 >= 1;
++                let hide_clouds = want_particles.0 && want_particles.1 >= 2;
++                if hide_shadows {
++                    if mods.saved_entity_shadows.is_none() {
++                        mods.saved_entity_shadows = Some(self.client.settings.entity_shadows);
++                    }
++                    self.client.settings.entity_shadows = false;
++                } else if let Some(prev) = mods.saved_entity_shadows.take() {
++                    self.client.settings.entity_shadows = prev;
++                }
++                if hide_clouds {
++                    if mods.saved_clouds.is_none() {
++                        mods.saved_clouds = Some(self.client.settings.clouds.clone());
++                    }
++                    self.client.settings.clouds = "false".to_owned();
++                } else if let Some(prev) = mods.saved_clouds.take() {
++                    self.client.settings.clouds = prev;
++                }
 +            }
 +        }
 +        if let Some(r) = self.client.renderer.0.as_mut() {
@@ -4313,6 +4604,25 @@ index fe41a66b..bbe54bb4 100644
          sunrise_client::skins::process_cape(image.width(), image.height(), image.as_raw())
              .ok_or_else(|| "Could not read this cape".into())
      }
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/pad.rs b/crates/sunrise-client-gameplay/src/game/starling/pad.rs
+index deddcc07..187257e4 100644
+--- a/crates/sunrise-client-gameplay/src/game/starling/pad.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/pad.rs
+@@ -68,6 +68,14 @@ impl Pad {
+     pub(in crate::game) fn set_touch_state(&mut self, state: PadState) {
+         self.touch = state;
+     }
++    /// Current raw touch pad state (for Volt+ Keystrokes / CPS overlays).
++    pub(in crate::game) fn touch_state(&self) -> PadState {
++        self.touch
++    }
++    /// Last merged pad state across touch, controller and keypad.
++    pub(in crate::game) fn merged_state(&self) -> PadState {
++        self.state
++    }
+     /// A touch control held or let go.
+     pub(in crate::game) fn touch_hold(&mut self, button: Button, down: bool) {
+         self.touch.set(button, down);
 diff --git a/crates/sunrise-client-gameplay/src/game/world/saving_client/starling.rs b/crates/sunrise-client-gameplay/src/game/world/saving_client/starling.rs
 index 7a392bc5..95b06f4a 100644
 --- a/crates/sunrise-client-gameplay/src/game/world/saving_client/starling.rs
@@ -5150,7 +5460,7 @@ index c6d8d269..74bc98eb 100644
              let pressed = held || toggled;
              let base_opacity = if self.editor.is_some() {
 diff --git a/crates/sunrise-client-render/src/android_controls/layout.rs b/crates/sunrise-client-render/src/android_controls/layout.rs
-index 6e298e34..a0772f6b 100644
+index 6e298e34..957657e9 100644
 --- a/crates/sunrise-client-render/src/android_controls/layout.rs
 +++ b/crates/sunrise-client-render/src/android_controls/layout.rs
 @@ -767,12 +767,26 @@ impl Settings {
@@ -5198,6 +5508,87 @@ index 6e298e34..a0772f6b 100644
      }
      pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
          if let Some(parent) = path.parent()
+@@ -1284,7 +1299,7 @@ impl Settings {
+         if self.control_style == style && self.preset_id == clean {
+             self.preset_name = preset.preset_name.clone();
+             self.preset_description = preset.preset_description.clone();
+-            let _ = self.save_to(&game_home.join("sunrise-touch.json"));
++            let _ = self.save_to(&game_home.join("volt-touch.json"));
+         }
+         Ok(PresetMeta {
+             id: clean,
+@@ -1322,7 +1337,7 @@ impl Settings {
+             self.select_preset(game_home, style, "default");
+             Ok(())
+         } else {
+-            self.save_to(&game_home.join("sunrise-touch.json"))
++            self.save_to(&game_home.join("volt-touch.json"))
+         }
+     }
+ 
+@@ -1383,7 +1398,7 @@ impl Settings {
+         loaded.show_control_hub = prev_hub;
+         loaded.auto_jump = prev_auto_jump;
+         *self = loaded;
+-        let _ = self.save_to(&game_home.join("sunrise-touch.json"));
++        let _ = self.save_to(&game_home.join("volt-touch.json"));
+     }
+ 
+     /// Switches between MCPE and GoyControl.
+@@ -1435,7 +1450,7 @@ impl Settings {
+         loaded.show_control_hub = prev_hub;
+         loaded.auto_jump = prev_auto_jump;
+         *self = loaded;
+-        let _ = self.save_to(&game_home.join("sunrise-touch.json"));
++        let _ = self.save_to(&game_home.join("volt-touch.json"));
+     }
+ 
+     /// Control Editor Save Option A: Replace the currently selected user-created preset.
+@@ -1458,7 +1473,7 @@ impl Settings {
+         self.sanitize();
+         let target = Self::system_dir(game_home, self.control_style).join(format!("{clean}.json"));
+         self.save_to(&target)?;
+-        self.save_to(&game_home.join("sunrise-touch.json"))
++        self.save_to(&game_home.join("volt-touch.json"))
+     }
+ 
+     /// Control Editor Save Option B: Save the current editor layout as a new independent preset
+@@ -1502,7 +1517,7 @@ impl Settings {
+         self.sanitize();
+         let target = Self::system_dir(game_home, style).join(format!("{new_id}.json"));
+         self.save_to(&target)?;
+-        self.save_to(&game_home.join("sunrise-touch.json"))?;
++        self.save_to(&game_home.join("volt-touch.json"))?;
+         Ok(PresetMeta {
+             id: new_id,
+             name: display_name,
+@@ -1513,7 +1528,7 @@ impl Settings {
+     }
+ 
+     pub fn list_profiles(game_home: &std::path::Path) -> Vec<String> {
+-        let active = Self::load_from(&game_home.join("sunrise-touch.json"));
++        let active = Self::load_from(&game_home.join("volt-touch.json"));
+         Self::list_presets(game_home, active.control_style)
+             .into_iter()
+             .map(|p| p.id)
+@@ -1533,7 +1548,7 @@ impl Settings {
+             let def = Self::default_for_style(style);
+             let target = dir.join("default.json");
+             let _ = def.save_to(&target);
+-            let _ = self.save_to(&game_home.join("sunrise-touch.json"));
++            let _ = self.save_to(&game_home.join("volt-touch.json"));
+             return Ok(target);
+         }
+         let mut copy = self.clone();
+@@ -1548,7 +1563,7 @@ impl Settings {
+         }
+         let target = dir.join(format!("{clean}.json"));
+         copy.save_to(&target)?;
+-        let active_file = game_home.join("sunrise-touch.json");
++        let active_file = game_home.join("volt-touch.json");
+         let _ = copy.save_to(&active_file);
+         Ok(target)
+     }
 @@ -1595,8 +1610,11 @@ impl Settings {
                  key: k1.into(),
                  second_key: k2.into(),
@@ -5210,6 +5601,29 @@ index 6e298e34..a0772f6b 100644
                  layouts: [p; 3],
              }
          };
+@@ -1938,11 +1956,11 @@ impl Settings {
+         if !self.is_default_preset() {
+             let _ = self.save_profile(game_home, &self.preset_id);
+         }
+-        let _ = self.save_to(&game_home.join("sunrise-touch.json"));
++        let _ = self.save_to(&game_home.join("volt-touch.json"));
+     }
+ 
+     pub fn load_profile(game_home: &std::path::Path, name: &str) -> Self {
+-        let active = Self::load_from(&game_home.join("sunrise-touch.json"));
++        let active = Self::load_from(&game_home.join("volt-touch.json"));
+         let mut loaded = Self::load_preset(game_home, active.control_style, name);
+         loaded.active_mcpe_preset = active.active_mcpe_preset;
+         loaded.active_goy_preset = active.active_goy_preset;
+@@ -1961,7 +1979,7 @@ impl Settings {
+             ControlStyle::Mcpe => loaded.active_mcpe_preset = loaded.preset_id.clone(),
+             ControlStyle::GoyControl => loaded.active_goy_preset = loaded.preset_id.clone(),
+         }
+-        let _ = loaded.save_to(&game_home.join("sunrise-touch.json"));
++        let _ = loaded.save_to(&game_home.join("volt-touch.json"));
+         loaded
+     }
+     pub fn export_profile(
 diff --git a/crates/sunrise-client-render/src/extras.rs b/crates/sunrise-client-render/src/extras.rs
 index 2e6742c8..cce3a6f9 100644
 --- a/crates/sunrise-client-render/src/extras.rs
@@ -5987,6 +6401,49 @@ index 9e3ea9fb..f866048e 100644
  }
  
  /// The profile `key`'s choice in [`PROFILES`], if it made one.
+diff --git a/crates/sunrise-client-render/src/screen_effects.rs b/crates/sunrise-client-render/src/screen_effects.rs
+index 030d9371..e6c14108 100644
+--- a/crates/sunrise-client-render/src/screen_effects.rs
++++ b/crates/sunrise-client-render/src/screen_effects.rs
+@@ -176,6 +176,17 @@ pub fn lightmap_brightness(ambient_light: f32, level: u8) -> f32 {
+     let curved = v / (4.0 - 3.0 * v);
+     curved + (1.0 - curved) * ambient_light
+ }
++use std::sync::atomic::{AtomicU32, Ordering};
++
++static FIRE_OFFSET_Y_BITS: AtomicU32 = AtomicU32::new((-0.3f32).to_bits());
++static FIRE_ALPHA_BITS: AtomicU32 = AtomicU32::new((0xE5 as f32 / 255.0).to_bits());
++
++/// Configures the first-person fire overlay vertical offset and alpha (used by Volt+ Low Fire).
++pub fn set_fire_overlay_style(y_offset: f32, alpha: f32) {
++    FIRE_OFFSET_Y_BITS.store(y_offset.clamp(-1.0, 0.2).to_bits(), Ordering::Relaxed);
++    FIRE_ALPHA_BITS.store(alpha.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
++}
++
+ /// Clip-space scale of the hand projection (fov 70) at view depth 0.5.
+ fn hand_scale(aspect: f32) -> [f32; 2] {
+     let half = 0.5 * (35.0f32).to_radians().tan();
+@@ -283,17 +294,18 @@ impl ScreenEffects {
+         if input.on_fire
+             && let Some(rect) = sprite("block/fire_1")
+         {
++            let fire_y = f32::from_bits(FIRE_OFFSET_Y_BITS.load(Ordering::Relaxed));
++            let alpha = f32::from_bits(FIRE_ALPHA_BITS.load(Ordering::Relaxed));
+             for (dx, angle) in [(0.24f32, -10.0f32), (-0.24, 10.0)] {
+                 let (s, c) = angle.to_radians().sin_cos();
+                 // rotateY about the quad then translate; z = -0.5 feeds into x.
+-                let corner = |x: f32, y: f32| [x * c + -0.5 * s + dx, y - 0.3];
++                let corner = |x: f32, y: f32| [x * c + -0.5 * s + dx, y + fire_y];
+                 let corners = [
+                     corner(-0.5, -0.5),
+                     corner(0.5, -0.5),
+                     corner(0.5, 0.5),
+                     corner(-0.5, 0.5),
+                 ];
+-                let alpha = 0xE5 as f32 / 255.0;
+                 out.push(hand_quad(
+                     corners,
+                     [[1.0, 1.0], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0]],
 diff --git a/crates/sunrise-client-render/src/settings.rs b/crates/sunrise-client-render/src/settings.rs
 index b4a075da..0821eed7 100644
 --- a/crates/sunrise-client-render/src/settings.rs
@@ -6801,7 +7258,7 @@ index 73320fb2..82bfdf3e 100644
      }
      let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
 diff --git a/crates/sunrise-client/src/android_control_ui.rs b/crates/sunrise-client/src/android_control_ui.rs
-index 2d7d8d71..11718b61 100644
+index 2d7d8d71..2af42d68 100644
 --- a/crates/sunrise-client/src/android_control_ui.rs
 +++ b/crates/sunrise-client/src/android_control_ui.rs
 @@ -101,6 +101,39 @@ pub struct TouchUi {
@@ -6854,11 +7311,13 @@ index 2d7d8d71..11718b61 100644
          }
      }
  }
-@@ -212,16 +248,21 @@ pub enum InGameMenuAction {
+@@ -212,16 +248,23 @@ pub enum InGameMenuAction {
      StepButtonScale(i32),
      TriggerKey(KeyCode),
      OpenKeyboard,
 +    CloseKeyboard,
++    /// Enter the live drag-and-drop HUD position editor for built-in Volt+ mods.
++    OpenModsHudEditor,
      /// Kill the game process now (no save, no shutdown sequence).
      ForceKill,
      /// Open the game's log folder in the system file manager.
@@ -6878,7 +7337,7 @@ index 2d7d8d71..11718b61 100644
      /// Toggle in-game animations (animated textures, view bobbing, chunk fade, UI transitions).
      ToggleGameAnimations,
      /// Pause the game and its sound when the app leaves the screen (Options' pauseOnLostFocus).
-@@ -1163,17 +1204,186 @@ pub fn point_between_strips(px: [f32; 2], scale: f32, left: f32) -> [f32; 2] {
+@@ -1163,17 +1206,186 @@ pub fn point_between_strips(px: [f32; 2], scale: f32, left: f32) -> [f32; 2] {
  
  /// Where the hub's title ends, and the line under it ("Configure touch controls..."), from the
  /// hub's left edge.
@@ -7073,7 +7532,7 @@ index 2d7d8d71..11718b61 100644
  fn button(b: &mut HudBatch, a: &HudAtlas, label: &str, x: f32, y: f32, w: f32) {
      if !crate::android_controls::theme_button(
          b,
-@@ -1779,15 +1989,16 @@ pub fn draw_goy_hud(
+@@ -1779,15 +1991,16 @@ pub fn draw_goy_hud(
  }
  
  fn hub_metrics(w: f32, h: f32) -> (f32, f32, f32, f32, f32, f32, f32, f32, f32) {
@@ -7097,7 +7556,7 @@ index 2d7d8d71..11718b61 100644
      (dw, dh, dx, dy, side_w, cx, cw, body_top, body_h)
  }
  
-@@ -1854,7 +2065,7 @@ impl TouchUi {
+@@ -1854,7 +2067,7 @@ impl TouchUi {
      ) -> Option<InGameMenuAction> {
          use crate::android_controls::ControlStyle;
          self.goy_mode = settings.control_style == ControlStyle::GoyControl;
@@ -7106,7 +7565,7 @@ index 2d7d8d71..11718b61 100644
              self.floating_menu = false;
              self.floating_drag = None;
              return None;
-@@ -1934,6 +2145,10 @@ impl TouchUi {
+@@ -1934,6 +2147,10 @@ impl TouchUi {
                              self.gyro_sensitivity_dragging = false;
                              self.button_scale_dragging = false;
                              self.hub_scroll_drag = None;
@@ -7117,7 +7576,7 @@ index 2d7d8d71..11718b61 100644
                          }
                      }
                      return Some(InGameMenuAction::Close);
-@@ -1942,7 +2157,7 @@ impl TouchUi {
+@@ -1942,7 +2159,7 @@ impl TouchUi {
              }
          }
  
@@ -7126,7 +7585,7 @@ index 2d7d8d71..11718b61 100644
              self.floating_drag = Some((id, [p[0] - btn_x, p[1] - btn_y], false));
              return Some(InGameMenuAction::Close);
          }
-@@ -1951,7 +2166,8 @@ impl TouchUi {
+@@ -1951,7 +2168,8 @@ impl TouchUi {
              return None;
          }
  
@@ -7136,7 +7595,7 @@ index 2d7d8d71..11718b61 100644
          let content_pane = [cx - 4.0, body_top, cw + 8.0, body_h];
  
          // A vertical swipe beginning on a slider scrolls the pane. Defer its
-@@ -1998,8 +2214,7 @@ impl TouchUi {
+@@ -1998,8 +2216,7 @@ impl TouchUi {
          if self.resolution_scale_dragging {
              match phase {
                  TouchPhase::Moved => {
@@ -7146,7 +7605,7 @@ index 2d7d8d71..11718b61 100644
                      let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
                      let pct = (((25.0 + t * 75.0) / 5.0).round() as u32 * 5).clamp(25, 100);
                      return Some(InGameMenuAction::SetResolutionScale(pct));
-@@ -2016,8 +2231,11 @@ impl TouchUi {
+@@ -2016,8 +2233,11 @@ impl TouchUi {
          if self.sensitivity_dragging {
              match phase {
                  TouchPhase::Moved => {
@@ -7160,7 +7619,7 @@ index 2d7d8d71..11718b61 100644
                      let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
                      let sens = (0.10 + t * 2.90).clamp(0.10, 3.00);
                      return Some(InGameMenuAction::SetTouchSensitivity(sens));
-@@ -2034,8 +2252,11 @@ impl TouchUi {
+@@ -2034,8 +2254,11 @@ impl TouchUi {
          if self.mouse_speed_dragging {
              match phase {
                  TouchPhase::Moved => {
@@ -7174,7 +7633,7 @@ index 2d7d8d71..11718b61 100644
                      let t = ((p[0] - sl_x) / sl_w).clamp(0.0, 1.0);
                      return Some(InGameMenuAction::SetVirtualMouseSpeed(0.25 + t * 2.75));
                  }
-@@ -2404,13 +2625,17 @@ impl TouchUi {
+@@ -2404,13 +2627,17 @@ impl TouchUi {
              return Some(InGameMenuAction::Close);
          }
  
@@ -7197,7 +7656,7 @@ index 2d7d8d71..11718b61 100644
                  self.floating_menu = false;
                  self.resolution_scale_dragging = false;
                  self.sensitivity_dragging = false;
-@@ -2418,22 +2643,30 @@ impl TouchUi {
+@@ -2418,22 +2645,30 @@ impl TouchUi {
                  self.mouse_speed_dragging = false;
                  self.gyro_sensitivity_dragging = false;
                  self.button_scale_dragging = false;
@@ -7234,7 +7693,7 @@ index 2d7d8d71..11718b61 100644
                      }
                      return Some(InGameMenuAction::Close);
                  }
-@@ -2441,43 +2674,30 @@ impl TouchUi {
+@@ -2441,43 +2676,30 @@ impl TouchUi {
  
              // Check if touch started on sliders or quick chips in Tab 0 (Recommended)
              if self.hub_tab == 0 && inside(content_pane) {
@@ -7286,7 +7745,7 @@ index 2d7d8d71..11718b61 100644
                      self.slider_gesture = Some((
                          id,
                          p,
-@@ -2577,49 +2797,35 @@ impl TouchUi {
+@@ -2577,49 +2799,35 @@ impl TouchUi {
          let body_y = body_top - self.hub_scroll;
          match self.hub_tab {
              0 => {
@@ -7351,7 +7810,7 @@ index 2d7d8d71..11718b61 100644
                      let next_style = if settings.control_style == ControlStyle::Mcpe {
                          ControlStyle::GoyControl
                      } else {
-@@ -2627,17 +2833,10 @@ impl TouchUi {
+@@ -2627,17 +2835,10 @@ impl TouchUi {
                      };
                      return Some(InGameMenuAction::SetControlStyle(next_style));
                  }
@@ -7370,7 +7829,7 @@ index 2d7d8d71..11718b61 100644
              }
              1 => {
                  // Tab 1: Controls
-@@ -2765,7 +2964,7 @@ impl TouchUi {
+@@ -2765,7 +2966,7 @@ impl TouchUi {
                      return Some(InGameMenuAction::ToggleInventoryControls);
                  }
              }
@@ -7379,7 +7838,7 @@ index 2d7d8d71..11718b61 100644
                  // Tab 3: Advanced & Quick Actions
                  let row_h = 46.0;
                  let step = 54.0;
-@@ -2818,12 +3017,133 @@ impl TouchUi {
+@@ -2818,12 +3019,176 @@ impl TouchUi {
                      self.floating_menu = false;
                      return Some(InGameMenuAction::OpenLogs);
                  }
@@ -7474,6 +7933,10 @@ index 2d7d8d71..11718b61 100644
 +                    crate::volt_mods_ui::ModsUiEvent::HideKeyboard => {
 +                        return Some(InGameMenuAction::CloseKeyboard);
 +                    }
++                    crate::volt_mods_ui::ModsUiEvent::OpenHudEditor => {
++                        self.close_floating_menu();
++                        return Some(InGameMenuAction::OpenModsHudEditor);
++                    }
 +                    crate::volt_mods_ui::ModsUiEvent::None => {}
 +                }
              }
@@ -7504,16 +7967,55 @@ index 2d7d8d71..11718b61 100644
 +    }
 +
 +    /// Draws the active Volt+ client-side mods HUD widgets (FPS, CPS, Keystrokes, Coords, etc.).
-+    pub fn draw_mods_hud(&self, b: &mut HudBatch, a: &HudAtlas) {
++    pub fn draw_mods_hud(
++        &self,
++        b: &mut HudBatch,
++        a: &HudAtlas,
++    ) -> Vec<crate::volt_mods_ui::HudItemDraw> {
 +        let mut ui = crate::android_control_theme::Ui::mobile(a, b, (0.0, 0.0));
-+        crate::volt_mods_ui::draw_hud(&mut ui, &self.mods);
++        let items = crate::volt_mods_ui::draw_hud(&mut ui, &self.mods);
 +        ui.finish();
++        items
++    }
++
++    /// Handles touch drag/tap for the Volt+ HUD position editor and the on-screen Zoom pill.
++    pub fn touch_mods_overlay(
++        &mut self,
++        b: &mut HudBatch,
++        a: &HudAtlas,
++        pointer_id: u64,
++        px: [f32; 2],
++        started: bool,
++        ended: bool,
++    ) -> bool {
++        if !self.mods.hud_editor
++            && !self.mods.get(crate::volt_mods::ModId::Zoom).enabled
++            && self.mods.zoom_pointer.is_none()
++        {
++            return false;
++        }
++        let ui = crate::android_control_theme::Ui::mobile(a, b, (0.0, 0.0));
++        let dp = [px[0] / ui.density.max(0.1), px[1] / ui.density.max(0.1)];
++        let (ui_w, ui_h) = (ui.w, ui.h);
++        ui.finish();
++        if crate::volt_mods_ui::handle_hud_editor_touch(
++            &mut self.mods,
++            ui_w,
++            ui_h,
++            pointer_id,
++            dp,
++            started,
++            ended,
++        ) {
++            return true;
++        }
++        crate::volt_mods_ui::handle_zoom_pill_touch(&mut self.mods, pointer_id, dp, started, ended)
 +    }
 +
      /// Draws the Floating Menu Button (MCPE stone-slate `H` button vs GoyControl `=` bubble) and
      /// the redesigned Sunrise Control Hub with smooth motion, generous spacing, scrollable content pane,
      /// and authoritative Virtual Mouse & gameplay settings.
-@@ -2835,7 +3155,7 @@ impl TouchUi {
+@@ -2835,7 +3200,7 @@ impl TouchUi {
      ) {
          use crate::android_control_theme::{Face, Icon, Ui, color};
          use crate::android_controls::ControlStyle;
@@ -7522,7 +8024,7 @@ index 2d7d8d71..11718b61 100644
              return;
          }
          let hud_scale = crate::android_controls::current_hud_opacity_scale();
-@@ -2848,18 +3168,17 @@ impl TouchUi {
+@@ -2848,18 +3213,17 @@ impl TouchUi {
          let open_ease = 1.0 - (1.0 - open_t).powi(3);
          let tab_ease = 1.0 - (1.0 - tab_t).powi(3);
  
@@ -7552,7 +8054,7 @@ index 2d7d8d71..11718b61 100644
  
          let bubble_alpha = if self.floating_menu {
              1.0
-@@ -2867,7 +3186,7 @@ impl TouchUi {
+@@ -2867,7 +3231,7 @@ impl TouchUi {
              hud_scale.clamp(0.0, 1.0)
          };
  
@@ -7561,7 +8063,7 @@ index 2d7d8d71..11718b61 100644
              let gui_unit = ui.batch.scale / ui.density;
              let (bx, by, bw, bh) = if settings.control_style == ControlStyle::Mcpe {
                  (
-@@ -2885,20 +3204,36 @@ impl TouchUi {
+@@ -2885,20 +3249,36 @@ impl TouchUi {
                      bh,
                  )
              };
@@ -7606,7 +8108,7 @@ index 2d7d8d71..11718b61 100644
                  );
              } else {
                  ui.rounded(
-@@ -2906,169 +3241,230 @@ impl TouchUi {
+@@ -2906,169 +3286,230 @@ impl TouchUi {
                      by + 3.0,
                      bw,
                      bh,
@@ -7804,6 +8306,28 @@ index 2d7d8d71..11718b61 100644
 -            ui.border(badge_r[0], badge_r[1], badge_r[2], badge_r[3], 8.0, accent);
 -            ui.centered_fit(Face::SemiBold, 9.5, badge_r, accent_hi, mode_badge_txt);
 -        }
+-
+-        // Starling: the way back to Horizon Android's launcher, from any screen, in the header
+-        // beside the controls' badge.
+-        if let Some(r) = hub_launcher_button(dx, dy, dw) {
+-            ui.rounded(r[0], r[1], r[2], r[3], 9.0, card_bg);
+-            ui.border(r[0], r[1], r[2], r[3], 9.0, border_c);
+-            ui.centered_fit(Face::SemiBold, 11.0, r, text_c, "Launcher");
+-        }
+-
+-        // "Done" Button in top-right
+-        let done_r = [dx + dw - 76.0, dy + 10.0, 62.0, 28.0];
+-        ui.rounded(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, card_bg);
+-        ui.border(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, border_c);
+-        ui.centered_fit(Face::SemiBold, 11.0, done_r, text_c, "Done");
+-
+-        // Left Sidebar Navigation Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
+-        let tabs: [(Icon, &str); 5] = [
+-            (Icon::SunriseLogo, "Recommended"),
+-            (Icon::Gamepad, "Controls"),
+-            (Icon::Crosshair, "Aiming"),
+-            (Icon::MicrosoftGrid, "Buttons"),
+-            (Icon::Flask, "Advanced"),
 +            if primary {
 +                ui.stroke_rounded(
 +                    r[0],
@@ -7841,13 +8365,7 @@ index 2d7d8d71..11718b61 100644
 +                label,
 +            );
 +        };
- 
--        // Starling: the way back to Horizon Android's launcher, from any screen, in the header
--        // beside the controls' badge.
--        if let Some(r) = hub_launcher_button(dx, dy, dw) {
--            ui.rounded(r[0], r[1], r[2], r[3], 9.0, card_bg);
--            ui.border(r[0], r[1], r[2], r[3], 9.0, border_c);
--            ui.centered_fit(Face::SemiBold, 11.0, r, text_c, "Launcher");
++
 +        if let Some(r) = hub_mode_button(dx, dy, dw) {
 +            let mode_txt = if settings.control_style == ControlStyle::Mcpe {
 +                "MCPE Controls"
@@ -7855,21 +8373,7 @@ index 2d7d8d71..11718b61 100644
 +                "GoyControl HUD"
 +            };
 +            draw_header_btn(&mut ui, r, Icon::Gamepad, mode_txt, false);
-         }
--
--        // "Done" Button in top-right
--        let done_r = [dx + dw - 76.0, dy + 10.0, 62.0, 28.0];
--        ui.rounded(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, card_bg);
--        ui.border(done_r[0], done_r[1], done_r[2], done_r[3], 9.0, border_c);
--        ui.centered_fit(Face::SemiBold, 11.0, done_r, text_c, "Done");
--
--        // Left Sidebar Navigation Tabs (Recommended, Controls, Aiming, Buttons, Advanced)
--        let tabs: [(Icon, &str); 5] = [
--            (Icon::SunriseLogo, "Recommended"),
--            (Icon::Gamepad, "Controls"),
--            (Icon::Crosshair, "Aiming"),
--            (Icon::MicrosoftGrid, "Buttons"),
--            (Icon::Flask, "Advanced"),
++        }
 +        draw_header_btn(&mut ui, hub_done_button(dx, dy, dw), Icon::CheckCircle, "Done", true);
 +
 +        // Full-width Horizontal 8-Tab Bar
@@ -7958,7 +8462,7 @@ index 2d7d8d71..11718b61 100644
          };
          let max_scroll = (content_height - body_h).max(0.0);
          self.hub_max_scroll.set(max_scroll);
-@@ -3084,275 +3480,256 @@ impl TouchUi {
+@@ -3084,275 +3525,256 @@ impl TouchUi {
                                 on: Option<bool>,
                                 right_badge: Option<&str>| {
              let row_h = 46.0;
@@ -8461,7 +8965,7 @@ index 2d7d8d71..11718b61 100644
              }
              1 => {
                  // 1. Control Mode Section
-@@ -3895,7 +4272,7 @@ impl TouchUi {
+@@ -3895,7 +4317,7 @@ impl TouchUi {
                      None,
                  );
              }
@@ -8470,7 +8974,7 @@ index 2d7d8d71..11718b61 100644
                  // Tab 3: Advanced & Quick Actions
                  ui.text(
                      Face::SemiBold,
-@@ -4040,6 +4417,274 @@ impl TouchUi {
+@@ -4040,6 +4462,274 @@ impl TouchUi {
                      text_c,
                      "Open Logs",
                  );
@@ -8745,7 +9249,7 @@ index 2d7d8d71..11718b61 100644
              }
          }
  
-@@ -4304,7 +4949,7 @@ impl TouchUi {
+@@ -4304,7 +4994,7 @@ impl TouchUi {
                  Face::SemiBold,
                  11.0,
                  save_r,
@@ -8754,7 +9258,7 @@ index 2d7d8d71..11718b61 100644
                  if dlg.is_copy {
                      "Create Independent Preset Copy"
                  } else {
-@@ -4930,8 +5575,8 @@ pub fn draw_hud_editor(
+@@ -4930,8 +5620,8 @@ pub fn draw_hud_editor(
          );
      }
  
@@ -8765,7 +9269,7 @@ index 2d7d8d71..11718b61 100644
      let pod_h = 48.0;
      let pod_x = (tc.settings.floating_menu_pos[0] * w).clamp(8.0, (w - pod_w - 8.0).max(8.0));
      let pod_y = (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - pod_h - 6.0).max(6.0));
-@@ -4969,12 +5614,41 @@ pub fn draw_hud_editor(
+@@ -4969,12 +5659,41 @@ pub fn draw_hud_editor(
      );
  
      if ed.pod_expanded {
@@ -8813,7 +9317,7 @@ index 2d7d8d71..11718b61 100644
          ];
          let mut ix = pod_x + 50.0;
          for (ic, lbl, iw, enabled, hi) in items {
-@@ -6908,7 +7582,7 @@ pub fn touch_hud_editor(
+@@ -6908,7 +7627,7 @@ pub fn touch_hud_editor(
              {
                  match kind {
                      EditorDragKind::FloatingPod { offset, mut moved } => {
@@ -8822,7 +9326,7 @@ index 2d7d8d71..11718b61 100644
                          let cur_x = (tc.settings.floating_menu_pos[0] * w)
                              .clamp(8.0, (w - pod_w - 8.0).max(8.0));
                          let cur_y =
-@@ -7651,7 +8325,22 @@ pub fn touch_hud_editor(
+@@ -7651,7 +8370,22 @@ pub fn touch_hud_editor(
                  |tc: &mut crate::android_controls::TouchControls,
                   ed: &crate::android_controls::Editor,
                   f: &dyn Fn(&mut crate::android_controls::Placement)| {
@@ -8846,7 +9350,7 @@ index 2d7d8d71..11718b61 100644
                          if let Some(btn) = tc.settings.custom_buttons.get_mut(idx) {
                              for m in 0..3 {
                                  f(&mut btn.layouts[m]);
-@@ -8099,8 +8788,8 @@ pub fn touch_hud_editor(
+@@ -8099,8 +8833,8 @@ pub fn touch_hud_editor(
              return false;
          }
  
@@ -8857,7 +9361,7 @@ index 2d7d8d71..11718b61 100644
          let pod_h = 48.0;
          let pod_x = (tc.settings.floating_menu_pos[0] * w).clamp(8.0, (w - pod_w - 8.0).max(8.0));
          let pod_y = (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - pod_h - 6.0).max(6.0));
-@@ -8116,7 +8805,7 @@ pub fn touch_hud_editor(
+@@ -8116,7 +8850,7 @@ pub fn touch_hud_editor(
              return false;
          }
          if ed.pod_expanded && inside([pod_x, pod_y, pod_w, pod_h]) {
@@ -8866,7 +9370,7 @@ index 2d7d8d71..11718b61 100644
              let mut ix = pod_x + 50.0;
              for (btn_i, iw) in widths.into_iter().enumerate() {
                  if inside([ix, pod_y + 5.0, iw, 38.0]) {
-@@ -8142,11 +8831,88 @@ pub fn touch_hud_editor(
+@@ -8142,11 +8876,88 @@ pub fn touch_hud_editor(
                              }
                          }
                          2 => {
@@ -8956,7 +9460,7 @@ index 2d7d8d71..11718b61 100644
                              // + Add Button (supported in BOTH MCPE and GoyControl modes!)
                              if tc.settings.custom_buttons.len() < 32 {
                                  push_undo_snapshot(&mut ed, &tc.settings);
-@@ -8394,23 +9160,15 @@ mod tests {
+@@ -8394,23 +9205,15 @@ mod tests {
          );
      }
  
@@ -9264,18 +9768,20 @@ index 90d19876..766540af 100644
      let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
 diff --git a/crates/sunrise-client/src/volt_mods.rs b/crates/sunrise-client/src/volt_mods.rs
 new file mode 100644
-index 00000000..ea8a16dd
+index 00000000..35090cbc
 --- /dev/null
 +++ b/crates/sunrise-client/src/volt_mods.rs
-@@ -0,0 +1,1261 @@
+@@ -0,0 +1,1744 @@
 +//! Volt+ built-in 50-mod client suite (HUD, Combat, Visual, Camera/QOL).
 +//!
 +//! Every mod in [`MOD_CATALOG`] is backed by live engine state or direct renderer/camera/settings
 +//! hooks — zero fake stubs. Configuration is persisted atomically to `<game_dir>/volt-client-mods.json`.
 +use serde::{Deserialize, Serialize};
 +use std::collections::VecDeque;
-+use std::path::Path;
-+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
++use std::io::Read as _;
++use std::path::{Path, PathBuf};
++use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU8, Ordering};
++use std::sync::{Arc, Mutex, OnceLock};
 +use std::time::{Duration, Instant};
 +use winit::keyboard::KeyCode;
 +
@@ -9286,6 +9792,8 @@ index 00000000..ea8a16dd
 +pub const LOGO_TILE: u32 = 32;
 +pub const LOGO_COLS: u32 = 10;
 +pub const LOGO_ATLAS_RGBA: &[u8] = include_bytes!("../assets/volt/volt-mod-logos.rgba");
++pub const OFFICIAL_ICON_SIZE: u32 = 48;
++const OFFICIAL_ICON_BYTES: usize = (OFFICIAL_ICON_SIZE * OFFICIAL_ICON_SIZE * 4) as usize;
 +
 +#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 +#[repr(usize)]
@@ -9557,7 +10065,7 @@ index 00000000..ea8a16dd
 +
 +const M_FPS: &[&str] = &["FPS", "FPS + MS", "Avg / 1%"];
 +const M_FT: &[&str] = &["Text", "Graph", "Both"];
-+const M_COORDS: &[&str] = &["Single", "Stacked", "Compact"];
++const M_COORDS: &[&str] = &["Single", "Stacked", "Compact", "+ Dir/Biome"];
 +const M_DIR: &[&str] = &["Strip", "Text", "Degrees"];
 +const M_CHUNK: &[&str] = &["Chunk", "Rel + Ch", "Region"];
 +const M_NETHER: &[&str] = &["Auto", "Over->N", "N->Over"];
@@ -9565,29 +10073,33 @@ index 00000000..ea8a16dd
 +const M_CLOCK: &[&str] = &["12-Hour", "24-Hour", "With Sec"];
 +const M_WTIME: &[&str] = &["Clock", "Ticks", "Phase"];
 +const M_SESS: &[&str] = &["HH:MM:SS", "Min:Sec", "Active"];
-+const M_SW: &[&str] = &["Toggle", "Running", "Reset"];
++const M_SW: &[&str] = &["Paused", "Running", "Reset"];
 +const M_CPS: &[&str] = &["LMB", "L | R", "+ Peak"];
 +const M_KEYS: &[&str] = &["WASD", "WASD+MB", "Full"];
 +const M_STAT: &[&str] = &["Full", "Short", "Badge"];
 +const M_HP: &[&str] = &["Text", "Bar", "Both"];
 +const M_FOOD: &[&str] = &["Food", "+ Sat", "Bar"];
-+const M_ARMOR: &[&str] = &["Percent", "Values", "Compact"];
-+const M_HELD: &[&str] = &["Name", "+ Dur", "Both Hands"];
-+const M_POT: &[&str] = &["List", "Compact", "Short"];
++const M_ARMOR: &[&str] = &["Icons + %", "Icons + Val", "Horizontal", "Compact"];
++const M_HELD: &[&str] = &["Main", "Main + Dur", "Both Hands"];
++const M_POT: &[&str] = &["Bars", "Compact", "Short"];
 +const M_XP: &[&str] = &["Level", "Bar", "+ Total"];
-+const M_COMBO: &[&str] = &["Hits", "+ Max", "Always"];
++const M_COMBO: &[&str] = &["Hits + Reach", "+ Max", "Always"];
 +const M_PING: &[&str] = &["Both", "Server", "Ping"];
 +const M_ENT: &[&str] = &["Total", "Split", "Mobs"];
 +const M_BIOME: &[&str] = &["Biome", "+ Light", "+ Dim"];
 +const M_AIR: &[&str] = &["Auto", "Always", "Seconds"];
 +const M_FALL: &[&str] = &["Auto", "Always", "Hearts"];
-+const M_FLASH: &[&str] = &["Damage", "Crit", "Both"];
++const M_FLASH: &[&str] = &["Damage", "Hit/Crit", "Both"];
 +const M_INV: &[&str] = &["Free", "Used", "Pct"];
 +const M_SUP: &[&str] = &["All", "Arrows", "PvP"];
-+const M_TIME: &[&str] = &["Custom", "Noon", "Sunset", "Night"];
++const M_FB: &[&str] = &["Gamma", "Night Vis.", "Both"];
++const M_TIME: &[&str] = &["Custom", "Noon", "Sunset", "Night", "Real Sync"];
++const M_FIRE: &[&str] = &["Low Fire", "Hidden", "Translucent"];
++const M_FOG: &[&str] = &["All Fog", "Fluids", "Keep Blind"];
 +const M_FILTER: &[&str] = &["Warm", "Cool", "Vibrant", "Sepia"];
 +const M_ZOOM: &[&str] = &["Hold", "Toggle"];
-+const M_XHAIR: &[&str] = &["Plus", "Dot", "Cross", "T-Shape"];
++const M_XHAIR: &[&str] = &["Plus", "Dot", "Cross", "T-Shape", "Circle", "Dynamic"];
++const M_SPRINT: &[&str] = &["Auto Sprint", "Toggle Key"];
 +const M_PART: &[&str] = &["Blocks", "+ Shadows", "Max FPS"];
 +
 +macro_rules! def_mod {
@@ -9639,7 +10151,7 @@ index 00000000..ea8a16dd
 +    def_mod!(HeldItem, "held_item", "Held Item HUD", "Main & off-hand item name, count & durability.", Hud, true, true, Some("Detail"), M_HELD, None, 0.0, 1.0, 1.0, "", None, BottomRight, 1, 0.0, 1),
 +    def_mod!(PotionHud, "potion_hud", "Potion Effects", "Active status effects, tier & countdown timer.", Hud, true, true, Some("Layout"), M_POT, None, 0.0, 1.0, 1.0, "", None, MidLeft, 0, 0.0, 5),
 +    def_mod!(XpHud, "xp_hud", "XP Progress", "Current XP level, percent bar & total points.", Hud, true, true, Some("Style"), M_XP, None, 0.0, 1.0, 1.0, "", None, BottomRight, 1, 0.0, 2),
-+    def_mod!(ComboCounter, "combo", "Combo Counter", "Consecutive attack combo with reset timer.", Combat, true, true, Some("Display"), M_COMBO, Some("Reset"), 1.5, 5.0, 0.5, "s", None, MidRight, 1, 2.5, 3),
++    def_mod!(ComboCounter, "combo", "Combo & Reach", "Landed-hit combo counter & exact reach distance.", Combat, true, true, Some("Display"), M_COMBO, Some("Reset"), 1.5, 5.0, 0.5, "s", None, MidRight, 0, 2.5, 3),
 +    def_mod!(ServerPing, "server_ping", "Server & Ping", "Connected server host or Singleplayer status.", Combat, true, true, Some("Display"), M_PING, None, 0.0, 1.0, 1.0, "", None, TopRight, 0, 0.0, 2),
 +    def_mod!(EntityCount, "entity_count", "Entity Counter", "Live count of loaded mobs, drops & entities.", Combat, true, true, Some("Detail"), M_ENT, None, 0.0, 1.0, 1.0, "", None, TopLeft, 1, 0.0, 4),
 +    def_mod!(BiomeHud, "biome_hud", "Biome & Light", "Current biome name, sky/block light & dim.", Combat, true, true, Some("Detail"), M_BIOME, None, 0.0, 1.0, 1.0, "", None, TopLeft, 1, 0.0, 2),
@@ -9649,23 +10161,23 @@ index 00000000..ea8a16dd
 +    def_mod!(HitFlash, "hit_flash", "Hit / Crit Flash", "Crisp screen-edge flash on damage or crit hit.", Combat, false, true, Some("Trigger"), M_FLASH, Some("Strength"), 15.0, 90.0, 5.0, "%", None, TopCenter, 2, 45.0, 4),
 +    def_mod!(InventorySlots, "inv_slots", "Inventory Slots", "Counts free or used main inventory slots.", Combat, true, true, Some("Display"), M_INV, None, 0.0, 1.0, 1.0, "", None, BottomRight, 0, 0.0, 3),
 +    def_mod!(PvpSupplies, "pvp_supplies", "PvP Supplies", "Live arrows, gapples, totems & pearls count.", Combat, true, true, Some("Filter"), M_SUP, None, 0.0, 1.0, 1.0, "", None, MidRight, 0, 0.0, 3),
-+    def_mod!(Fullbright, "fullbright", "Fullbright", "Boosts gamma so caves & nights are crystal clear.", Visual, false, false, None, &[], Some("Gamma"), 2.0, 12.0, 0.5, "x", Some("G"), TopLeft, 0, 10.0, 3),
-+    def_mod!(TimeChanger, "time_changer", "Time Changer", "Overrides rendered client sky & sun time.", Visual, false, false, Some("Preset"), M_TIME, Some("Ticks"), 0.0, 23500.0, 500.0, "t", Some("J"), TopLeft, 1, 6000.0, 3),
++    def_mod!(Fullbright, "fullbright", "Gamma Utils", "Gamma up to 1500% or smooth Night Vision mode.", Visual, false, false, Some("Mode"), M_FB, Some("Gamma"), 2.0, 15.0, 0.5, "x", Some("G"), TopLeft, 0, 12.0, 3),
++    def_mod!(TimeChanger, "time_changer", "Time Changer", "Locks client sky time or syncs real-world clock.", Visual, false, false, Some("Preset"), M_TIME, Some("Ticks"), 0.0, 23500.0, 500.0, "t", Some("J"), TopLeft, 1, 6000.0, 3),
 +    def_mod!(NoViewBobbing, "no_bobbing", "No View Bobbing", "Removes walking camera bob for steady aim.", Visual, false, false, None, &[], None, 0.0, 1.0, 1.0, "", None, TopLeft, 0, 0.0, 1),
-+    def_mod!(NoHurtCam, "no_hurt_cam", "Low Hurt Cam", "Reduces or removes damage-tilt camera shake.", Visual, false, false, None, &[], Some("Tilt Scale"), 0.0, 100.0, 5.0, "%", None, TopLeft, 0, 0.0, 2),
-+    def_mod!(NoFireOverlay, "no_fire", "No Fire Overlay", "Hides the first-person burning fire overlay.", Visual, false, false, None, &[], None, 0.0, 1.0, 1.0, "", None, TopLeft, 0, 0.0, 3),
-+    def_mod!(NoWaterOverlay, "no_water", "No Water/Block", "Hides underwater & suffocation overlays.", Visual, false, false, Some("Scope"), &["Water+Blk", "+Spyglass"], None, 0.0, 1.0, 1.0, "", None, TopLeft, 0, 0.0, 6),
++    def_mod!(NoHurtCam, "no_hurt_cam", "No Hurt Cam", "Reduces or removes damage-tilt camera shake.", Visual, false, false, None, &[], Some("Tilt Scale"), 0.0, 100.0, 5.0, "%", None, TopLeft, 0, 0.0, 2),
++    def_mod!(NoFireOverlay, "no_fire", "Low / No Fire", "Lowers, hides, or fades the 1st-person fire overlay.", Visual, false, false, Some("Style"), M_FIRE, Some("Lower %"), 0.0, 75.0, 5.0, "%", None, TopLeft, 0, 45.0, 3),
++    def_mod!(NoWaterOverlay, "no_water", "Clear Water", "Hides underwater, block & spyglass overlays.", Visual, false, false, Some("Scope"), &["Water+Blk", "+Spyglass"], None, 0.0, 1.0, 1.0, "", None, TopLeft, 0, 0.0, 6),
 +    def_mod!(NoPortalNausea, "no_nausea", "No Portal Wobble", "Disables nether portal & nausea spin effects.", Visual, false, false, None, &[], None, 0.0, 1.0, 1.0, "", None, TopLeft, 0, 0.0, 5),
 +    def_mod!(NoVignette, "no_vignette", "No Vignette", "Removes dark shadow vignette at screen edges.", Visual, false, false, None, &[], None, 0.0, 1.0, 1.0, "", None, TopLeft, 0, 0.0, 0),
-+    def_mod!(NoFog, "no_fog", "Clear Vision", "Clears underwater/lava/powder-snow fog.", Visual, false, false, None, &[], None, 0.0, 1.0, 1.0, "", None, TopLeft, 0, 0.0, 6),
++    def_mod!(NoFog, "no_fog", "No Fog", "Clears distance, Nether, water & lava fog.", Visual, false, false, Some("Scope"), M_FOG, None, 0.0, 1.0, 1.0, "", None, TopLeft, 0, 0.0, 6),
 +    def_mod!(ColorFilter, "color_filter", "Color Grading", "Subtle real-time warm, cool, vibrant or sepia.", Visual, false, false, Some("Tone"), M_FILTER, Some("Intensity"), 2.0, 26.0, 2.0, "%", None, TopLeft, 0, 10.0, 4),
-+    def_mod!(Zoom, "zoom", "OptiFine Zoom", "Smooth animated FOV zoom on keybind or toggle.", Qol, false, false, Some("Trigger"), M_ZOOM, Some("Target FOV"), 12.0, 55.0, 1.0, "deg", Some("C"), TopLeft, 1, 24.0, 6),
++    def_mod!(Zoom, "zoom", "Zoomify Zoom", "Smooth eased FOV zoom, touch button & slow aim.", Qol, false, false, Some("Trigger"), M_ZOOM, Some("Target FOV"), 8.0, 55.0, 1.0, "deg", Some("C"), MidRight, 1, 22.0, 6),
 +    def_mod!(StaticFov, "static_fov", "Static FOV", "Locks FOV against sprint/speed distortion.", Qol, false, false, None, &[], Some("Effect %"), 0.0, 100.0, 5.0, "%", None, TopLeft, 0, 0.0, 2),
-+    def_mod!(CustomCrosshair, "crosshair", "Custom Crosshair", "Crisp styled crosshair with color & outline.", Qol, false, true, Some("Shape"), M_XHAIR, Some("Size"), 3.0, 14.0, 1.0, "dp", None, TopCenter, 0, 6.0, 1),
++    def_mod!(CustomCrosshair, "crosshair", "Custom Crosshair", "6 shapes, target highlight, outline & Chroma.", Qol, false, true, Some("Shape"), M_XHAIR, Some("Size"), 3.0, 14.0, 1.0, "dp", None, TopCenter, 0, 6.0, 1),
 +    def_mod!(CinematicBars, "cine_bars", "Cinematic Bars", "Widescreen letterbox bars for montage clips.", Qol, false, false, None, &[], Some("Bar Height"), 4.0, 18.0, 1.0, "%", Some("V"), TopCenter, 0, 10.0, 0),
 +    def_mod!(EntityHitboxes, "hitboxes", "Entity Hitboxes", "One-tap toggle for 3D entity hitboxes (F3+B).", Qol, false, false, None, &[], None, 0.0, 1.0, 1.0, "", Some("B"), TopLeft, 0, 0.0, 0),
 +    def_mod!(ChunkBorders, "chunk_borders", "Chunk Borders", "One-tap toggle for chunk borders (F3+G).", Qol, false, false, None, &[], None, 0.0, 1.0, 1.0, "", Some("N"), TopLeft, 0, 0.0, 3),
-+    def_mod!(ToggleSprint, "toggle_sprint", "Toggle Sprint", "Keeps sprint toggled on without holding Sprint.", Qol, false, false, None, &[], None, 0.0, 1.0, 1.0, "", Some("R"), TopLeft, 0, 0.0, 2),
++    def_mod!(ToggleSprint, "toggle_sprint", "Toggle / Auto Sprint", "Auto-sprints on forward move or toggles sprint.", Qol, false, false, Some("Mode"), M_SPRINT, None, 0.0, 1.0, 1.0, "", Some("R"), TopLeft, 0, 0.0, 2),
 +    def_mod!(DynamicLights, "dyn_lights", "Dynamic Lights", "Illuminates surroundings with held torches.", Qol, false, false, None, &[], None, 0.0, 1.0, 1.0, "", None, TopLeft, 0, 0.0, 3),
 +    def_mod!(OwnNametag, "own_nametag", "Own Name Tag", "Displays your own name tag in 3rd-person view.", Qol, false, false, None, &[], None, 0.0, 1.0, 1.0, "", None, TopLeft, 0, 0.0, 5),
 +    def_mod!(HideBlockParticles, "hide_particles", "FPS Boost / Part.", "Hides block break particles, shadows & clouds.", Qol, false, false, Some("Level"), M_PART, None, 0.0, 1.0, 1.0, "", None, TopLeft, 0, 0.0, 0),
@@ -9735,8 +10247,8 @@ index 00000000..ea8a16dd
 +    }
 +
 +    pub fn sanitize(&mut self, meta: &ModMeta) {
-+        self.offset_x = self.offset_x.clamp(-160.0, 160.0);
-+        self.offset_y = self.offset_y.clamp(-160.0, 160.0);
++        self.offset_x = self.offset_x.clamp(-420.0, 420.0);
++        self.offset_y = self.offset_y.clamp(-420.0, 420.0);
 +        self.scale = self.scale.clamp(0.60, 1.80);
 +        self.bg_opacity = self.bg_opacity.clamp(0.0, 1.0);
 +        self.color_idx &= 7;
@@ -9816,10 +10328,19 @@ index 00000000..ea8a16dd
 +    pub key_rmb: bool,
 +    /// `(short_name, pct_0_100, remaining, max)`
 +    pub armor: Vec<(String, u8, i32, i32)>,
++    /// `(raw_armor_slot_index_0_to_3, pct_0_100, remaining, max)` for drawing real item models.
++    pub armor_slots: Vec<(usize, u8, i32, i32)>,
 +    pub main_hand: Option<(String, u32, Option<(i32, i32)>)>,
 +    pub off_hand: Option<(String, u32, Option<(i32, i32)>)>,
 +    /// `(effect_name, amplifier, duration_ticks)`
 +    pub potions: Vec<(String, i32, i32)>,
++    /// Parallel raw sprite ids for `potions` (e.g. `"speed"`, `"night_vision"`).
++    pub potion_ids: Vec<String>,
++    pub target_entity_id: Option<i32>,
++    pub target_distance: f32,
++    pub has_poison: bool,
++    pub has_wither: bool,
++    pub base_fov: f32,
 +    pub inv_free: usize,
 +    pub inv_used: usize,
 +    pub arrows: u32,
@@ -9876,12 +10397,20 @@ index 00000000..ea8a16dd
 +    pub prev_hurt_time: i32,
 +    pub flash_damage: f32,
 +    pub flash_crit: f32,
++    pub last_reach: f32,
++    pub last_reach_at: Option<Instant>,
++    pub swing_pulse: f32,
++    pub fullbright_blend: f32,
 +    pub stopwatch_running: bool,
 +    pub stopwatch_accum: f64,
 +    pub stopwatch_started: Option<Instant>,
 +    pub zoom_held: bool,
 +    pub zoom_toggled: bool,
 +    pub zoom_blend: f32,
++    pub zoom_pointer: Option<u64>,
++    pub hud_editor: bool,
++    pub dragging_mod: Option<(u64, usize, [f32; 2], [f32; 2])>,
++    pub key_glow: [f32; 8],
 +    pub held_keys: std::collections::BTreeSet<String>,
 +    pub snap: HudSnapshot,
 +}
@@ -9928,12 +10457,20 @@ index 00000000..ea8a16dd
 +            prev_hurt_time: 0,
 +            flash_damage: 0.0,
 +            flash_crit: 0.0,
++            last_reach: 0.0,
++            last_reach_at: None,
++            swing_pulse: 0.0,
++            fullbright_blend: 0.0,
 +            stopwatch_running: false,
 +            stopwatch_accum: 0.0,
 +            stopwatch_started: None,
 +            zoom_held: false,
 +            zoom_toggled: false,
 +            zoom_blend: 0.0,
++            zoom_pointer: None,
++            hud_editor: false,
++            dragging_mod: None,
++            key_glow: [0.0; 8],
 +            held_keys: std::collections::BTreeSet::new(),
 +            snap: HudSnapshot::default(),
 +        }
@@ -9955,6 +10492,7 @@ index 00000000..ea8a16dd
 +
 +    pub fn load_from_dir(&mut self, dir: &Path) {
 +        self.loaded = true;
++        init_icon_cache(dir);
 +        let path = dir.join(CONFIG_FILE);
 +        let Ok(bytes) = std::fs::read(&path) else {
 +            self.publish_atomics();
@@ -10025,6 +10563,7 @@ index 00000000..ea8a16dd
 +            if idx == ModId::Zoom.index() && !on {
 +                self.zoom_held = false;
 +                self.zoom_toggled = false;
++                self.zoom_pointer = None;
 +            }
 +            if idx == ModId::Stopwatch.index() && !on {
 +                self.pause_stopwatch();
@@ -10070,14 +10609,37 @@ index 00000000..ea8a16dd
 +                .map_or(0.0, |st| st.elapsed().as_secs_f64())
 +    }
 +
++    pub fn reset_positions(&mut self) {
++        for (i, meta) in MOD_CATALOG.iter().enumerate() {
++            self.settings[i].anchor = meta.default_anchor;
++            self.settings[i].offset_x = 0.0;
++            self.settings[i].offset_y = 0.0;
++        }
++        self.dirty = true;
++    }
++
 +    pub fn note_lmb_click(&mut self) {
 +        let now = Instant::now();
++        if self
++            .lmb_clicks
++            .back()
++            .is_some_and(|t| now.duration_since(*t) < Duration::from_millis(25))
++        {
++            return;
++        }
 +        self.lmb_clicks.push_back(now);
 +        self.prune_clicks(now);
 +    }
 +
 +    pub fn note_rmb_click(&mut self) {
 +        let now = Instant::now();
++        if self
++            .rmb_clicks
++            .back()
++            .is_some_and(|t| now.duration_since(*t) < Duration::from_millis(25))
++        {
++            return;
++        }
 +        self.rmb_clicks.push_back(now);
 +        self.prune_clicks(now);
 +    }
@@ -10242,25 +10804,37 @@ index 00000000..ea8a16dd
 +
 +        // Edge-detect clicks from physical mouse / touch button state.
 +        if snap.playing {
-+            if snap.key_lmb && !self.prev_lmb {
++            let can_record = |q: &VecDeque<Instant>| {
++                q.back()
++                    .is_none_or(|t| now.duration_since(*t) >= Duration::from_millis(25))
++            };
++            if snap.key_lmb && !self.prev_lmb && can_record(&self.lmb_clicks) {
 +                self.lmb_clicks.push_back(now);
 +            }
-+            if snap.key_rmb && !self.prev_rmb {
++            if snap.key_rmb && !self.prev_rmb && can_record(&self.rmb_clicks) {
 +                self.rmb_clicks.push_back(now);
 +            }
 +            if snap.swings_started > self.prev_swings {
 +                let diff = (snap.swings_started - self.prev_swings).min(4);
-+                // If touch tap fired a swing without toggling key_lmb, still record CPS!
-+                if !snap.key_lmb {
++                self.swing_pulse = 1.0;
++                // If touch tap fired a swing without toggling key_lmb, still record CPS.
++                if !snap.key_lmb && can_record(&self.lmb_clicks) {
 +                    self.lmb_clicks.push_back(now);
 +                }
-+                self.combo = self.combo.saturating_add(diff);
-+                if self.combo > self.max_combo {
-+                    self.max_combo = self.combo;
-+                }
-+                self.last_swing_at = Some(now);
-+                if !snap.on_ground && snap.fall_distance > 0.1 && snap.vy < -0.05 {
-+                    self.flash_crit = 1.0;
++                // Like BoxClient/FlexHUD, count combos & reach only on actual landed entity hits
++                // (crosshair on a target entity within reach), not swinging at empty air.
++                if snap.target_entity_id.is_some() {
++                    self.combo = self.combo.saturating_add(diff);
++                    if self.combo > self.max_combo {
++                        self.max_combo = self.combo;
++                    }
++                    self.last_swing_at = Some(now);
++                    if snap.target_distance.is_finite() && snap.target_distance > 0.01 {
++                        self.last_reach = snap.target_distance;
++                        self.last_reach_at = Some(now);
++                    }
++                    let is_crit = !snap.on_ground && snap.fall_distance > 0.1 && snap.vy < -0.05;
++                    self.flash_crit = if is_crit { 1.0 } else { 0.65 };
 +                }
 +            }
 +            if snap.hurt_time > self.prev_hurt_time && snap.hurt_time > 0 {
@@ -10281,28 +10855,59 @@ index 00000000..ea8a16dd
 +        {
 +            self.combo = 0;
 +        }
++        if self
++            .last_reach_at
++            .is_some_and(|t| now.duration_since(t).as_secs_f32() > 5.0)
++        {
++            self.last_reach = 0.0;
++            self.last_reach_at = None;
++        }
 +
 +        let horiz = (snap.vx * snap.vx + snap.vz * snap.vz).sqrt() as f32 * 20.0;
 +        if snap.playing && horiz > self.peak_speed && horiz < 200.0 {
 +            self.peak_speed = horiz;
 +        }
 +
-+        self.flash_damage = (self.flash_damage - dt * 3.2).max(0.0);
-+        self.flash_crit = (self.flash_crit - dt * 4.5).max(0.0);
++        self.flash_damage = (self.flash_damage - dt * 3.0).max(0.0);
++        self.flash_crit = (self.flash_crit - dt * 4.2).max(0.0);
++        self.swing_pulse = (self.swing_pulse - dt * 6.5).max(0.0);
 +
-+        // Smooth OptiFine zoom blend.
++        // Smooth press fade for Keystrokes (W, A, S, D, LMB, RMB, SPACE, SHIFT).
++        let pressed_keys = [
++            snap.key_w,
++            snap.key_a,
++            snap.key_s,
++            snap.key_d,
++            snap.key_lmb,
++            snap.key_rmb,
++            snap.key_space,
++            snap.key_shift,
++        ];
++        for (glow, down) in self.key_glow.iter_mut().zip(pressed_keys) {
++            let target = if down { 1.0 } else { 0.0 };
++            let speed = if down { 26.0 } else { 11.0 };
++            *glow += (target - *glow) * (dt * speed).min(1.0);
++        }
++
++        // Smooth Gamma Utils / Night Vision transition blend.
++        let fb_target = if self.get(ModId::Fullbright).enabled { 1.0 } else { 0.0 };
++        self.fullbright_blend += (fb_target - self.fullbright_blend) * (dt * 7.5).min(1.0);
++        if (self.fullbright_blend - fb_target).abs() < 0.002 {
++            self.fullbright_blend = fb_target;
++        }
++
++        // Smooth Zoomify-style zoom blend (supports keyboard bind + on-screen touch Zoom pill).
 +        let zoom_cfg = self.get(ModId::Zoom);
 +        let zoom_want = zoom_cfg.enabled
 +            && snap.playing
++            && !self.hud_editor
 +            && if zoom_cfg.mode == 0 {
 +                self.zoom_held
 +            } else {
-+                // In toggle mode, enabling the mod zooms directly when no keybind is held,
-+                // or via its bound keybind toggle.
-+                self.zoom_toggled || zoom_cfg.keybind.is_none()
++                self.zoom_toggled
 +            };
 +        let target_blend = if zoom_want { 1.0 } else { 0.0 };
-+        let rate = (dt * 14.0).min(1.0);
++        let rate = (dt * 12.0).min(1.0);
 +        self.zoom_blend += (target_blend - self.zoom_blend) * rate;
 +        if (self.zoom_blend - target_blend).abs() < 0.002 {
 +            self.zoom_blend = target_blend;
@@ -10319,9 +10924,13 @@ index 00000000..ea8a16dd
 +    }
 +
 +    pub fn publish_atomics(&self) {
++        use chrono::Timelike as _;
 +        let fb = self.get(ModId::Fullbright);
 +        HOOK_FULLBRIGHT.store(fb.enabled, Ordering::Relaxed);
-+        HOOK_FULLBRIGHT_GAMMA.store(fb.value.to_bits(), Ordering::Relaxed);
++        HOOK_FULLBRIGHT_MODE.store(fb.mode, Ordering::Relaxed);
++        HOOK_FULLBRIGHT_GAMMA.store(fb.value.clamp(1.5, 15.0).to_bits(), Ordering::Relaxed);
++        let fb_blend = self.fullbright_blend.clamp(0.0, 1.0);
++        HOOK_FULLBRIGHT_BLEND.store(fb_blend.to_bits(), Ordering::Relaxed);
 +
 +        let tc = self.get(ModId::TimeChanger);
 +        let time_val = if tc.enabled {
@@ -10329,6 +10938,11 @@ index 00000000..ea8a16dd
 +                1 => 6_000,
 +                2 => 12_600,
 +                3 => 18_000,
++                4 => {
++                    let now = chrono::Local::now();
++                    let secs = (now.hour() * 3600 + now.minute() * 60 + now.second()) as i64;
++                    ((secs - 6 * 3600).rem_euclid(86_400) * 24_000) / 86_400
++                }
 +                _ => tc.value.round().clamp(0.0, 23_999.0) as i64,
 +            }
 +        } else {
@@ -10341,21 +10955,55 @@ index 00000000..ea8a16dd
 +        let hc_scale = if hc.enabled { (hc.value / 100.0).clamp(0.0, 1.0) } else { 1.0 };
 +        HOOK_HURT_CAM.store(hc_scale.to_bits(), Ordering::Relaxed);
 +
-+        HOOK_NO_FIRE.store(self.get(ModId::NoFireOverlay).enabled, Ordering::Relaxed);
++        let nf_fire = self.get(ModId::NoFireOverlay);
++        HOOK_NO_FIRE.store(nf_fire.enabled && nf_fire.mode == 1, Ordering::Relaxed);
++        let (fire_y, fire_a) = if nf_fire.enabled {
++            let lower = (nf_fire.value / 100.0).clamp(0.0, 0.75);
++            match nf_fire.mode {
++                1 => (-0.95, 0.0),
++                2 => (-0.30 - lower * 0.65, 0.34),
++                _ => (-0.30 - lower * 0.75, 0.85),
++            }
++        } else {
++            (-0.30, 0xE5 as f32 / 255.0)
++        };
++        crate::screen_effects::set_fire_overlay_style(fire_y, fire_a);
++
 +        let nw = self.get(ModId::NoWaterOverlay);
 +        HOOK_NO_WATER.store(nw.enabled, Ordering::Relaxed);
 +        HOOK_NO_SPYGLASS.store(nw.enabled && nw.mode >= 1, Ordering::Relaxed);
 +        HOOK_NO_NAUSEA.store(self.get(ModId::NoPortalNausea).enabled, Ordering::Relaxed);
 +        HOOK_NO_VIGNETTE.store(self.get(ModId::NoVignette).enabled, Ordering::Relaxed);
-+        HOOK_NO_FOG.store(self.get(ModId::NoFog).enabled, Ordering::Relaxed);
++        let fog = self.get(ModId::NoFog);
++        HOOK_NO_FOG.store(fog.enabled, Ordering::Relaxed);
++        HOOK_FOG_MODE.store(fog.mode, Ordering::Relaxed);
++
++        let ts = self.get(ModId::ToggleSprint);
++        HOOK_AUTO_SPRINT.store(ts.enabled && ts.mode == 0, Ordering::Relaxed);
 +
 +        let sf = self.get(ModId::StaticFov);
 +        let sf_val = if sf.enabled { (sf.value / 100.0).clamp(0.0, 1.0) } else { -1.0 };
 +        HOOK_STATIC_FOV.store(sf_val.to_bits(), Ordering::Relaxed);
 +
 +        let zm = self.get(ModId::Zoom);
-+        HOOK_ZOOM_BLEND.store(self.zoom_blend.to_bits(), Ordering::Relaxed);
-+        HOOK_ZOOM_FOV.store(zm.value.clamp(10.0, 70.0).to_bits(), Ordering::Relaxed);
++        // Smooth cubic ease-out on zoom factor (Zoomify-style).
++        let raw_b = self.zoom_blend.clamp(0.0, 1.0);
++        let eased = 1.0 - (1.0 - raw_b).powi(3);
++        let target_fov = zm.value.clamp(8.0, 55.0);
++        HOOK_ZOOM_BLEND.store(eased.to_bits(), Ordering::Relaxed);
++        HOOK_ZOOM_FOV.store(target_fov.to_bits(), Ordering::Relaxed);
++        let base_fov = if self.snap.base_fov >= 30.0 {
++            self.snap.base_fov.clamp(30.0, 110.0)
++        } else {
++            70.0
++        };
++        let cur_fov = base_fov + (target_fov.min(base_fov) - base_fov) * eased;
++        let sens = if eased <= 0.001 {
++            1.0
++        } else {
++            (cur_fov / base_fov).clamp(0.16, 1.0)
++        };
++        HOOK_ZOOM_SENS.store(sens.to_bits(), Ordering::Relaxed);
 +
 +        HOOK_CUSTOM_XHAIR.store(self.get(ModId::CustomCrosshair).enabled, Ordering::Relaxed);
 +    }
@@ -10367,7 +11015,9 @@ index 00000000..ea8a16dd
 +
 +// Fast-path lock-free atomic hooks read by camera/renderer functions every frame.
 +static HOOK_FULLBRIGHT: AtomicBool = AtomicBool::new(false);
++static HOOK_FULLBRIGHT_MODE: AtomicU8 = AtomicU8::new(0);
 +static HOOK_FULLBRIGHT_GAMMA: AtomicU32 = AtomicU32::new(0);
++static HOOK_FULLBRIGHT_BLEND: AtomicU32 = AtomicU32::new(0);
 +static HOOK_DAY_TIME: AtomicI64 = AtomicI64::new(-1);
 +static HOOK_NO_BOB: AtomicBool = AtomicBool::new(false);
 +static HOOK_HURT_CAM: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0
@@ -10377,16 +11027,54 @@ index 00000000..ea8a16dd
 +static HOOK_NO_NAUSEA: AtomicBool = AtomicBool::new(false);
 +static HOOK_NO_VIGNETTE: AtomicBool = AtomicBool::new(false);
 +static HOOK_NO_FOG: AtomicBool = AtomicBool::new(false);
++static HOOK_FOG_MODE: AtomicU8 = AtomicU8::new(0);
++static HOOK_AUTO_SPRINT: AtomicBool = AtomicBool::new(false);
 +static HOOK_STATIC_FOV: AtomicU32 = AtomicU32::new(0xbf80_0000); // -1.0
 +static HOOK_ZOOM_BLEND: AtomicU32 = AtomicU32::new(0);
-+static HOOK_ZOOM_FOV: AtomicU32 = AtomicU32::new(0x41c0_0000); // 24.0
++static HOOK_ZOOM_FOV: AtomicU32 = AtomicU32::new(0x41b0_0000); // 22.0
++static HOOK_ZOOM_SENS: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0
 +static HOOK_CUSTOM_XHAIR: AtomicBool = AtomicBool::new(false);
 +
 +pub fn fullbright_gamma(vanilla: f32) -> f32 {
-+    if HOOK_FULLBRIGHT.load(Ordering::Relaxed) {
-+        f32::from_bits(HOOK_FULLBRIGHT_GAMMA.load(Ordering::Relaxed)).clamp(1.5, 12.0)
++    let blend = f32::from_bits(HOOK_FULLBRIGHT_BLEND.load(Ordering::Relaxed)).clamp(0.0, 1.0);
++    let mode = HOOK_FULLBRIGHT_MODE.load(Ordering::Relaxed);
++    if (blend <= 0.001 && !HOOK_FULLBRIGHT.load(Ordering::Relaxed)) || mode == 1 {
++        return vanilla;
++    }
++    let target = f32::from_bits(HOOK_FULLBRIGHT_GAMMA.load(Ordering::Relaxed)).clamp(1.5, 15.0);
++    let b = if blend <= 0.001 { 1.0 } else { blend };
++    vanilla + (target - vanilla) * b
++}
++
++pub fn fullbright_night_vision() -> f32 {
++    let mode = HOOK_FULLBRIGHT_MODE.load(Ordering::Relaxed);
++    if mode == 0 {
++        return 0.0;
++    }
++    let blend = f32::from_bits(HOOK_FULLBRIGHT_BLEND.load(Ordering::Relaxed)).clamp(0.0, 1.0);
++    if HOOK_FULLBRIGHT.load(Ordering::Relaxed) && blend <= 0.001 {
++        1.0
 +    } else {
-+        vanilla
++        blend
++    }
++}
++
++pub fn auto_sprint_active() -> bool {
++    HOOK_AUTO_SPRINT.load(Ordering::Relaxed)
++}
++
++pub fn zoom_sensitivity_scale() -> f32 {
++    f32::from_bits(HOOK_ZOOM_SENS.load(Ordering::Relaxed)).clamp(0.16, 1.0)
++}
++
++pub fn no_distance_fog(has_blind_or_dark: bool) -> bool {
++    if !HOOK_NO_FOG.load(Ordering::Relaxed) {
++        return false;
++    }
++    match HOOK_FOG_MODE.load(Ordering::Relaxed) {
++        1 => false, // Fluids only
++        2 => !has_blind_or_dark,
++        _ => true,
 +    }
 +}
 +
@@ -10441,7 +11129,7 @@ index 00000000..ea8a16dd
 +    if blend <= 0.001 {
 +        return degrees;
 +    }
-+    let target = f32::from_bits(HOOK_ZOOM_FOV.load(Ordering::Relaxed)).clamp(10.0, degrees.max(10.0));
++    let target = f32::from_bits(HOOK_ZOOM_FOV.load(Ordering::Relaxed)).clamp(8.0, degrees.max(8.0));
 +    degrees + (target - degrees) * blend
 +}
 +
@@ -10529,12 +11217,311 @@ index 00000000..ea8a16dd
 +        _ => "+",
 +    }
 +}
++
++/// Official Modrinth counterpart reference for each built-in Volt+ mod.
++/// Icons are fetched on demand from Modrinth's public CDN and cached locally in
++/// `<game_dir>/.volt-mod-icons/` rather than bundled into the repository or APK.
++#[derive(Clone, Copy, Debug)]
++pub struct ModSource {
++    pub modrinth_slug: &'static str,
++    pub display_name: &'static str,
++    pub fallback_url: &'static str,
++}
++
++const fn src(modrinth_slug: &'static str, display_name: &'static str, fallback_url: &'static str) -> ModSource {
++    ModSource {
++        modrinth_slug,
++        display_name,
++        fallback_url,
++    }
++}
++
++pub const MOD_SOURCES: [ModSource; MOD_COUNT] = [
++    // HUD (0..20)
++    src("fpsdisplay", "FPSDisplay", "https://cdn.modrinth.com/data/DIlqwRFH/icon.png"),
++    src("spark", "spark", ""),
++    src("coordinates-display", "Coordinates Display", ""),
++    src("directionhud", "DirectionHUD", ""),
++    src("minihud", "MiniHUD", ""),
++    src("nether-coords", "Nether Coords", "https://cdn.modrinth.com/data/KHwGUCPn/95a8436d6f5a8ee73d23c974c62ab96f2bb0aa28_96.webp"),
++    src("speedometer", "Speedometer", "https://cdn.modrinth.com/data/V7fjX9gd/57060cf11daf8b1dda2c2be2bbaeb086ac993cb5.png"),
++    src("simple-hud-enhanced", "Simple HUD Enhanced", "https://cdn.modrinth.com/data/PE656UHx/e88fbf4a839a79d6593f17ae4cecfdf3a0a7466c_96.webp"),
++    src("worldtime", "WorldTime", "https://cdn.modrinth.com/data/uCcYS9la/icon.png"),
++    src("speedrunigt", "SpeedRunIGT", "https://cdn.modrinth.com/data/jnkd7LkJ/icon.png"),
++    src("betterhudfabric", "BetterHUD", ""),
++    src("better-cps", "Better CPS", ""),
++    src("keycps", "KeyCPS", ""),
++    src("kronhud", "KronHUD", ""),
++    src("health-indicators", "Health Indicators", ""),
++    src("appleskin", "AppleSkin", "https://cdn.modrinth.com/data/EsAfCjCV/icon.png"),
++    src("ukus-armor-hud", "uku's Armor HUD", ""),
++    src("held-item-info", "Held Item Info", ""),
++    src("status-effect-bars", "Status Effect Bars", ""),
++    src("raised", "Raised", "https://cdn.modrinth.com/data/nCQRBEiR/d042dbf2a2d0dd5c302076e9531385ecf9c7c899.png"),
++    // Combat & Exploration (20..30)
++    src("boxclient", "BoxClient", ""),
++    src("better-ping-display-fabric", "Better Ping Display", "https://cdn.modrinth.com/data/MS1ZMyR7/icon.png"),
++    src("entityculling", "Entity Culling", ""),
++    src("biomeinfo", "BiomeInfo", ""),
++    src("hud-plus", "HUD+", "https://cdn.modrinth.com/data/EqwpK4rm/91a72d694fc9dbf3d53dd100a532511ac22c80b7_96.webp"),
++    src("420hud", "420HUD", "https://cdn.modrinth.com/data/DZfDqrl8/bb41ffd9d31a0a199a1e72cef64301f689d71687_96.webp"),
++    src("sentinel-client", "Sentinel Client", "https://cdn.modrinth.com/data/wOhlDAOy/0f8017353683937f9a202d7d96faf575dbd77517_96.webp"),
++    src("enhanced-attack-indicator", "Enhanced Attack Ind.", "https://cdn.modrinth.com/data/eTy17BBS/icon.png"),
++    src("inventoryhudplus", "Inventory HUD+", ""),
++    src("better-totem-counter", "Better Totem Counter", ""),
++    // Visual & Render (30..40)
++    src("gamma-utils", "Gamma Utils", ""),
++    src("daylightchangerstruggle", "Daylight Changer", "https://cdn.modrinth.com/data/faPfMwf9/icon.png"),
++    src("cameraoverhaul", "Camera Overhaul", "https://cdn.modrinth.com/data/m0oRwcZx/bebf0a98167f737c643abe85382a7ec14d264cbf.png"),
++    src("no-hurt-cam-forge", "No Hurt Cam", ""),
++    src("low-fire", "Low Fire", ""),
++    src("clearer-lava-water", "Clear Water & Lava", "https://cdn.modrinth.com/data/TvcJANtv/05e0a7e66cbbada90b4fe0837c5d298c4d476cfe.png"),
++    src("clearviews", "Clearviews", "https://cdn.modrinth.com/data/TwYypE5e/e77ddd8549f92c57bc89d779944b268bda9514b3.png"),
++    src("veloxclarity", "VeloxClarity", ""),
++    src("nofog", "No Fog", ""),
++    src("blur-plus", "Blur+", "https://cdn.modrinth.com/data/NK39zBp2/1bb976c95042f20f26e27e6c4eb9e359e45d5002.webp"),
++    // Camera, Debug & QOL (40..50)
++    src("zoomify", "Zoomify", ""),
++    src("ok-zoomer", "OK Zoomer", ""),
++    src("custom-crosshair-mod", "Custom Crosshair", ""),
++    src("true-darkness", "True Darkness", "https://cdn.modrinth.com/data/Ja7zPEaN/cf83b2f2aebd4e7c3a1d7fb49aaf926c892b780f_96.webp"),
++    src("jade", "Jade", ""),
++    src("betterf3", "BetterF3", "https://cdn.modrinth.com/data/8shC1gFX/icon.png"),
++    src("togglesprintplus", "ToggleSprintPlus", ""),
++    src("lambdynamiclights", "LambDynamicLights", ""),
++    src("show-me-your-skin", "Show Me Your Skin!", "https://cdn.modrinth.com/data/bD7YqcA3/icon.png"),
++    src("particle-core", "Particle Core", "https://cdn.modrinth.com/data/RSeLon5O/147110a6a4457b2f287f68fc626771f0f8ef2cde_96.webp"),
++];
++
++struct ModIconCache {
++    started: bool,
++    slots: [Option<Arc<[u8]>>; MOD_COUNT],
++}
++
++static ICON_CACHE: OnceLock<Mutex<ModIconCache>> = OnceLock::new();
++
++fn icon_cache() -> &'static Mutex<ModIconCache> {
++    ICON_CACHE.get_or_init(|| {
++        Mutex::new(ModIconCache {
++            started: false,
++            slots: std::array::from_fn(|_| None),
++        })
++    })
++}
++
++/// Returns the cached `OFFICIAL_ICON_SIZE x OFFICIAL_ICON_SIZE` rounded RGBA bytes for a built-in
++/// mod's official Modrinth icon without ever blocking the render thread.
++pub fn get_mod_icon(idx: usize) -> Option<Arc<[u8]>> {
++    if idx >= MOD_COUNT {
++        return None;
++    }
++    icon_cache().try_lock().ok()?.slots[idx].clone()
++}
++
++/// Preloads cached official Modrinth icons from `<game_dir>/.volt-mod-icons/` and fetches any
++/// missing icons in a single background worker thread using Modrinth's batch `/v2/projects` API.
++pub fn init_icon_cache(game_dir: &Path) {
++    {
++        let Ok(mut guard) = icon_cache().lock() else {
++            return;
++        };
++        if guard.started {
++            return;
++        }
++        guard.started = true;
++    }
++    let cache_dir: PathBuf = game_dir.join(".volt-mod-icons");
++    let _ = std::thread::Builder::new()
++        .name("volt-mod-icons".into())
++        .spawn(move || fetch_mod_icons_worker(&cache_dir));
++}
++
++fn fetch_mod_icons_worker(cache_dir: &Path) {
++    let _ = std::fs::create_dir_all(cache_dir);
++    let mut missing = Vec::new();
++    for (idx, source) in MOD_SOURCES.iter().enumerate() {
++        let path = cache_dir.join(format!("{}.rgba", source.modrinth_slug));
++        if let Ok(bytes) = std::fs::read(&path)
++            && bytes.len() == OFFICIAL_ICON_BYTES
++        {
++            if let Ok(mut guard) = icon_cache().lock() {
++                guard.slots[idx] = Some(Arc::from(bytes));
++            }
++            continue;
++        }
++        missing.push(idx);
++    }
++    if missing.is_empty() {
++        return;
++    }
++
++    let agent = ureq::AgentBuilder::new()
++        .timeout_connect(Duration::from_secs(6))
++        .timeout_read(Duration::from_secs(10))
++        .user_agent("VoltPlus/0.9.1 (https://github.com/decreased890-del/volt-plus)")
++        .build();
++
++    let mut urls: std::collections::HashMap<String, String> = std::collections::HashMap::new();
++    // Query Modrinth in one batch request for all missing slugs.
++    let mut query = String::from("https://api.modrinth.com/v2/projects?ids=%5B");
++    for (pos, &idx) in missing.iter().enumerate() {
++        if pos > 0 {
++            query.push_str("%2C");
++        }
++        query.push_str("%22");
++        query.push_str(MOD_SOURCES[idx].modrinth_slug);
++        query.push_str("%22");
++    }
++    query.push_str("%5D");
++
++    if let Ok(resp) = agent.get(&query).call() {
++        let mut body = Vec::new();
++        if resp
++            .into_reader()
++            .take(4 * 1024 * 1024)
++            .read_to_end(&mut body)
++            .is_ok()
++            && let Ok(serde_json::Value::Array(items)) = serde_json::from_slice(&body)
++        {
++            for item in items {
++                if let (Some(slug), Some(icon_url)) = (
++                    item.get("slug").and_then(|v| v.as_str()),
++                    item.get("icon_url").and_then(|v| v.as_str()),
++                ) && !icon_url.is_empty()
++                {
++                    urls.insert(slug.to_ascii_lowercase(), icon_url.to_owned());
++                }
++            }
++        }
++    }
++
++    for idx in missing {
++        let source = MOD_SOURCES[idx];
++        let mut candidate_urls: Vec<String> = Vec::new();
++        if let Some(u) = urls.get(source.modrinth_slug) {
++            candidate_urls.push(u.clone());
++        } else {
++            let single = format!("https://api.modrinth.com/v2/project/{}", source.modrinth_slug);
++            if let Ok(resp) = agent.get(&single).call() {
++                let mut body = Vec::new();
++                if resp
++                    .into_reader()
++                    .take(512 * 1024)
++                    .read_to_end(&mut body)
++                    .is_ok()
++                    && let Ok(val) = serde_json::from_slice::<serde_json::Value>(&body)
++                    && let Some(u) = val.get("icon_url").and_then(|v| v.as_str())
++                    && !u.is_empty()
++                {
++                    candidate_urls.push(u.to_owned());
++                }
++            }
++        }
++        if !source.fallback_url.is_empty()
++            && !candidate_urls.iter().any(|u| u == source.fallback_url)
++        {
++            candidate_urls.push(source.fallback_url.to_owned());
++        }
++
++        for url in candidate_urls {
++            if !url.starts_with("https://cdn.modrinth.com/") {
++                continue;
++            }
++            if url.to_ascii_lowercase().ends_with(".gif") {
++                continue;
++            }
++            let Ok(resp) = agent.get(&url).call() else {
++                continue;
++            };
++            let mut raw = Vec::new();
++            if resp
++                .into_reader()
++                .take(2 * 1024 * 1024)
++                .read_to_end(&mut raw)
++                .is_err()
++                || raw.is_empty()
++            {
++                continue;
++            }
++            let Ok((sw, sh, rgba)) = crate::hud::decode_image_bytes(&raw) else {
++                continue;
++            };
++            if sw == 0 || sh == 0 || rgba.len() < (sw as usize) * (sh as usize) * 4 {
++                continue;
++            }
++            let resized = downscale_and_round_rgba(&rgba, sw, sh, OFFICIAL_ICON_SIZE, 9.0);
++            if resized.len() != OFFICIAL_ICON_BYTES {
++                continue;
++            }
++            let target = cache_dir.join(format!("{}.rgba", source.modrinth_slug));
++            let part = cache_dir.join(format!("{}.rgba.partial", source.modrinth_slug));
++            if std::fs::write(&part, &resized).is_ok() {
++                let _ = std::fs::rename(part, target);
++            }
++            if let Ok(mut guard) = icon_cache().lock() {
++                guard.slots[idx] = Some(Arc::from(resized));
++            }
++            break;
++        }
++    }
++}
++
++fn downscale_and_round_rgba(src: &[u8], sw: u32, sh: u32, dst_size: u32, radius: f32) -> Vec<u8> {
++    let mut out = vec![0u8; (dst_size as usize) * (dst_size as usize) * 4];
++    let ds = dst_size as f32;
++    let sx_scale = sw as f32 / ds;
++    let sy_scale = sh as f32 / ds;
++    let half = ds * 0.5;
++    let r = radius.min(half);
++    for dy in 0..dst_size {
++        let y0 = ((dy as f32 * sy_scale).floor() as u32).min(sh - 1);
++        let y1 = (((dy + 1) as f32 * sy_scale).ceil() as u32).clamp(y0 + 1, sh);
++        for dx in 0..dst_size {
++            let x0 = ((dx as f32 * sx_scale).floor() as u32).min(sw - 1);
++            let x1 = (((dx + 1) as f32 * sx_scale).ceil() as u32).clamp(x0 + 1, sw);
++            let (mut rr, mut gg, mut bb, mut aa, mut count) = (0u64, 0u64, 0u64, 0u64, 0u64);
++            for sy in y0..y1 {
++                let row = (sy as usize) * (sw as usize) * 4;
++                for sx in x0..x1 {
++                    let i = row + (sx as usize) * 4;
++                    let a = src[i + 3] as u64;
++                    rr += src[i] as u64 * a;
++                    gg += src[i + 1] as u64 * a;
++                    bb += src[i + 2] as u64 * a;
++                    aa += a;
++                    count += 1;
++                }
++            }
++            let (pr, pg, pb, pa) = if aa > 0 && count > 0 {
++                (
++                    (rr / aa) as u8,
++                    (gg / aa) as u8,
++                    (bb / aa) as u8,
++                    (aa / count) as f32,
++                )
++            } else {
++                (0, 0, 0, 0.0)
++            };
++            // Smooth signed-distance rounded-rect mask.
++            let qx = (dx as f32 + 0.5 - half).abs() - (half - r);
++            let qy = (dy as f32 + 0.5 - half).abs() - (half - r);
++            let dist = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r;
++            let cov = (0.5 - dist).clamp(0.0, 1.0);
++            let oi = ((dy as usize) * (dst_size as usize) + (dx as usize)) * 4;
++            out[oi] = pr;
++            out[oi + 1] = pg;
++            out[oi + 2] = pb;
++            out[oi + 3] = (pa * cov).round().clamp(0.0, 255.0) as u8;
++        }
++    }
++    out
++}
 diff --git a/crates/sunrise-client/src/volt_mods_ui.rs b/crates/sunrise-client/src/volt_mods_ui.rs
 new file mode 100644
-index 00000000..effa9956
+index 00000000..fad9ec83
 --- /dev/null
 +++ b/crates/sunrise-client/src/volt_mods_ui.rs
-@@ -0,0 +1,1440 @@
+@@ -0,0 +1,2466 @@
 +//! Control Studio `MODS` tab UI (catalog, search, category filters, per-mod configurator, keybind
 +//! capture, live preview) and in-world HUD/visual overlay renderer for all 50 Volt+ mods.
 +use crate::android_control_theme::{Face, Icon, Ui};
@@ -10542,9 +11529,11 @@ index 00000000..effa9956
 +use crate::hud::rgba;
 +use crate::volt_mods::{
 +    COLOR_PALETTE, HudAnchor, LOGO_ATLAS_H, LOGO_ATLAS_RGBA, LOGO_ATLAS_W, LOGO_COLS, LOGO_TILE,
-+    MOD_CATALOG, MOD_COUNT, ModCategory, ModId, ModSettings, VoltModsState, resolve_color, roman,
++    MOD_CATALOG, MOD_COUNT, MOD_SOURCES, ModCategory, ModId, ModSettings, OFFICIAL_ICON_SIZE,
++    VoltModsState, get_mod_icon, resolve_color, roman,
 +};
 +use chrono::Timelike as _;
++use std::sync::{Mutex, OnceLock};
 +
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 +pub enum ModsUiEvent {
@@ -10553,6 +11542,8 @@ index 00000000..effa9956
 +    ShowKeyboard,
 +    /// Hide the Android soft keyboard.
 +    HideKeyboard,
++    /// Close the Control Studio and enter the live drag-and-drop HUD position editor.
++    OpenHudEditor,
 +}
 +
 +fn inside(p: [f32; 2], r: [f32; 4]) -> bool {
@@ -10560,9 +11551,26 @@ index 00000000..effa9956
 +}
 +
 +fn draw_mod_logo(ui: &mut Ui<'_>, idx: usize, x: f32, y: f32, size: f32, alpha: f32) {
++    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
++    let tint = rgba(255, 255, 255, a);
++    if let Some(bytes) = get_mod_icon(idx) {
++        let key = format!("volt-mod-official-{idx}");
++        if ui.image_tinted(
++            &key,
++            OFFICIAL_ICON_SIZE,
++            OFFICIAL_ICON_SIZE,
++            &bytes,
++            x,
++            y,
++            size,
++            size,
++            tint,
++        ) {
++            return;
++        }
++    }
 +    let col = (idx as u32) % LOGO_COLS;
 +    let row = (idx as u32) / LOGO_COLS;
-+    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
 +    ui.image_subrect_tinted(
 +        "volt-mod-logos",
 +        LOGO_ATLAS_W,
@@ -10576,7 +11584,7 @@ index 00000000..effa9956
 +        y,
 +        size,
 +        size,
-+        rgba(255, 255, 255, a),
++        tint,
 +    );
 +}
 +
@@ -10585,6 +11593,7 @@ index 00000000..effa9956
 +    (0..MOD_COUNT)
 +        .filter(|&i| {
 +            let m = &MOD_CATALOG[i];
++            let s = &MOD_SOURCES[i];
 +            if !state.category.matches(m.category) {
 +                return false;
 +            }
@@ -10595,6 +11604,8 @@ index 00000000..effa9956
 +                || m.desc.to_ascii_lowercase().contains(&q)
 +                || m.slug.contains(&q)
 +                || m.category.short().to_ascii_lowercase().contains(&q)
++                || s.display_name.to_ascii_lowercase().contains(&q)
++                || s.modrinth_slug.contains(&q)
 +        })
 +        .collect()
 +}
@@ -10611,6 +11622,9 @@ index 00000000..effa9956
 +        }
 +        if meta.has_color {
 +            h += 54.0;
++        }
++        if idx == ModId::Zoom.index() {
++            h += 38.0; // on-screen touch button toggle
 +        }
 +        if meta.has_hud {
 +            h += 58.0; // anchor
@@ -10698,11 +11712,12 @@ index 00000000..effa9956
 +        return;
 +    }
 +
-+    // Top bar: search box + Reset All + active counter badge
-+    let reset_w = 58.0;
-+    let badge_w = 62.0;
-+    let gap = 6.0;
-+    let search_w = (cw - reset_w - badge_w - gap * 2.0).max(80.0);
++    // Top bar: search box + active counter + Edit HUD + Reset All
++    let reset_w = 50.0;
++    let edit_w = 58.0;
++    let badge_w = 52.0;
++    let gap = 5.0;
++    let search_w = (cw - reset_w - edit_w - badge_w - gap * 3.0).max(76.0);
 +    let sy = body_y + 4.0;
 +    let search_r = [cx, sy, search_w, 28.0];
 +    ui.rounded(search_r[0], search_r[1], search_r[2], search_r[3], 6.0, rgba(14, 16, 20, 255));
@@ -10766,7 +11781,7 @@ index 00000000..effa9956
 +        6.0,
 +        if active > 0 { rgba(56, 190, 128, 255) } else { rgba(40, 44, 52, 255) },
 +    );
-+    let badge_txt = format!("{active}/50 ON");
++    let badge_txt = format!("{active}/50");
 +    ui.centered_fit(
 +        Face::SemiBold,
 +        8.0,
@@ -10775,10 +11790,15 @@ index 00000000..effa9956
 +        &badge_txt,
 +    );
 +
-+    let reset_r = [badge_r[0] + badge_w + gap, sy, reset_w, 28.0];
++    let edit_r = [badge_r[0] + badge_w + gap, sy, edit_w, 28.0];
++    ui.rounded(edit_r[0], edit_r[1], edit_r[2], edit_r[3], 6.0, rgba(20, 32, 52, 255));
++    ui.border(edit_r[0], edit_r[1], edit_r[2], edit_r[3], 6.0, rgba(84, 152, 240, 220));
++    ui.centered_fit(Face::SemiBold, 7.8, edit_r, rgba(168, 212, 255, 255), "Edit HUD");
++
++    let reset_r = [edit_r[0] + edit_w + gap, sy, reset_w, 28.0];
 +    ui.rounded(reset_r[0], reset_r[1], reset_r[2], reset_r[3], 6.0, rgba(22, 18, 20, 255));
 +    ui.border(reset_r[0], reset_r[1], reset_r[2], reset_r[3], 6.0, rgba(72, 42, 46, 255));
-+    ui.centered_fit(Face::SemiBold, 7.8, reset_r, rgba(240, 144, 144, 255), "Reset All");
++    ui.centered_fit(Face::SemiBold, 7.8, reset_r, rgba(240, 144, 144, 255), "Reset");
 +
 +    // Category filter bar
 +    let cat_y = sy + 34.0;
@@ -10875,7 +11895,21 @@ index 00000000..effa9956
 +            if bx + kbw < rx + card_w - 42.0 {
 +                ui.rounded(bx, ry + 34.5, kbw, 12.0, 3.0, rgba(28, 34, 48, 255));
 +                ui.centered_fit(Face::Mono, 6.4, [bx, ry + 34.5, kbw, 12.0], rgba(154, 206, 255, 255), kb);
++                bx += kbw + 4.0;
 +            }
++        }
++        let src_lbl = MOD_SOURCES[idx].display_name;
++        let rem_w = (rx + card_w - 42.0) - bx;
++        if rem_w > 34.0 {
++            ui.text_clipped(
++                Face::Regular,
++                6.2,
++                bx + 1.0,
++                ry + 36.2,
++                rem_w,
++                rgba(116, 178, 138, 210),
++                src_lbl,
++            );
 +        }
 +
 +        // Toggle switch + config gear icon on right edge
@@ -10912,8 +11946,10 @@ index 00000000..effa9956
 +    draw_mod_logo(ui, idx, cx + 64.0, y + 11.0, 34.0, 1.0);
 +    let tx = cx + 106.0;
 +    let tw = (cw - 106.0 - 48.0).max(50.0);
-+    ui.text_clipped(Face::SemiBold, 10.6, tx, y + 11.0, tw, text_c, meta.name);
-+    ui.text_clipped(Face::Regular, 8.0, tx, y + 28.0, tw, muted_c, meta.desc);
++    ui.text_clipped(Face::SemiBold, 10.6, tx, y + 7.5, tw, text_c, meta.name);
++    ui.text_clipped(Face::Regular, 7.8, tx, y + 23.0, tw, muted_c, meta.desc);
++    let src_note = format!("Inspired by {} (Modrinth)", MOD_SOURCES[idx].display_name);
++    ui.text_clipped(Face::Medium, 6.8, tx, y + 36.5, tw, rgba(120, 206, 152, 230), &src_note);
 +    draw_studio_switch(ui, cx + cw - 40.0, y + 20.5, cfg.enabled);
 +    y += 64.0;
 +
@@ -11043,6 +12079,13 @@ index 00000000..effa9956
 +        y += 54.0;
 +    }
 +
++    if idx == ModId::Zoom.index() {
++        draw_studio_card(ui, [cx, y, cw, 32.0]);
++        ui.text(Face::Medium, 8.8, cx + 12.0, y + 9.5, text_c, "Show On-Screen Zoom Button");
++        draw_studio_switch(ui, cx + cw - 40.0, y + 8.5, cfg.show_label);
++        y += 38.0;
++    }
++
 +    // HUD layout & style controls
 +    if meta.has_hud {
 +        draw_studio_card(ui, [cx, y, cw, 50.0]);
@@ -11091,7 +12134,7 @@ index 00000000..effa9956
 +            [cx, y, cw, 48.0],
 +            "HORIZONTAL OFFSET (X)",
 +            &format!("{:+.0}dp", cfg.offset_x),
-+            (cfg.offset_x + 160.0) / 320.0,
++            (cfg.offset_x + 420.0) / 840.0,
 +        );
 +        y += 56.0;
 +        draw_slider_row(
@@ -11099,7 +12142,7 @@ index 00000000..effa9956
 +            [cx, y, cw, 48.0],
 +            "VERTICAL OFFSET (Y)",
 +            &format!("{:+.0}dp", cfg.offset_y),
-+            (cfg.offset_y + 160.0) / 320.0,
++            (cfg.offset_y + 420.0) / 840.0,
 +        );
 +        y += 56.0;
 +
@@ -11136,10 +12179,11 @@ index 00000000..effa9956
 +        return handle_detail_tap(state, idx, p, cx, body_y, cw, scroll_reset);
 +    }
 +
-+    let reset_w = 58.0;
-+    let badge_w = 62.0;
-+    let gap = 6.0;
-+    let search_w = (cw - reset_w - badge_w - gap * 2.0).max(80.0);
++    let reset_w = 50.0;
++    let edit_w = 58.0;
++    let badge_w = 52.0;
++    let gap = 5.0;
++    let search_w = (cw - reset_w - edit_w - badge_w - gap * 3.0).max(76.0);
 +    let sy = body_y + 4.0;
 +    let search_r = [cx, sy, search_w, 28.0];
 +    if inside(p, search_r) {
@@ -11153,7 +12197,14 @@ index 00000000..effa9956
 +    }
 +    state.search_focused = false;
 +
-+    let reset_r = [cx + search_w + gap + badge_w + gap, sy, reset_w, 28.0];
++    let edit_r = [cx + search_w + gap + badge_w + gap, sy, edit_w, 28.0];
++    if inside(p, edit_r) {
++        state.hud_editor = true;
++        state.dragging_mod = None;
++        return ModsUiEvent::OpenHudEditor;
++    }
++
++    let reset_r = [edit_r[0] + edit_w + gap, sy, reset_w, 28.0];
 +    if inside(p, reset_r) {
 +        state.reset_all();
 +        return ModsUiEvent::HideKeyboard;
@@ -11297,6 +12348,15 @@ index 00000000..effa9956
 +        y += 54.0;
 +    }
 +
++    if idx == ModId::Zoom.index() {
++        if inside(p, [cx, y, cw, 32.0]) {
++            state.settings[idx].show_label = !state.settings[idx].show_label;
++            state.dirty = true;
++            return ModsUiEvent::None;
++        }
++        y += 38.0;
++    }
++
 +    if meta.has_hud {
 +        let agap = 5.0;
 +        let aw = (cw - 24.0 - agap * 6.0) / 7.0;
@@ -11327,7 +12387,7 @@ index 00000000..effa9956
 +        y += 56.0;
 +
 +        let cur_x = state.settings[idx].offset_x;
-+        if let Some(next) = hit_slider_row(p, [cx, y, cw, 48.0], -160.0, 160.0, 4.0, cur_x) {
++        if let Some(next) = hit_slider_row(p, [cx, y, cw, 48.0], -420.0, 420.0, 4.0, cur_x) {
 +            state.settings[idx].offset_x = next;
 +            state.dirty = true;
 +            return ModsUiEvent::None;
@@ -11335,7 +12395,7 @@ index 00000000..effa9956
 +        y += 56.0;
 +
 +        let cur_y = state.settings[idx].offset_y;
-+        if let Some(next) = hit_slider_row(p, [cx, y, cw, 48.0], -160.0, 160.0, 4.0, cur_y) {
++        if let Some(next) = hit_slider_row(p, [cx, y, cw, 48.0], -420.0, 420.0, 4.0, cur_y) {
 +            state.settings[idx].offset_y = next;
 +            state.dirty = true;
 +            return ModsUiEvent::None;
@@ -11430,6 +12490,13 @@ index 00000000..effa9956
 +            match c.mode {
 +                1 => vec![wrap(c, format!("X: {fx}")), wrap(c, format!("Y: {fy}")), wrap(c, format!("Z: {fz}"))],
 +                2 => vec![wrap(c, format!("{fx}, {fy}, {fz}"))],
++                3 => {
++                    let b = if s.biome.is_empty() { "Plains" } else { &s.biome };
++                    vec![
++                        lbl("XYZ", format!("{fx} {fy} {fz}")),
++                        wrap(c, format!("{} · {b}", cardinal(s.yaw))),
++                    ]
++                }
 +                _ => vec![lbl("XYZ", format!("{fx} {fy} {fz}"))],
 +            }
 +        }
@@ -11531,20 +12598,29 @@ index 00000000..effa9956
 +            vec![lbl("CPS", txt)]
 +        }
 +        13 => {
++            let auto_sprint = state.get(ModId::ToggleSprint).enabled
++                && state.get(ModId::ToggleSprint).mode == 0;
 +            let st = if s.flying {
 +                "Flying"
 +            } else if s.swimming {
 +                "Swimming"
 +            } else if s.crouching {
 +                "Sneaking"
-+            } else if s.sprinting {
++            } else if s.sprinting || auto_sprint {
 +                "Sprinting"
 +            } else if preview {
 +                "Sprinting"
 +            } else {
-+                "Standing"
++                return Vec::new();
 +            };
-+            vec![wrap(c, if c.mode == 0 { format!("{st} (Active)") } else { st.to_owned() })]
++            let suffix = if st == "Sprinting" && auto_sprint {
++                " (Auto)"
++            } else if st == "Sprinting" && state.get(ModId::ToggleSprint).enabled {
++                " (Toggled)"
++            } else {
++                " (Active)"
++            };
++            vec![wrap(c, if c.mode == 0 { format!("{st}{suffix}") } else { st.to_owned() })]
 +        }
 +        14 => {
 +            let abs = if s.absorption > 0.05 { format!(" +{:.1}", s.absorption) } else { String::new() };
@@ -11631,13 +12707,21 @@ index 00000000..effa9956
 +            vec![lbl("XP", txt)]
 +        }
 +        20 => {
-+            if state.combo == 0 && c.mode != 2 && !preview {
++            let reach = if state.last_reach > 0.01 {
++                format!("{:.2}b", state.last_reach)
++            } else if preview {
++                "2.74b".to_owned()
++            } else {
++                String::new()
++            };
++            if state.combo == 0 && reach.is_empty() && c.mode != 2 && !preview {
 +                Vec::new()
 +            } else {
-+                let txt = if c.mode == 1 {
-+                    format!("{} (max {})", state.combo, state.max_combo)
-+                } else {
-+                    format!("{} hits", state.combo)
++                let hits = if preview && state.combo == 0 { 4 } else { state.combo };
++                let txt = match c.mode {
++                    0 if !reach.is_empty() => format!("{hits} hits · {reach}"),
++                    1 => format!("{hits} (max {})", state.max_combo.max(hits)),
++                    _ => format!("{hits} hits"),
 +                };
 +                vec![lbl("Combo", txt)]
 +            }
@@ -11704,10 +12788,14 @@ index 00000000..effa9956
 +        }
 +        28 => {
 +            let total = (s.inv_free + s.inv_used).max(1);
-+            let txt = match c.mode {
-+                1 => format!("{}/{total} used", s.inv_used),
-+                2 => format!("{}% full", s.inv_used * 100 / total),
-+                _ => format!("{}/{total} free", s.inv_free),
++            let txt = if s.inv_free == 0 && !preview {
++                "FULL (0 free)".to_owned()
++            } else {
++                match c.mode {
++                    1 => format!("{}/{total} used", s.inv_used),
++                    2 => format!("{}% full", s.inv_used * 100 / total),
++                    _ => format!("{}/{total} free", s.inv_free),
++                }
 +            };
 +            vec![lbl("Inv", txt)]
 +        }
@@ -11723,257 +12811,1182 @@ index 00000000..effa9956
 +    }
 +}
 +
-+/// Renders all enabled Volt+ screen overlays and HUD widgets while playing.
-+pub fn draw_hud(ui: &mut Ui<'_>, state: &VoltModsState) {
-+    let s = &state.snap;
-+    if !s.in_world || !s.playing || s.hide_gui {
++/// Which real Minecraft `ItemStack` to draw inside a Volt+ HUD widget.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum HudItemKind {
++    /// Equipped armor slot index `0..4` (`boots..helmet`).
++    Armor(usize),
++    /// Currently selected hotbar item.
++    MainHand,
++    /// Off-hand item.
++    OffHand,
++    /// Static reference item id (e.g. `"minecraft:totem_of_undying"`).
++    Static(&'static str),
++}
++
++/// Deferred 16x16 GUI-space item model draw scheduled by [`draw_hud`].
++#[derive(Clone, Copy, Debug)]
++pub struct HudItemDraw {
++    pub kind: HudItemKind,
++    pub gx: f32,
++    pub gy: f32,
++}
++
++#[derive(Default)]
++struct HudLayoutCache {
++    rects: Vec<(usize, [f32; 4])>,
++    zoom_rect: Option<[f32; 4]>,
++    done_rect: Option<[f32; 4]>,
++    reset_rect: Option<[f32; 4]>,
++}
++
++static HUD_LAYOUT: OnceLock<Mutex<HudLayoutCache>> = OnceLock::new();
++
++fn hud_layout() -> &'static Mutex<HudLayoutCache> {
++    HUD_LAYOUT.get_or_init(|| Mutex::new(HudLayoutCache::default()))
++}
++
++fn durability_color(pct: u8) -> u32 {
++    if pct >= 60 {
++        rgba(82, 230, 138, 255)
++    } else if pct >= 30 {
++        rgba(250, 210, 68, 255)
++    } else if pct >= 15 {
++        rgba(252, 138, 54, 255)
++    } else {
++        rgba(248, 78, 78, 255)
++    }
++}
++
++fn ping_color(ms: i32) -> (u32, usize) {
++    if ms < 0 {
++        (rgba(170, 214, 255, 255), 5)
++    } else if ms < 60 {
++        (rgba(78, 232, 138, 255), 5)
++    } else if ms < 120 {
++        (rgba(166, 236, 92, 255), 4)
++    } else if ms < 200 {
++        (rgba(250, 204, 62, 255), 3)
++    } else if ms < 320 {
++        (rgba(252, 136, 60, 255), 2)
++    } else {
++        (rgba(248, 84, 84, 255), 1)
++    }
++}
++
++fn effect_accent_color(raw_id: &str) -> u32 {
++    let id = raw_id.strip_prefix("minecraft:").unwrap_or(raw_id);
++    match id {
++        "speed" | "dolphins_grace" => rgba(112, 198, 255, 255),
++        "slowness" | "mining_fatigue" | "weakness" => rgba(138, 152, 178, 255),
++        "haste" | "fire_resistance" | "absorption" | "hero_of_the_village" => rgba(252, 196, 68, 255),
++        "strength" | "instant_damage" | "bad_omen" => rgba(246, 92, 102, 255),
++        "regeneration" | "health_boost" | "instant_health" => rgba(248, 124, 188, 255),
++        "resistance" | "invisibility" | "slow_falling" => rgba(198, 210, 232, 255),
++        "jump_boost" | "luck" => rgba(92, 232, 128, 255),
++        "water_breathing" | "conduit_power" => rgba(72, 214, 218, 255),
++        "night_vision" | "glowing" => rgba(138, 136, 252, 255),
++        "poison" | "nausea" | "hunger" => rgba(114, 206, 78, 255),
++        "wither" | "blindness" | "darkness" => rgba(146, 92, 184, 255),
++        _ => rgba(168, 146, 252, 255),
++    }
++}
++
++fn draw_feathered_vignette(ui: &mut Ui<'_>, r: u8, g: u8, b: u8, strength: f32) {
++    let s = strength.clamp(0.0, 1.0);
++    if s <= 0.005 {
 +        return;
 +    }
-+    let (w, h) = (ui.w, ui.h);
++    let w = ui.w;
++    let h = ui.h;
++    let bands = 5usize;
++    let max_depth_x = (w * 0.14).clamp(24.0, 96.0);
++    let max_depth_y = (h * 0.16).clamp(22.0, 88.0);
++    for i in 0..bands {
++        let t0 = i as f32 / bands as f32;
++        let t1 = (i + 1) as f32 / bands as f32;
++        let falloff = (1.0 - t0).powi(2);
++        let a = (s * falloff * 140.0).round().clamp(0.0, 220.0) as u8;
++        if a == 0 {
++            continue;
++        }
++        let col = rgba(r, g, b, a);
++        let dx0 = max_depth_x * t0;
++        let dx = (max_depth_x * (t1 - t0)).max(1.0);
++        let dy0 = max_depth_y * t0;
++        let dy = (max_depth_y * (t1 - t0)).max(1.0);
++        ui.fill(dx0, dy0, (w - dx0 * 2.0).max(0.0), dy, col);
++        ui.fill(dx0, h - dy0 - dy, (w - dx0 * 2.0).max(0.0), dy, col);
++        ui.fill(dx0, dy0 + dy, dx, (h - (dy0 + dy) * 2.0).max(0.0), col);
++        ui.fill(w - dx0 - dx, dy0 + dy, dx, (h - (dy0 + dy) * 2.0).max(0.0), col);
++    }
++}
++
++fn draw_plate(ui: &mut Ui<'_>, cfg: &ModSettings, x: f32, y: f32, w: f32, h: f32, radius: f32) {
++    let bg_a = (cfg.bg_opacity * 218.0).round().clamp(0.0, 255.0) as u8;
++    if cfg.show_bg && bg_a > 2 {
++        ui.rounded(x, y, w, h, radius, rgba(10, 12, 17, bg_a));
++    }
++    if cfg.show_border {
++        let brd_a = (cfg.bg_opacity * 120.0 + 36.0).round().clamp(0.0, 210.0) as u8;
++        ui.border(x, y, w, h, radius, rgba(255, 255, 255, brd_a));
++    }
++}
++
++fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
++    (a as f32 + (b as f32 - a as f32) * t.clamp(0.0, 1.0))
++        .round()
++        .clamp(0.0, 255.0) as u8
++}
++
++/// Converts a dp rectangle top-left into a centered GUI-space top-left for a 16x16 item draw.
++fn item_gui_pos(ui: &Ui<'_>, slot_x_dp: f32, slot_y_dp: f32, slot_dp: f32) -> (f32, f32) {
++    let k = ui.density / ui.batch.scale.max(0.01);
++    let cx = (slot_x_dp + slot_dp * 0.5) * k;
++    let cy = (slot_y_dp + slot_dp * 0.5) * k;
++    (cx - 8.0, cy - 8.0)
++}
++
++/// Native dp footprint of a vanilla 16x16 GUI item icon.
++fn native_item_dp(ui: &Ui<'_>) -> f32 {
++    (16.0 * ui.batch.scale / ui.density.max(0.1)).clamp(12.0, 30.0)
++}
++
++fn draw_custom_crosshair(ui: &mut Ui<'_>, state: &VoltModsState, cfg: &ModSettings, t: f32) {
++    let cx = ui.w * 0.5;
++    let cy = ui.h * 0.5;
++    let sz = cfg.value.clamp(3.0, 14.0);
++    let th = 1.6_f32;
++    let on_target = state.snap.target_entity_id.is_some();
++    let col = if on_target {
++        rgba(255, 86, 86, 255)
++    } else {
++        resolve_color(cfg.color_idx, 1.0, t)
++    };
++    let out = rgba(0, 0, 0, 210);
++    let bar = |ui: &mut Ui<'_>, x: f32, y: f32, w: f32, h: f32| {
++        ui.fill(x - 0.8, y - 0.8, w + 1.6, h + 1.6, out);
++        ui.fill(x, y, w, h, col);
++    };
++    let gap = 2.0 + if cfg.mode == 5 { state.swing_pulse * 4.5 + if on_target { -0.6 } else { 0.0 } } else { 0.0 };
++    let gap = gap.max(1.2);
++    match cfg.mode {
++        1 => {
++            let d = (sz * 0.55).clamp(2.2, 7.0);
++            ui.rounded(cx - d * 0.5 - 0.9, cy - d * 0.5 - 0.9, d + 1.8, d + 1.8, d * 0.5 + 0.9, out);
++            ui.rounded(cx - d * 0.5, cy - d * 0.5, d, d, d * 0.5, col);
++        }
++        2 => {
++            // Diagonal X cross (sampled stepped squares for crisp 1px edges).
++            let steps = (sz.round() as i32).clamp(3, 12);
++            for i in 1..=steps {
++                let d = gap * 0.65 + i as f32 * 0.85;
++                for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
++                    ui.fill(cx + sx * d - 1.3, cy + sy * d - 1.3, 2.6, 2.6, out);
++                }
++            }
++            for i in 1..=steps {
++                let d = gap * 0.65 + i as f32 * 0.85;
++                for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
++                    ui.fill(cx + sx * d - 0.75, cy + sy * d - 0.75, 1.5, 1.5, col);
++                }
++            }
++        }
++        3 => {
++            // T-Shape (no top arm)
++            bar(ui, cx - gap - sz, cy - th * 0.5, sz, th);
++            bar(ui, cx + gap, cy - th * 0.5, sz, th);
++            bar(ui, cx - th * 0.5, cy + gap, th, sz);
++            bar(ui, cx - 0.8, cy - 0.8, 1.6, 1.6);
++        }
++        4 => {
++            // Crisp ring + center dot
++            let r = (sz + 1.5).clamp(4.0, 14.0);
++            ui.stroke_rounded(cx - r - 0.6, cy - r - 0.6, (r + 0.6) * 2.0, (r + 0.6) * 2.0, r + 0.6, 2.4, out);
++            ui.stroke_rounded(cx - r, cy - r, r * 2.0, r * 2.0, r, 1.2, col);
++            ui.rounded(cx - 1.2, cy - 1.2, 2.4, 2.4, 1.2, col);
++        }
++        _ => {
++            // 0: Plus, 5: Dynamic Plus
++            bar(ui, cx - gap - sz, cy - th * 0.5, sz, th);
++            bar(ui, cx + gap, cy - th * 0.5, sz, th);
++            bar(ui, cx - th * 0.5, cy - gap - sz, th, sz);
++            bar(ui, cx - th * 0.5, cy + gap, th, sz);
++            if cfg.mode == 5 {
++                bar(ui, cx - 0.75, cy - 0.75, 1.5, 1.5);
++            }
++        }
++    }
++}
++
++fn draw_compass_strip(
++    ui: &mut Ui<'_>,
++    cfg: &ModSettings,
++    yaw_deg: f32,
++    bx: f32,
++    by: f32,
++    bw: f32,
++    bh: f32,
++    col: u32,
++) {
++    draw_plate(ui, cfg, bx, by, bw, bh, 5.0);
++    // Minecraft yaw: 0=S, 90=W, 180=N, 270=E.
++    let yaw = yaw_deg.rem_euclid(360.0);
++    let px_per_deg = (bw / 160.0).max(0.55);
++    let mid_x = bx + bw * 0.5;
++    let sc = cfg.scale;
++    let labels: [(i32, &str, bool); 8] = [
++        (0, "S", false),
++        (45, "SW", false),
++        (90, "W", false),
++        (135, "NW", false),
++        (180, "N", true),
++        (225, "NE", false),
++        (270, "E", false),
++        (315, "SE", false),
++    ];
++    ui.clipped([bx + 3.0, by + 1.0, (bw - 6.0).max(1.0), (bh - 2.0).max(1.0)], |ui| {
++        let mut deg = 0i32;
++        while deg < 360 {
++            let mut diff = deg as f32 - yaw;
++            if diff > 180.0 {
++                diff -= 360.0;
++            } else if diff < -180.0 {
++                diff += 360.0;
++            }
++            let tx = mid_x + diff * px_per_deg;
++            if tx >= bx - 14.0 && tx <= bx + bw + 14.0 {
++                let edge_fade = (1.0 - (diff.abs() / 82.0).powi(2)).clamp(0.15, 1.0);
++                let is_major = deg % 45 == 0;
++                let tick_h = if is_major { 4.5 * sc } else { 2.8 * sc };
++                let ta = (edge_fade * if is_major { 210.0 } else { 115.0 }).round() as u8;
++                ui.fill(tx - 0.5, by + bh - tick_h - 1.5, 1.0, tick_h, rgba(226, 232, 244, ta));
++                if let Some((_, lbl, is_north)) = labels.iter().find(|(d, _, _)| *d == deg) {
++                    let is_card = lbl.len() == 1;
++                    let fsz = (if is_card { 8.6 } else { 6.6 }) * sc;
++                    let tw = ui.measure(Face::SemiBold, fsz, lbl);
++                    let tc = if *is_north {
++                        rgba(255, 96, 96, (edge_fade * 255.0).round() as u8)
++                    } else if is_card {
++                        rgba(246, 249, 255, (edge_fade * 255.0).round() as u8)
++                    } else {
++                        rgba(182, 192, 210, (edge_fade * 220.0).round() as u8)
++                    };
++                    ui.text(Face::SemiBold, fsz, tx - tw * 0.5, by + 3.0 * sc, tc, lbl);
++                }
++            }
++            deg += 15;
++        }
++    });
++    // Center caret + numeric degree chip.
++    ui.fill(mid_x - 0.8, by + 0.5, 1.6, 3.2 * sc, col);
++    let deg_txt = format!("{}°", yaw.round() as i32);
++    let dw = ui.measure(Face::Mono, 6.0 * sc, &deg_txt) + 6.0;
++    let dx = mid_x - dw * 0.5;
++    let dy = by + bh - 1.0;
++    ui.rounded(dx, dy, dw, 9.0 * sc, 2.5, rgba(10, 12, 17, 225));
++    ui.centered_fit(Face::Mono, 5.8 * sc, [dx, dy, dw, 9.0 * sc], col, &deg_txt);
++}
++
++fn draw_keystrokes(
++    ui: &mut Ui<'_>,
++    state: &VoltModsState,
++    cfg: &ModSettings,
++    bx: f32,
++    by: f32,
++    col: u32,
++) {
++    let ks = cfg.value.clamp(16.0, 32.0) * cfg.scale;
++    let gap = (2.2 * cfg.scale).max(1.5);
++    let total_w = ks * 3.0 + gap * 2.0;
++    let base_a = (cfg.bg_opacity * 220.0).round().clamp(28.0, 240.0) as u8;
++    let tile = |ui: &mut Ui<'_>, r: [f32; 4], label: &str, sub: Option<&str>, glow: f32| {
++        let g = glow.clamp(0.0, 1.0);
++        let fill_c = rgba(
++            lerp_u8(12, 232, g),
++            lerp_u8(14, 238, g),
++            lerp_u8(20, 248, g),
++            lerp_u8(base_a, 240, g),
++        );
++        ui.rounded(r[0], r[1], r[2], r[3], 3.5 * cfg.scale, fill_c);
++        if cfg.show_border {
++            let bc = if g > 0.35 { rgba(255, 255, 255, 220) } else { rgba(255, 255, 255, 72) };
++            ui.border(r[0], r[1], r[2], r[3], 3.5 * cfg.scale, bc);
++        }
++        let tc = if g > 0.48 { rgba(12, 14, 18, 255) } else { col };
++        if let Some(sub_txt) = sub {
++            ui.centered_fit(
++                Face::SemiBold,
++                (ks * 0.32).clamp(5.8, 10.5),
++                [r[0], r[1] + 1.0, r[2], r[3] * 0.56],
++                tc,
++                label,
++            );
++            ui.centered_fit(
++                Face::Mono,
++                (ks * 0.24).clamp(5.0, 8.2),
++                [r[0], r[1] + r[3] * 0.50, r[2], r[3] * 0.46],
++                tc,
++                sub_txt,
++            );
++        } else {
++            ui.centered_fit(Face::SemiBold, (ks * 0.40).clamp(6.8, 13.0), r, tc, label);
++        }
++    };
++    let gl = state.key_glow;
++    tile(ui, [bx + ks + gap, by, ks, ks], "W", None, gl[0]);
++    tile(ui, [bx, by + ks + gap, ks, ks], "A", None, gl[1]);
++    tile(ui, [bx + ks + gap, by + ks + gap, ks, ks], "S", None, gl[2]);
++    tile(ui, [bx + (ks + gap) * 2.0, by + ks + gap, ks, ks], "D", None, gl[3]);
++    let mut ry = by + (ks + gap) * 2.0;
++    if cfg.mode >= 1 {
++        let mw = (total_w - gap) * 0.5;
++        let mh = ks * 0.78;
++        let lc = format!("{} CPS", state.lmb_cps());
++        let rc = format!("{} CPS", state.rmb_cps());
++        tile(ui, [bx, ry, mw, mh], "LMB", Some(&lc), gl[4]);
++        tile(ui, [bx + mw + gap, ry, mw, mh], "RMB", Some(&rc), gl[5]);
++        ry += mh + gap;
++    }
++    if cfg.mode >= 2 {
++        let sh = ks * 0.58;
++        let sr = [bx, ry, total_w, sh];
++        tile(ui, sr, "", None, gl[6]);
++        let bar_w = total_w * 0.42;
++        let bc = if gl[6] > 0.48 { rgba(12, 14, 18, 255) } else { col };
++        ui.rounded(bx + (total_w - bar_w) * 0.5, ry + sh * 0.5 - 0.9, bar_w, 1.8, 0.9, bc);
++        ry += sh + gap;
++        tile(ui, [bx, ry, total_w, sh], "SHIFT", None, gl[7]);
++    }
++}
++
++/// Renders all enabled Volt+ screen overlays and HUD widgets while playing (or editing layout).
++/// Returns any real Minecraft item models to draw over the HUD plates using `ClientGame::draw_item_model`.
++pub fn draw_hud(ui: &mut Ui<'_>, state: &VoltModsState) -> Vec<HudItemDraw> {
++    let mut items = Vec::new();
++    let s = &state.snap;
++    let editing = state.hud_editor;
++    if !s.in_world || s.hide_gui || (!s.playing && !editing) {
++        if let Ok(mut cache) = hud_layout().lock() {
++            cache.rects.clear();
++            cache.zoom_rect = None;
++            cache.done_rect = None;
++            cache.reset_rect = None;
++        }
++        return items;
++    }
 +    let t = state.elapsed_secs();
++    let preview = editing;
 +
-+    // 1. Screen-space visual/combat overlays (drawn beneath HUD pills)
-+    let cf = state.get(ModId::ColorFilter);
-+    if cf.enabled {
-+        let a = ((cf.value / 100.0).clamp(0.01, 0.28) * 255.0) as u8;
-+        let col = match cf.mode {
-+            1 => rgba(70, 150, 255, a),
-+            2 => rgba(255, 110, 190, a),
-+            3 => rgba(164, 118, 62, a),
-+            _ => rgba(255, 176, 86, a),
-+        };
-+        ui.fill(0.0, 0.0, w, h, col);
-+    }
-+
-+    let lhp = state.get(ModId::LowHealthPulse);
-+    if lhp.enabled && s.health > 0.0 && s.health <= lhp.value {
-+        let pulse = 0.45 + 0.55 * (t * 6.0).sin().abs();
-+        let sev = ((lhp.value - s.health) / lhp.value.max(1.0)).clamp(0.25, 1.0);
-+        let a = (pulse * sev * 0.48 * 255.0) as u8;
-+        let edge = (w.min(h) * 0.08).max(16.0);
-+        let col = resolve_color(lhp.color_idx, a as f32 / 255.0, t);
-+        ui.fill(0.0, 0.0, w, edge, col);
-+        ui.fill(0.0, h - edge, w, edge, col);
-+        ui.fill(0.0, edge, edge, (h - edge * 2.0).max(0.0), col);
-+        ui.fill(w - edge, edge, edge, (h - edge * 2.0).max(0.0), col);
-+    }
-+
-+    let hf = state.get(ModId::HitFlash);
-+    if hf.enabled {
-+        let dmg_a = if hf.mode != 1 { state.flash_damage } else { 0.0 };
-+        let crit_a = if hf.mode >= 1 { state.flash_crit } else { 0.0 };
-+        let str_k = (hf.value / 100.0).clamp(0.1, 0.9);
-+        let edge = (w.min(h) * 0.05).max(10.0);
-+        if dmg_a > 0.02 {
-+            let col = resolve_color(hf.color_idx, dmg_a * str_k, t);
-+            ui.fill(0.0, 0.0, w, edge, col);
-+            ui.fill(0.0, h - edge, w, edge, col);
-+            ui.fill(0.0, edge, edge, (h - edge * 2.0).max(0.0), col);
-+            ui.fill(w - edge, edge, edge, (h - edge * 2.0).max(0.0), col);
++    // 1. Full-screen visual / combat overlays (skip distracting flashes inside HUD editor).
++    if !editing {
++        let cf = state.get(ModId::ColorFilter);
++        if cf.enabled {
++            let a = (cf.value.clamp(2.0, 26.0) / 100.0 * 255.0).round() as u8;
++            let tint = match cf.mode {
++                1 => rgba(70, 140, 245, a),
++                2 => rgba(255, 160, 220, a),
++                3 => rgba(168, 124, 72, a),
++                _ => rgba(255, 178, 86, a),
++            };
++            ui.fill(0.0, 0.0, ui.w, ui.h, tint);
 +        }
-+        if crit_a > 0.02 {
-+            let col = rgba(255, 224, 96, (crit_a * str_k * 200.0) as u8);
-+            ui.fill(0.0, 0.0, w, edge * 0.65, col);
-+            ui.fill(0.0, h - edge * 0.65, w, edge * 0.65, col);
++
++        let lh = state.get(ModId::LowHealthPulse);
++        if lh.enabled && s.health > 0.0 && s.health <= lh.value {
++            let pulse = 0.48 + 0.52 * (t * 6.2).sin().abs();
++            let sev = (1.0 - (s.health / lh.value.max(1.0))).clamp(0.25, 1.0);
++            draw_feathered_vignette(ui, 228, 22, 34, pulse * sev);
 +        }
-+    }
 +
-+    let cb = state.get(ModId::CinematicBars);
-+    if cb.enabled {
-+        let bh = h * (cb.value / 100.0).clamp(0.04, 0.22);
-+        ui.fill(0.0, 0.0, w, bh, rgba(0, 0, 0, 255));
-+        ui.fill(0.0, h - bh, w, bh, rgba(0, 0, 0, 255));
-+    }
-+
-+    let xh = state.get(ModId::CustomCrosshair);
-+    if xh.enabled {
-+        let cx = w * 0.5;
-+        let cy = h * 0.5;
-+        let sz = xh.value.clamp(3.0, 14.0);
-+        let th = 1.6;
-+        let gap = 2.0;
-+        let col = resolve_color(xh.color_idx, 1.0, t);
-+        let out = rgba(0, 0, 0, 180);
-+        let draw_bar = |ui: &mut Ui<'_>, x: f32, y: f32, bw: f32, bh: f32| {
-+            ui.fill(x - 0.7, y - 0.7, bw + 1.4, bh + 1.4, out);
-+            ui.fill(x, y, bw, bh, col);
-+        };
-+        match xh.mode {
-+            1 => draw_bar(ui, cx - sz * 0.35, cy - sz * 0.35, sz * 0.7, sz * 0.7),
-+            2 => {
-+                // Box/diamond-ish corner cross
-+                draw_bar(ui, cx - sz, cy - th * 0.5, sz * 2.0, th);
-+                draw_bar(ui, cx - th * 0.5, cy - sz, th, sz * 2.0);
++        let hf = state.get(ModId::HitFlash);
++        if hf.enabled {
++            let str_f = (hf.value / 100.0).clamp(0.15, 0.95);
++            if (hf.mode == 0 || hf.mode == 2) && state.flash_damage > 0.01 {
++                draw_feathered_vignette(ui, 240, 34, 42, state.flash_damage * str_f);
 +            }
-+            3 => {
-+                // T-shape (no top tick)
-+                draw_bar(ui, cx - gap - sz, cy - th * 0.5, sz, th);
-+                draw_bar(ui, cx + gap, cy - th * 0.5, sz, th);
-+                draw_bar(ui, cx - th * 0.5, cy + gap, th, sz);
-+                draw_bar(ui, cx - th * 0.5, cy - th * 0.5, th, th);
-+            }
-+            _ => {
-+                draw_bar(ui, cx - gap - sz, cy - th * 0.5, sz, th);
-+                draw_bar(ui, cx + gap, cy - th * 0.5, sz, th);
-+                draw_bar(ui, cx - th * 0.5, cy - gap - sz, th, sz);
-+                draw_bar(ui, cx - th * 0.5, cy + gap, th, sz);
-+                draw_bar(ui, cx - th * 0.5, cy - th * 0.5, th, th);
++            if (hf.mode == 1 || hf.mode == 2) && state.flash_crit > 0.01 {
++                draw_feathered_vignette(ui, 255, 224, 96, state.flash_crit * str_f * 0.82);
 +            }
 +        }
++
++        let cb = state.get(ModId::CinematicBars);
++        if cb.enabled {
++            let bh = (ui.h * (cb.value.clamp(4.0, 18.0) / 100.0)).round();
++            ui.fill(0.0, 0.0, ui.w, bh, rgba(0, 0, 0, 255));
++            ui.fill(0.0, ui.h - bh, ui.w, bh, rgba(0, 0, 0, 255));
++        }
++
++        let xh = state.get(ModId::CustomCrosshair);
++        if xh.enabled {
++            draw_custom_crosshair(ui, state, xh, t);
++        }
++    } else {
++        // Subtle scrim + alignment guide crosshairs for HUD Editor.
++        ui.fill(0.0, 0.0, ui.w, ui.h, rgba(6, 10, 18, 92));
++        let mut snap_x = false;
++        let mut snap_y = false;
++        if let Some((_, drag_idx, _, _)) = state.dragging_mod
++            && let Ok(prev) = hud_layout().try_lock()
++            && let Some((_, r)) = prev.rects.iter().find(|(i, _)| *i == drag_idx)
++        {
++            snap_x = ((r[0] + r[2] * 0.5) - ui.w * 0.5).abs() <= 4.5;
++            snap_y = ((r[1] + r[3] * 0.5) - ui.h * 0.5).abs() <= 4.5;
++        }
++        let gx_c = if snap_x { rgba(92, 214, 255, 210) } else { rgba(255, 255, 255, 36) };
++        let gy_c = if snap_y { rgba(92, 214, 255, 210) } else { rgba(255, 255, 255, 36) };
++        ui.fill(ui.w * 0.5 - 0.5, 0.0, 1.0, ui.h, gx_c);
++        ui.fill(0.0, ui.h * 0.5 - 0.5, ui.w, 1.0, gy_c);
 +    }
 +
-+    // 2. Stacked anchor HUD widgets (auto-stack cleanly so enabled mods never overlap)
-+    let mut stack_y = [0.0f32; 7];
-+    let margin = 8.0;
-+    let gap = 4.0;
-+    let place = |anchor: HudAnchor, bw: f32, bh: f32, ox: f32, oy: f32, stacks: &mut [f32; 7]| -> (f32, f32) {
-+        let ai = anchor.index();
-+        let sy = stacks[ai];
-+        stacks[ai] += bh + gap;
-+        let x = match anchor {
-+            HudAnchor::TopLeft | HudAnchor::MidLeft | HudAnchor::BottomLeft => margin + ox,
-+            HudAnchor::TopCenter => (w - bw) * 0.5 + ox,
-+            HudAnchor::TopRight | HudAnchor::MidRight | HudAnchor::BottomRight => w - margin - bw + ox,
++    // 2. Stack HUD widgets by anchor bucket.
++    let mut stack_y = [0.0_f32; 7];
++    let margin = 10.0_f32;
++    let gap_y = 4.0_f32;
++    let top_inset = 38.0_f32;
++    let bot_inset = 58.0_f32;
++    let ui_w = ui.w;
++    let ui_h = ui.h;
++    let place = |anc: HudAnchor, w: f32, h: f32, ox: f32, oy: f32, sy: &mut [f32; 7]| -> (f32, f32) {
++        let ai = anc.index();
++        let cur = sy[ai];
++        sy[ai] += h + gap_y;
++        let (bx, by) = match anc {
++            HudAnchor::TopLeft => (margin, top_inset + cur),
++            HudAnchor::TopCenter => ((ui_w - w) * 0.5, margin + cur),
++            HudAnchor::TopRight => (ui_w - margin - w, top_inset + cur),
++            HudAnchor::MidLeft => (margin, ui_h * 0.42 + cur),
++            HudAnchor::MidRight => (ui_w - margin - w, ui_h * 0.42 + cur),
++            HudAnchor::BottomLeft => (margin, ui_h - bot_inset - h - cur),
++            HudAnchor::BottomRight => (ui_w - margin - w, ui_h - bot_inset - h - cur),
 +        };
-+        let y = match anchor {
-+            HudAnchor::TopLeft | HudAnchor::TopCenter | HudAnchor::TopRight => 34.0 + sy + oy,
-+            HudAnchor::MidLeft | HudAnchor::MidRight => h * 0.42 + sy + oy,
-+            HudAnchor::BottomLeft | HudAnchor::BottomRight => h - 48.0 - sy - bh + oy,
-+        };
-+        (x.clamp(2.0, (w - bw - 2.0).max(2.0)), y.clamp(2.0, (h - bh - 2.0).max(2.0)))
++        (
++            (bx + ox).clamp(2.0, (ui_w - w - 2.0).max(2.0)),
++            (by + oy).clamp(2.0, (ui_h - h - 2.0).max(2.0)),
++        )
 +    };
 +
-+    for idx in 0..MOD_COUNT {
++    let mut rects: Vec<(usize, [f32; 4])> = Vec::new();
++    let item_dp = native_item_dp(ui);
++    let gui_k = ui.density / ui.batch.scale.max(0.01);
++
++    for (idx, meta) in MOD_CATALOG.iter().enumerate() {
++        if !meta.has_hud {
++            continue;
++        }
 +        let cfg = &state.settings[idx];
-+        if !cfg.enabled || !MOD_CATALOG[idx].has_hud {
++        if !cfg.enabled {
 +            continue;
 +        }
 +        let col = resolve_color(cfg.color_idx, 1.0, t);
-+        let bg = rgba(8, 10, 14, (cfg.bg_opacity * 255.0).round() as u8);
-+        let brd = rgba(255, 255, 255, (cfg.bg_opacity * 70.0).round() as u8);
++        let sc = cfg.scale;
++        let pad_x = if cfg.compact { 5.0 } else { 7.5 } * sc;
++        let pad_y = if cfg.compact { 3.0 } else { 4.5 } * sc;
++        let fsz = 8.4 * sc;
 +
-+        // Special rich widgets: Keystrokes (12), Compass Strip (3), FrameTime Graph (1)
-+        if idx == ModId::Keystrokes.index() {
-+            let ks = cfg.value.clamp(16.0, 32.0) * cfg.scale;
-+            let kg = 2.0 * cfg.scale;
-+            let rows = if cfg.mode == 0 { 2.0 } else if cfg.mode == 1 { 3.0 } else { 4.0 };
-+            let bw = ks * 3.0 + kg * 2.0;
-+            let bh = ks * 2.0 + kg + (rows - 2.0) * (ks * 0.72 + kg);
++        // Custom rich widgets first:
++        if idx == ModId::Direction.index() && cfg.mode == 0 {
++            let bw = cfg.value.clamp(90.0, 200.0) * sc;
++            let bh = 22.0 * sc;
 +            let (bx, by) = place(cfg.anchor, bw, bh, cfg.offset_x, cfg.offset_y, &mut stack_y);
-+            let draw_key = |ui: &mut Ui<'_>, x: f32, y: f32, kw: f32, kh: f32, down: bool, lbl: &str| {
-+                let kbg = if down { col } else { bg };
-+                let kfg = if down { rgba(10, 12, 16, 255) } else { col };
-+                ui.rounded(x, y, kw, kh, 3.0, kbg);
-+                if cfg.show_border {
-+                    ui.border(x, y, kw, kh, 3.0, if down { col } else { brd });
-+                }
-+                ui.centered_fit(Face::SemiBold, (8.0 * cfg.scale).clamp(6.0, 13.0), [x, y, kw, kh], kfg, lbl);
-+            };
-+            draw_key(ui, bx + ks + kg, by, ks, ks, s.key_w, "W");
-+            draw_key(ui, bx, by + ks + kg, ks, ks, s.key_a, "A");
-+            draw_key(ui, bx + ks + kg, by + ks + kg, ks, ks, s.key_s, "S");
-+            draw_key(ui, bx + (ks + kg) * 2.0, by + ks + kg, ks, ks, s.key_d, "D");
++            draw_compass_strip(ui, cfg, s.yaw, bx, by, bw, bh, col);
++            rects.push((idx, [bx, by, bw, bh + 8.0 * sc]));
++            continue;
++        }
++
++        if idx == ModId::Keystrokes.index() {
++            let ks = cfg.value.clamp(16.0, 32.0) * sc;
++            let gap = (2.2 * sc).max(1.5);
++            let bw = ks * 3.0 + gap * 2.0;
++            let mut bh = ks * 2.0 + gap;
 +            if cfg.mode >= 1 {
-+                let my = by + (ks + kg) * 2.0;
-+                let mw = (bw - kg) * 0.5;
-+                let mh = ks * 0.72;
-+                let ll = format!("LMB {}", state.lmb_cps());
-+                let rl = format!("RMB {}", state.rmb_cps());
-+                draw_key(ui, bx, my, mw, mh, s.key_lmb, &ll);
-+                draw_key(ui, bx + mw + kg, my, mw, mh, s.key_rmb, &rl);
-+                if cfg.mode >= 2 {
-+                    let sy2 = my + mh + kg;
-+                    draw_key(ui, bx, sy2, bw * 0.62 - kg * 0.5, mh, s.key_space, "SPACE");
-+                    draw_key(ui, bx + bw * 0.62 + kg * 0.5, sy2, bw * 0.38 - kg * 0.5, mh, s.key_shift, "SHF");
++                bh += gap + ks * 0.78;
++            }
++            if cfg.mode >= 2 {
++                bh += gap + ks * 0.58 + gap + ks * 0.58;
++            }
++            let (bx, by) = place(cfg.anchor, bw, bh, cfg.offset_x, cfg.offset_y, &mut stack_y);
++            draw_keystrokes(ui, state, cfg, bx, by, col);
++            rects.push((idx, [bx, by, bw, bh]));
++            continue;
++        }
++
++        if idx == ModId::ArmorHud.index() && cfg.mode != 3 {
++            // Build rows: (item_kind, pct, label)
++            let mut rows: Vec<(HudItemKind, u8, String)> = Vec::new();
++            for &(slot_i, pct, rem, max_d) in &s.armor_slots {
++                let txt = if max_d <= 0 {
++                    String::new()
++                } else if cfg.mode == 1 {
++                    format!("{rem}/{max_d}")
++                } else {
++                    format!("{pct}%")
++                };
++                rows.push((HudItemKind::Armor(slot_i), pct, txt));
++            }
++            if rows.is_empty() && preview {
++                rows = vec![
++                    (HudItemKind::Static("minecraft:diamond_helmet"), 96, "96%".into()),
++                    (HudItemKind::Static("minecraft:diamond_chestplate"), 84, "84%".into()),
++                    (HudItemKind::Static("minecraft:diamond_leggings"), 62, "62%".into()),
++                    (HudItemKind::Static("minecraft:diamond_boots"), 28, "28%".into()),
++                ];
++            }
++            if rows.is_empty() {
++                continue;
++            }
++            let slot = item_dp.max(15.0 * sc);
++            if cfg.mode == 2 {
++                // Horizontal (uku's Armor HUD / Inventory HUD+ style)
++                let cell_w = (slot + 6.0).max(24.0 * sc);
++                let bw = pad_x * 2.0 + cell_w * rows.len() as f32;
++                let bh = pad_y * 2.0 + slot + 10.5 * sc;
++                let (bx, by) = place(cfg.anchor, bw, bh, cfg.offset_x, cfg.offset_y, &mut stack_y);
++                draw_plate(ui, cfg, bx, by, bw, bh, 4.5);
++                for (ri, (kind, pct, txt)) in rows.iter().enumerate() {
++                    let cx = bx + pad_x + ri as f32 * cell_w;
++                    let (gx, gy) = item_gui_pos(ui, cx + (cell_w - slot) * 0.5, by + pad_y, slot);
++                    items.push(HudItemDraw { kind: *kind, gx, gy });
++                    let dc = durability_color(*pct);
++                    if !txt.is_empty() {
++                        ui.centered_fit(
++                            Face::SemiBold,
++                            6.6 * sc,
++                            [cx, by + pad_y + slot + 0.5, cell_w, 9.5 * sc],
++                            dc,
++                            txt,
++                        );
++                    }
 +                }
++                rects.push((idx, [bx, by, bw, bh]));
++            } else {
++                // Vertical icon + durability text + micro bar
++                let row_h = (slot + 2.5).max(16.0 * sc);
++                let max_tw = rows
++                    .iter()
++                    .map(|(_, _, t)| ui.measure(Face::SemiBold, 7.6 * sc, t))
++                    .fold(18.0_f32, f32::max);
++                let bw = pad_x * 2.0 + slot + 5.0 + max_tw;
++                let bh = pad_y * 2.0 + row_h * rows.len() as f32;
++                let (bx, by) = place(cfg.anchor, bw, bh, cfg.offset_x, cfg.offset_y, &mut stack_y);
++                draw_plate(ui, cfg, bx, by, bw, bh, 4.5);
++                for (ri, (kind, pct, txt)) in rows.iter().enumerate() {
++                    let ry = by + pad_y + ri as f32 * row_h;
++                    let (gx, gy) = item_gui_pos(ui, bx + pad_x, ry + (row_h - slot) * 0.5, slot);
++                    items.push(HudItemDraw { kind: *kind, gx, gy });
++                    if !txt.is_empty() {
++                        let dc = durability_color(*pct);
++                        let tx = bx + pad_x + slot + 4.5;
++                        ui.text(Face::SemiBold, 7.6 * sc, tx, ry + 1.5, dc, txt);
++                        let bar_w = max_tw.max(16.0);
++                        let bar_y = ry + row_h - 4.0;
++                        ui.rounded(tx, bar_y, bar_w, 2.2, 1.1, rgba(255, 255, 255, 34));
++                        ui.rounded(tx, bar_y, (bar_w * (*pct as f32 / 100.0)).max(1.5), 2.2, 1.1, dc);
++                    }
++                }
++                rects.push((idx, [bx, by, bw, bh]));
 +            }
 +            continue;
 +        }
 +
-+        let lines = widget_lines(state, idx, false);
++        if idx == ModId::HeldItem.index() {
++            let mut rows: Vec<(HudItemKind, String, Option<u8>)> = Vec::new();
++            let push_hand = |rows: &mut Vec<(HudItemKind, String, Option<u8>)>,
++                             kind: HudItemKind,
++                             h: &(String, u32, Option<(i32, i32)>)| {
++                let cnt = if h.1 > 1 { format!(" x{}", h.1) } else { String::new() };
++                let (dur_s, pct) = match h.2 {
++                    Some((rem, max_d)) if max_d > 0 => {
++                        let p = ((rem.max(0) as f32 / max_d as f32) * 100.0).round() as u8;
++                        let s = if cfg.mode >= 1 { format!(" {rem}/{max_d}") } else { String::new() };
++                        (s, Some(p))
++                    }
++                    _ => (String::new(), None),
++                };
++                rows.push((kind, format!("{}{cnt}{dur_s}", h.0), pct));
++            };
++            if let Some(mh) = &s.main_hand {
++                push_hand(&mut rows, HudItemKind::MainHand, mh);
++            }
++            if cfg.mode == 2
++                && let Some(oh) = &s.off_hand
++            {
++                push_hand(&mut rows, HudItemKind::OffHand, oh);
++            }
++            if rows.is_empty() && preview {
++                rows.push((
++                    HudItemKind::Static("minecraft:diamond_sword"),
++                    "Diamond Sword 1561/1561".into(),
++                    Some(100),
++                ));
++            }
++            if rows.is_empty() {
++                continue;
++            }
++            let slot = item_dp.max(15.0 * sc);
++            let row_h = (slot + 3.0).max(17.0 * sc);
++            let max_tw = rows
++                .iter()
++                .map(|(_, t, _)| ui.measure(Face::SemiBold, 7.6 * sc, t))
++                .fold(20.0_f32, f32::max);
++            let bw = pad_x * 2.0 + slot + 5.0 + max_tw;
++            let bh = pad_y * 2.0 + row_h * rows.len() as f32;
++            let (bx, by) = place(cfg.anchor, bw, bh, cfg.offset_x, cfg.offset_y, &mut stack_y);
++            draw_plate(ui, cfg, bx, by, bw, bh, 4.5);
++            for (ri, (kind, txt, pct)) in rows.iter().enumerate() {
++                let ry = by + pad_y + ri as f32 * row_h;
++                let (gx, gy) = item_gui_pos(ui, bx + pad_x, ry + (row_h - slot) * 0.5, slot);
++                items.push(HudItemDraw { kind: *kind, gx, gy });
++                let tx = bx + pad_x + slot + 4.5;
++                ui.text(Face::SemiBold, 7.6 * sc, tx, ry + if pct.is_some() { 1.5 } else { (row_h - 9.0) * 0.5 }, col, txt);
++                if let Some(p) = pct {
++                    let dc = durability_color(*p);
++                    let bar_y = ry + row_h - 4.0;
++                    ui.rounded(tx, bar_y, max_tw, 2.2, 1.1, rgba(255, 255, 255, 34));
++                    ui.rounded(tx, bar_y, (max_tw * (*p as f32 / 100.0)).max(1.5), 2.2, 1.1, dc);
++                }
++            }
++            rects.push((idx, [bx, by, bw, bh]));
++            continue;
++        }
++
++        if idx == ModId::PotionHud.index() {
++            let mut rows: Vec<(String, String, i32, i32)> = s
++                .potions
++                .iter()
++                .take(6)
++                .enumerate()
++                .map(|(i, (name, amp, ticks))| {
++                    let raw = s.potion_ids.get(i).cloned().unwrap_or_default();
++                    (raw, name.clone(), *amp, *ticks)
++                })
++                .collect();
++            if rows.is_empty() && preview {
++                rows = vec![
++                    ("speed".into(), "Speed".into(), 1, 3300),
++                    ("fire_resistance".into(), "Fire Resistance".into(), 0, 5200),
++                ];
++            }
++            if rows.is_empty() {
++                continue;
++            }
++            let icon_s = 13.0 * sc;
++            let row_h = (icon_s + if cfg.mode == 0 { 5.0 } else { 2.5 } * sc).max(16.0);
++            let formatted: Vec<(String, String, f32, u32)> = rows
++                .iter()
++                .map(|(raw, name, amp, ticks)| {
++                    let dur_s = if *ticks < 0 {
++                        "∞".to_owned()
++                    } else {
++                        let secs = (*ticks / 20).max(0);
++                        format!("{}:{:02}", secs / 60, secs % 60)
++                    };
++                    let label = if cfg.mode == 2 {
++                        dur_s
++                    } else {
++                        format!("{name} {}  {dur_s}", roman(*amp))
++                    };
++                    let frac = if *ticks < 0 {
++                        1.0
++                    } else {
++                        (*ticks as f32 / 3600.0).clamp(0.03, 1.0)
++                    };
++                    let mut ac = effect_accent_color(raw);
++                    if *ticks > 0 && *ticks < 100 && (t * 8.0).sin() > 0.0 {
++                        ac = rgba(248, 86, 86, 255);
++                    }
++                    (raw.clone(), label, frac, ac)
++                })
++                .collect();
++            let max_tw = formatted
++                .iter()
++                .map(|(_, l, _, _)| ui.measure(Face::SemiBold, 7.6 * sc, l))
++                .fold(28.0_f32, f32::max);
++            let bw = pad_x * 2.0 + icon_s + 5.0 + max_tw;
++            let bh = pad_y * 2.0 + row_h * formatted.len() as f32;
++            let (bx, by) = place(cfg.anchor, bw, bh, cfg.offset_x, cfg.offset_y, &mut stack_y);
++            draw_plate(ui, cfg, bx, by, bw, bh, 4.5);
++            for (ri, (raw, label, frac, ac)) in formatted.iter().enumerate() {
++                let ry = by + pad_y + ri as f32 * row_h;
++                let ix = bx + pad_x;
++                let iy = ry + (row_h - icon_s) * 0.5;
++                let sprite_id = raw.strip_prefix("minecraft:").unwrap_or(raw);
++                let sprite_name = format!("mob_effect/{sprite_id}");
++                let atlas = ui.atlas;
++                if atlas.gui_draw_rect(&sprite_name).is_some() {
++                    ui.batch.sprite_scaled(
++                        atlas,
++                        &sprite_name,
++                        ix * gui_k,
++                        iy * gui_k,
++                        icon_s * gui_k,
++                        icon_s * gui_k,
++                        rgba(255, 255, 255, 255),
++                    );
++                } else {
++                    ui.rounded(ix, iy, icon_s, icon_s, icon_s * 0.5, *ac);
++                }
++                let tx = ix + icon_s + 4.5;
++                ui.text(Face::SemiBold, 7.6 * sc, tx, ry + 1.5, col, label);
++                if cfg.mode == 0 {
++                    // Status Effect Bars-style duration meter.
++                    let bar_y = ry + row_h - 3.6;
++                    ui.rounded(tx, bar_y, max_tw, 2.2, 1.1, rgba(255, 255, 255, 32));
++                    ui.rounded(tx, bar_y, (max_tw * *frac).max(2.0), 2.2, 1.1, *ac);
++                }
++            }
++            rects.push((idx, [bx, by, bw, bh]));
++            continue;
++        }
++
++        if idx == ModId::PvpSupplies.index() {
++            let arr = if preview && s.arrows == 0 { 64 } else { s.arrows };
++            let gap_c = if preview && s.gapples == 0 { 12 } else { s.gapples };
++            let tot = if preview && s.totems == 0 { 2 } else { s.totems };
++            let prl = if preview && s.pearls == 0 { 16 } else { s.pearls };
++            let blk = if preview && s.blocks == 0 { 128 } else { s.blocks };
++            let entries: Vec<(&'static str, u32, bool)> = match cfg.mode {
++                1 => vec![("minecraft:arrow", arr, false)],
++                2 => vec![
++                    ("minecraft:totem_of_undying", tot, true),
++                    ("minecraft:golden_apple", gap_c, false),
++                    ("minecraft:ender_pearl", prl, false),
++                ],
++                _ => vec![
++                    ("minecraft:totem_of_undying", tot, true),
++                    ("minecraft:golden_apple", gap_c, false),
++                    ("minecraft:arrow", arr, false),
++                    ("minecraft:ender_pearl", prl, false),
++                    ("minecraft:cobblestone", blk, false),
++                ],
++            };
++            let slot = item_dp.max(14.0 * sc);
++            let cell_w = (slot + 5.0).max(22.0 * sc);
++            let bw = pad_x * 2.0 + cell_w * entries.len() as f32;
++            let bh = pad_y * 2.0 + slot + 9.5 * sc;
++            let (bx, by) = place(cfg.anchor, bw, bh, cfg.offset_x, cfg.offset_y, &mut stack_y);
++            draw_plate(ui, cfg, bx, by, bw, bh, 4.5);
++            for (ei, &(item_id, count, is_totem)) in entries.iter().enumerate() {
++                let cx = bx + pad_x + ei as f32 * cell_w;
++                let (gx, gy) = item_gui_pos(ui, cx + (cell_w - slot) * 0.5, by + pad_y, slot);
++                items.push(HudItemDraw { kind: HudItemKind::Static(item_id), gx, gy });
++                let tc = if is_totem {
++                    if count == 0 {
++                        rgba(248, 86, 86, 230)
++                    } else if count == 1 {
++                        rgba(250, 204, 62, 255)
++                    } else {
++                        rgba(82, 232, 142, 255)
++                    }
++                } else if count == 0 {
++                    rgba(148, 154, 166, 180)
++                } else {
++                    col
++                };
++                let ctxt = count.to_string();
++                ui.centered_fit(
++                    Face::SemiBold,
++                    6.8 * sc,
++                    [cx, by + pad_y + slot, cell_w, 9.0 * sc],
++                    tc,
++                    &ctxt,
++                );
++            }
++            rects.push((idx, [bx, by, bw, bh]));
++            continue;
++        }
++
++        if idx == ModId::ServerPing.index() {
++            let lines = widget_lines(state, idx, preview);
++            if lines.is_empty() {
++                continue;
++            }
++            let text = &lines[0];
++            let (pcol, bars) = if s.server_addr.is_some() {
++                ping_color(s.ping_ms)
++            } else {
++                (col, 5)
++            };
++            let bars_w = 13.0 * sc;
++            let tw = ui.measure(Face::SemiBold, fsz, text);
++            let line_h = 10.5 * sc;
++            let bw = pad_x * 2.0 + bars_w + 4.5 + tw;
++            let bh = pad_y * 2.0 + line_h;
++            let (bx, by) = place(cfg.anchor, bw, bh, cfg.offset_x, cfg.offset_y, &mut stack_y);
++            draw_plate(ui, cfg, bx, by, bw, bh, 4.0);
++            for bi in 0..5usize {
++                let bh2 = (2.2 + bi as f32 * 1.45) * sc;
++                let rx = bx + pad_x + bi as f32 * (2.6 * sc);
++                let ry = by + pad_y + line_h - bh2 - 1.0;
++                let bc = if bi < bars { pcol } else { rgba(255, 255, 255, 42) };
++                ui.rounded(rx, ry, (1.8 * sc).max(1.2), bh2, 0.7, bc);
++            }
++            ui.text(Face::SemiBold, fsz, bx + pad_x + bars_w + 4.5, by + pad_y, pcol, text);
++            rects.push((idx, [bx, by, bw, bh]));
++            continue;
++        }
++
++        // Standard styled text / bar widgets
++        let lines = widget_lines(state, idx, preview);
 +        if lines.is_empty() {
 +            continue;
 +        }
-+        let fsz = (8.8 * cfg.scale).clamp(6.5, 16.0);
-+        let pad_x = if cfg.compact { 4.0 } else { 7.0 } * cfg.scale;
-+        let pad_y = if cfg.compact { 2.5 } else { 4.0 } * cfg.scale;
-+        let line_h = fsz * 1.32;
++        let line_h = 10.5 * sc;
 +        let max_tw = lines
 +            .iter()
 +            .map(|l| ui.measure(Face::SemiBold, fsz, l))
-+            .fold(0.0f32, f32::max);
++            .fold(0.0_f32, f32::max);
 +        let extra_graph = if idx == ModId::FrameTime.index() && cfg.mode >= 1 {
-+            16.0 * cfg.scale
++            16.0 * sc
 +        } else if (idx == ModId::HealthBar.index() && cfg.mode >= 1)
-+            || (idx == ModId::HungerHud.index() && cfg.mode == 2)
-+            || (idx == ModId::XpHud.index() && cfg.mode == 1)
++            || (idx == ModId::HungerHud.index() && cfg.mode >= 1)
++            || (idx == ModId::XpHud.index() && cfg.mode >= 1)
++            || idx == ModId::InventorySlots.index()
 +        {
-+            6.0 * cfg.scale
++            6.5 * sc
 +        } else {
 +            0.0
 +        };
 +        let min_w = if idx == ModId::FrameTime.index() && cfg.mode >= 1 {
-+            cfg.value.clamp(50.0, 140.0) * cfg.scale
++            cfg.value.clamp(50.0, 140.0) * sc
 +        } else {
 +            0.0
 +        };
 +        let bw = (max_tw + pad_x * 2.0).max(min_w);
 +        let bh = line_h * lines.len() as f32 + pad_y * 2.0 + extra_graph;
 +        let (bx, by) = place(cfg.anchor, bw, bh, cfg.offset_x, cfg.offset_y, &mut stack_y);
++        draw_plate(ui, cfg, bx, by, bw, bh, 4.0);
 +
-+        if cfg.show_bg && cfg.bg_opacity > 0.01 {
-+            ui.rounded(bx, by, bw, bh, 4.0, bg);
-+        }
-+        if cfg.show_border {
-+            ui.border(bx, by, bw, bh, 4.0, brd);
-+        }
 +        for (li, line) in lines.iter().enumerate() {
 +            let fg = if idx == ModId::Fps.index() && state.fps < cfg.value {
 +                rgba(248, 102, 102, 255)
++            } else if idx == ModId::Cps.index() && state.lmb_cps() as f32 >= cfg.value {
++                rgba(248, 92, 92, 255)
 +            } else if idx == ModId::AirBreath.index() && (s.air.max(0) as f32 / 3.0) <= cfg.value {
 +                rgba(248, 110, 110, 255)
 +            } else if idx == ModId::FallWarn.index() && s.fall_distance >= 10.0 {
 +                rgba(248, 102, 102, 255)
++            } else if idx == ModId::InventorySlots.index() && s.inv_free == 0 && !preview {
++                rgba(248, 92, 92, 255)
 +            } else {
 +                col
 +            };
 +            ui.text(Face::SemiBold, fsz, bx + pad_x, by + pad_y + li as f32 * line_h, fg, line);
 +        }
 +
-+        // Optional progress bar or frametime sparkline
 +        if idx == ModId::FrameTime.index() && cfg.mode >= 1 && !state.sparkline.is_empty() {
 +            let gx = bx + pad_x;
 +            let gw = (bw - pad_x * 2.0).max(10.0);
-+            let gy = by + bh - pad_y - 13.0 * cfg.scale;
-+            let gh = 12.0 * cfg.scale;
++            let gy = by + bh - pad_y - 13.0 * sc;
++            let gh = 12.0 * sc;
 +            let n = state.sparkline.len();
 +            let bar_w = (gw / n as f32).max(1.0);
 +            for (si, &ms) in state.sparkline.iter().enumerate() {
 +                let frac = (ms / 50.0).clamp(0.08, 1.0);
 +                let bh2 = gh * frac;
-+                let sc = if ms > 33.0 {
-+                    rgba(248, 100, 100, 220)
++                let bar_c = if ms > 33.3 {
++                    rgba(248, 96, 96, 230)
++                } else if ms > 16.7 {
++                    rgba(250, 204, 62, 225)
 +                } else {
-+                    col
++                    rgba(78, 228, 146, 220)
 +                };
-+                ui.fill(gx + si as f32 * bar_w, gy + gh - bh2, (bar_w - 0.5).max(1.0), bh2, sc);
++                ui.fill(gx + si as f32 * bar_w, gy + gh - bh2, (bar_w - 0.5).max(1.0), bh2, bar_c);
 +            }
 +        } else if extra_graph > 0.0 {
-+            let frac = if idx == ModId::HealthBar.index() {
-+                (s.health / s.max_health.max(1.0)).clamp(0.0, 1.0)
-+            } else if idx == ModId::HungerHud.index() {
-+                (s.food as f32 / 20.0).clamp(0.0, 1.0)
-+            } else {
-+                s.xp_progress.clamp(0.0, 1.0)
-+            };
 +            let gx = bx + pad_x;
 +            let gw = (bw - pad_x * 2.0).max(12.0);
-+            let gy = by + bh - pad_y - 3.5 * cfg.scale;
-+            let gh = 3.0 * cfg.scale;
-+            ui.rounded(gx, gy, gw, gh, 1.5, rgba(255, 255, 255, 36));
-+            ui.rounded(gx, gy, (gw * frac).max(2.0), gh, 1.5, col);
++            let gy = by + bh - pad_y - 4.0 * sc;
++            let gh = 3.2 * sc;
++            ui.rounded(gx, gy, gw, gh, 1.6, rgba(255, 255, 255, 36));
++            if idx == ModId::HealthBar.index() {
++                let max_hp = s.max_health.max(1.0);
++                let frac = (s.health / max_hp).clamp(0.0, 1.0);
++                let hp_c = if s.has_wither {
++                    rgba(146, 86, 184, 255)
++                } else if s.has_poison {
++                    rgba(116, 212, 72, 255)
++                } else {
++                    rgba(242, 72, 86, 255)
++                };
++                ui.rounded(gx, gy, (gw * frac).max(2.0), gh, 1.6, hp_c);
++                if s.absorption > 0.05 {
++                    let abs_f = (s.absorption / max_hp).clamp(0.0, 1.0);
++                    ui.rounded(gx, gy, (gw * abs_f).max(2.0), gh * 0.55, 1.0, rgba(252, 212, 62, 255));
++                }
++            } else if idx == ModId::HungerHud.index() {
++                // AppleSkin-style hunger bar + golden saturation bar overlay.
++                let food_f = (s.food as f32 / 20.0).clamp(0.0, 1.0);
++                let sat_f = (s.saturation / 20.0).clamp(0.0, 1.0);
++                ui.rounded(gx, gy, (gw * food_f).max(1.5), gh, 1.6, rgba(214, 128, 62, 255));
++                if sat_f > 0.01 {
++                    ui.rounded(gx, gy, (gw * sat_f).max(1.5), gh * 0.58, 1.0, rgba(252, 218, 68, 255));
++                }
++            } else if idx == ModId::XpHud.index() {
++                ui.rounded(gx, gy, (gw * s.xp_progress.clamp(0.0, 1.0)).max(2.0), gh, 1.6, rgba(128, 242, 78, 255));
++            } else if idx == ModId::InventorySlots.index() {
++                let total = (s.inv_free + s.inv_used).max(1) as f32;
++                let frac = (s.inv_used as f32 / total).clamp(0.0, 1.0);
++                let ic = if s.inv_free == 0 && !preview {
++                    rgba(248, 84, 84, 255)
++                } else if frac >= 0.85 {
++                    rgba(250, 198, 62, 255)
++                } else {
++                    rgba(84, 224, 146, 255)
++                };
++                ui.rounded(gx, gy, (gw * frac).max(1.5), gh, 1.6, ic);
++            }
++        }
++        rects.push((idx, [bx, by, bw, bh]));
++    }
++
++    // 3. On-screen Zoom touch pill (for touchscreens with no physical 'C' key).
++    let mut zoom_rect = None;
++    let zoom_cfg = state.get(ModId::Zoom);
++    if zoom_cfg.enabled && zoom_cfg.show_label {
++        let zw = 44.0_f32;
++        let zh = 26.0_f32;
++        let zx = (ui_w - margin - zw - 4.0 + zoom_cfg.offset_x).clamp(4.0, (ui_w - zw - 4.0).max(4.0));
++        let zy = (ui_h * 0.30 + zoom_cfg.offset_y).clamp(4.0, (ui_h - zh - 4.0).max(4.0));
++        let zr = [zx, zy, zw, zh];
++        let active = state.zoom_blend > 0.08;
++        ui.rounded(
++            zr[0],
++            zr[1],
++            zr[2],
++            zr[3],
++            13.0,
++            if active { rgba(32, 108, 210, 225) } else { rgba(12, 15, 22, 178) },
++        );
++        ui.border(
++            zr[0],
++            zr[1],
++            zr[2],
++            zr[3],
++            13.0,
++            if active { rgba(164, 218, 255, 245) } else { rgba(255, 255, 255, 110) },
++        );
++        ui.icon(
++            Icon::Search,
++            zr[0] + 7.0,
++            zr[1] + 7.5,
++            10.5,
++            if active { rgba(255, 255, 255, 255) } else { rgba(216, 226, 244, 240) },
++        );
++        let base_fov = if s.base_fov >= 30.0 { s.base_fov } else { 70.0 };
++        let zlbl = if active {
++            let cur = base_fov + (zoom_cfg.value.clamp(8.0, base_fov) - base_fov) * state.zoom_blend;
++            format!("{:.1}x", (base_fov / cur.max(8.0)).max(1.0))
++        } else {
++            "Z".to_owned()
++        };
++        ui.centered_fit(
++            Face::SemiBold,
++            7.8,
++            [zr[0] + 17.0, zr[1], zr[2] - 20.0, zr[3]],
++            rgba(246, 250, 255, 255),
++            &zlbl,
++        );
++        zoom_rect = Some(zr);
++        if editing {
++            rects.push((ModId::Zoom.index(), zr));
 +        }
 +    }
++
++    // 4. HUD Editor selection boxes & bottom action toolbar.
++    let mut done_rect = None;
++    let mut reset_rect = None;
++    if editing {
++        let drag_idx = state.dragging_mod.map(|(_, i, _, _)| i);
++        for &(idx, r) in &rects {
++            let active = drag_idx == Some(idx);
++            ui.stroke_rounded(
++                r[0] - 1.5,
++                r[1] - 1.5,
++                r[2] + 3.0,
++                r[3] + 3.0,
++                5.0,
++                if active { 1.8 } else { 1.0 },
++                if active { rgba(96, 198, 255, 255) } else { rgba(255, 255, 255, 150) },
++            );
++            if active {
++                let tag = MOD_CATALOG[idx].name;
++                let tw = ui.measure(Face::SemiBold, 6.4, tag) + 8.0;
++                let ty = (r[1] - 12.5).max(2.0);
++                ui.rounded(r[0], ty, tw, 10.5, 3.0, rgba(24, 92, 186, 240));
++                ui.centered_fit(Face::SemiBold, 6.2, [r[0], ty, tw, 10.5], rgba(255, 255, 255, 255), tag);
++            }
++        }
++        let bar_w = 270.0_f32.min(ui_w - 20.0);
++        let bar_h = 34.0_f32;
++        let bar_x = (ui_w - bar_w) * 0.5;
++        let bar_y = ui_h - bar_h - 14.0;
++        ui.rounded(bar_x, bar_y, bar_w, bar_h, 10.0, rgba(12, 15, 22, 238));
++        ui.border(bar_x, bar_y, bar_w, bar_h, 10.0, rgba(84, 152, 240, 200));
++        let done_r = [bar_x + bar_w - 60.0, bar_y + 5.0, 54.0, 24.0];
++        let rst_r = [done_r[0] - 66.0, bar_y + 5.0, 60.0, 24.0];
++        ui.text_clipped(
++            Face::SemiBold,
++            7.8,
++            bar_x + 10.0,
++            bar_y + 11.5,
++            (rst_r[0] - bar_x - 14.0).max(20.0),
++            rgba(220, 230, 246, 255),
++            if rects.is_empty() { "Enable a HUD mod first" } else { "Drag HUD widgets" },
++        );
++        ui.rounded(rst_r[0], rst_r[1], rst_r[2], rst_r[3], 6.0, rgba(28, 22, 26, 255));
++        ui.border(rst_r[0], rst_r[1], rst_r[2], rst_r[3], 6.0, rgba(102, 58, 66, 220));
++        ui.centered_fit(Face::SemiBold, 7.6, rst_r, rgba(244, 156, 156, 255), "Reset Pos");
++        ui.rounded(done_r[0], done_r[1], done_r[2], done_r[3], 6.0, rgba(46, 128, 236, 255));
++        ui.centered_fit(Face::SemiBold, 8.0, done_r, rgba(255, 255, 255, 255), "Done");
++        done_rect = Some(done_r);
++        reset_rect = Some(rst_r);
++    } else if let Some((msg, at)) = &state.toast {
++        let age = at.elapsed().as_secs_f32();
++        if age < 2.0 {
++            let alpha = ((2.0 - age) * 2.5).clamp(0.0, 1.0);
++            let a = (alpha * 232.0).round() as u8;
++            let tw = ui.measure(Face::SemiBold, 8.0, msg) + 18.0;
++            let tx = (ui_w - tw) * 0.5;
++            let ty = 38.0;
++            ui.rounded(tx, ty, tw, 20.0, 10.0, rgba(12, 16, 24, a));
++            ui.border(tx, ty, tw, 20.0, 10.0, rgba(108, 178, 252, (alpha * 190.0).round() as u8));
++            ui.centered_fit(Face::SemiBold, 8.0, [tx, ty, tw, 20.0], rgba(244, 248, 255, (alpha * 255.0).round() as u8), msg);
++        }
++    }
++
++    if let Ok(mut cache) = hud_layout().lock() {
++        cache.rects = rects;
++        cache.zoom_rect = zoom_rect;
++        cache.done_rect = done_rect;
++        cache.reset_rect = reset_rect;
++    }
++    items
++}
++
++/// Handles touch dragging and toolbar taps while `state.hud_editor` is active.
++/// Always consumes the touch (`true`) while the editor is open so taps do not leak to gameplay.
++pub fn handle_hud_editor_touch(
++    state: &mut VoltModsState,
++    ui_w: f32,
++    ui_h: f32,
++    pointer_id: u64,
++    dp: [f32; 2],
++    started: bool,
++    ended: bool,
++) -> bool {
++    if !state.hud_editor {
++        return false;
++    }
++    if started {
++        let (done_r, reset_r, hit_idx) = hud_layout()
++            .lock()
++            .ok()
++            .map(|c| {
++                let hit = c
++                    .rects
++                    .iter()
++                    .rev()
++                    .find(|(_, r)| inside(dp, [r[0] - 4.0, r[1] - 4.0, r[2] + 8.0, r[3] + 8.0]))
++                    .map(|(i, _)| *i);
++                (c.done_rect, c.reset_rect, hit)
++            })
++            .unwrap_or((None, None, None));
++        if done_r.is_some_and(|r| inside(dp, r)) {
++            state.hud_editor = false;
++            state.dragging_mod = None;
++            state.dirty = true;
++            return true;
++        }
++        if reset_r.is_some_and(|r| inside(dp, r)) {
++            state.reset_positions();
++            state.dragging_mod = None;
++            return true;
++        }
++        if let Some(idx) = hit_idx {
++            let start_off = [state.settings[idx].offset_x, state.settings[idx].offset_y];
++            state.dragging_mod = Some((pointer_id, idx, dp, start_off));
++        }
++    } else if ended {
++        if state.dragging_mod.is_some_and(|(pid, _, _, _)| pid == pointer_id) {
++            state.dragging_mod = None;
++            state.dirty = true;
++        }
++    } else if let Some((pid, idx, start_dp, start_off)) = state.dragging_mod
++        && pid == pointer_id
++    {
++        let mut nx = (start_off[0] + (dp[0] - start_dp[0])).clamp(-420.0, 420.0);
++        let mut ny = (start_off[1] + (dp[1] - start_dp[1])).clamp(-420.0, 420.0);
++        // Gentle snap near zero offset or screen center.
++        if nx.abs() < 3.5 {
++            nx = 0.0;
++        }
++        if ny.abs() < 3.5 {
++            ny = 0.0;
++        }
++        if let Ok(c) = hud_layout().try_lock()
++            && let Some((_, r)) = c.rects.iter().find(|(i, _)| *i == idx)
++        {
++            let cur_cx = r[0] + r[2] * 0.5 + (nx - state.settings[idx].offset_x);
++            let cur_cy = r[1] + r[3] * 0.5 + (ny - state.settings[idx].offset_y);
++            if (cur_cx - ui_w * 0.5).abs() < 4.5 {
++                nx = (nx - (cur_cx - ui_w * 0.5)).clamp(-420.0, 420.0);
++            }
++            if (cur_cy - ui_h * 0.5).abs() < 4.5 {
++                ny = (ny - (cur_cy - ui_h * 0.5)).clamp(-420.0, 420.0);
++            }
++        }
++        state.settings[idx].offset_x = nx;
++        state.settings[idx].offset_y = ny;
++        state.dirty = true;
++    }
++    true
++}
++
++/// Handles touches on the on-screen Zoom pill during active gameplay.
++/// Returns `true` if the touch was owned/consumed by the Zoom pill.
++pub fn handle_zoom_pill_touch(
++    state: &mut VoltModsState,
++    pointer_id: u64,
++    dp: [f32; 2],
++    started: bool,
++    ended: bool,
++) -> bool {
++    let cfg = state.get(ModId::Zoom);
++    if !cfg.enabled || !cfg.show_label || state.hud_editor || !state.snap.playing {
++        if state.zoom_pointer == Some(pointer_id) && ended {
++            state.zoom_pointer = None;
++            state.zoom_held = false;
++        }
++        return false;
++    }
++    let is_toggle = cfg.mode != 0;
++    if state.zoom_pointer == Some(pointer_id) {
++        if ended {
++            state.zoom_pointer = None;
++            if !is_toggle {
++                state.zoom_held = false;
++            }
++        }
++        return true;
++    }
++    if started {
++        let hit = hud_layout()
++            .try_lock()
++            .ok()
++            .and_then(|c| c.zoom_rect)
++            .is_some_and(|r| inside(dp, [r[0] - 4.0, r[1] - 4.0, r[2] + 8.0, r[3] + 8.0]));
++        if hit {
++            state.zoom_pointer = Some(pointer_id);
++            if is_toggle {
++                state.zoom_toggled = !state.zoom_toggled;
++            } else {
++                state.zoom_held = true;
++            }
++            return true;
++        }
++    }
++    false
 +}
 diff --git a/crates/sunrise-client/src/volt_music_ui.rs b/crates/sunrise-client/src/volt_music_ui.rs
 new file mode 100644

@@ -8154,7 +8154,7 @@ impl Launcher {
             if ry + 58.0 < list_top || ry > list_bottom {
                 continue;
             }
-            let active = active_style == style && touch_cfg.preset_id == meta.id;
+            let active = active_style == style && touch_cfg.preset_id.eq_ignore_ascii_case(&meta.id);
             let card = [content_x, ry, content_w, 56.0];
             ui.rounded(
                 card[0],
@@ -11005,12 +11005,16 @@ impl Launcher {
                 let game_home = self.catalog.config.game_home(&self.home);
                 let mut touch = self.touch_settings();
                 touch.switch_control_system(&game_home, style);
+                crate::rust_handoff::mirror_launcher_touch(&game_home);
+                self.pending_touch_settings_save = false;
                 self.invalidate_settings_cache();
                 self.catalog.status = format!(
                     "Control Mode set to {} (Active preset: '{}').",
                     style.label(),
                     touch.preset_name
                 );
+                self.mouse_touch = touch.clone();
+                self.cached_touch_settings = Some((game_home.join("volt-touch.json"), touch));
             }
             Some(Action::ActivateStudioPreset(style, idx)) => {
                 let game_home = self.catalog.config.game_home(&self.home);
@@ -11018,7 +11022,11 @@ impl Launcher {
                 let presets = horizon_client::touch::Settings::list_presets(&game_home, style);
                 if let Some(meta) = presets.get(idx as usize) {
                     touch.select_preset(&game_home, style, &meta.id);
+                    crate::rust_handoff::mirror_launcher_touch(&game_home);
+                    self.pending_touch_settings_save = false;
                     self.invalidate_settings_cache();
+                    self.mouse_touch = touch.clone();
+                    self.cached_touch_settings = Some((game_home.join("volt-touch.json"), touch));
                     self.catalog.status = format!(
                         "Activated {} preset '{}'.",
                         style.label(),
@@ -11033,7 +11041,12 @@ impl Launcher {
                 if let Some(meta) = presets.get(idx as usize) {
                     match touch.delete_preset(&game_home, style, &meta.id) {
                         Ok(()) => {
+                            crate::rust_handoff::mirror_launcher_touch(&game_home);
+                            self.pending_touch_settings_save = false;
                             self.invalidate_settings_cache();
+                            self.mouse_touch = touch.clone();
+                            self.cached_touch_settings =
+                                Some((game_home.join("volt-touch.json"), touch));
                             self.catalog.status = format!(
                                 "Deleted {} preset '{}'.",
                                 style.label(),
@@ -11051,7 +11064,7 @@ impl Launcher {
                 let _ = crate::rust_handoff::sync_control_settings(&game_home);
                 let mut tc = horizon_client::touch::TouchControls::default();
                 tc.settings = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
+                    &game_home.join("volt-touch.json"),
                 );
                 tc.open_editor();
                 self.control_editor = Some(tc);
@@ -11062,11 +11075,13 @@ impl Launcher {
                     let saved = if !tc.settings.is_default_preset() {
                         tc.settings.save_replace_preset(&game_home).is_ok()
                     } else {
-                        tc.settings.save_to(&game_home.join("horizon-touch.json")).is_ok()
+                        tc.settings.save_to(&game_home.join("volt-touch.json")).is_ok()
                     };
                     if saved {
                         crate::rust_handoff::mirror_launcher_touch(&game_home);
                     }
+                    self.pending_touch_settings_save = false;
+                    self.invalidate_settings_cache();
                     self.catalog.status = format!(
                         "Saved {} preset '{}'.",
                         tc.settings.control_style.label(),
@@ -11084,7 +11099,11 @@ impl Launcher {
                 let presets = horizon_client::touch::Settings::list_presets(&game_home, style);
                 if let Some(meta) = presets.get(idx as usize) {
                     touch.select_preset(&game_home, style, &meta.id);
+                    crate::rust_handoff::mirror_launcher_touch(&game_home);
+                    self.pending_touch_settings_save = false;
                     self.invalidate_settings_cache();
+                    self.mouse_touch = touch.clone();
+                    self.cached_touch_settings = Some((game_home.join("volt-touch.json"), touch));
                     self.catalog.status = format!(
                         "Selected {} preset '{}' ({}).",
                         style.label(),
@@ -11098,7 +11117,7 @@ impl Launcher {
                 let game_home = self.catalog.config.game_home(&self.home);
                 let _ = crate::rust_handoff::sync_control_settings(&game_home);
                 let touch = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
+                    &game_home.join("volt-touch.json"),
                 );
                 self.catalog.config.preset_edit_mode = "copy".into();
                 self.catalog.config.custom_profile_name = format!("{} Copy", touch.preset_name);
@@ -11114,7 +11133,7 @@ impl Launcher {
                 let game_home = self.catalog.config.game_home(&self.home);
                 let _ = crate::rust_handoff::sync_control_settings(&game_home);
                 let touch = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
+                    &game_home.join("volt-touch.json"),
                 );
                 if touch.is_default_preset() {
                     self.catalog.status = format!(
@@ -11137,7 +11156,7 @@ impl Launcher {
                 let game_home = self.catalog.config.game_home(&self.home);
                 let _ = crate::rust_handoff::sync_control_settings(&game_home);
                 let touch = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
+                    &game_home.join("volt-touch.json"),
                 );
                 self.catalog.config.preset_edit_mode = "copy".into();
                 self.catalog.config.custom_profile_name = format!("{} Copy", touch.preset_name);
@@ -11156,7 +11175,11 @@ impl Launcher {
                     if let Ok(meta) = touch.save_or_replace_preset_by_name(&game_home, &name, &desc)
                     {
                         crate::rust_handoff::mirror_launcher_touch(&game_home);
+                        self.pending_touch_settings_save = false;
                         self.invalidate_settings_cache();
+                        self.mouse_touch = touch.clone();
+                        self.cached_touch_settings =
+                            Some((game_home.join("volt-touch.json"), touch));
                         self.catalog.status = format!(
                             "Replaced {} preset '{}' (controls/{}/{}.json).",
                             meta.system.label(),
@@ -11175,7 +11198,7 @@ impl Launcher {
                 let game_home = self.catalog.config.game_home(&self.home);
                 let _ = crate::rust_handoff::sync_control_settings(&game_home);
                 let touch = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
+                    &game_home.join("volt-touch.json"),
                 );
                 let clean = horizon_client::touch::Settings::sanitize_profile_name(&touch.preset_id);
                 let suggested_name = format!("horizon-controls-{clean}.json");
@@ -13432,7 +13455,7 @@ impl Launcher {
             .catalog
             .config
             .game_home(&self.home)
-            .join("horizon-touch.json");
+            .join("volt-touch.json");
         self.mouse_touch = t.clone();
         self.cached_touch_settings = Some((path, t));
         self.pending_touch_settings_save = true;
@@ -13614,9 +13637,16 @@ impl Launcher {
                     tc.settings.save_async();
                 }
                 if closed || tc.editor.is_none() {
-                    if tc.settings.save_to(&game_home.join("horizon-touch.json")).is_ok() {
+                    let saved = if !tc.settings.is_default_preset() {
+                        tc.settings.save_replace_preset(&game_home).is_ok()
+                    } else {
+                        tc.settings.save_to(&game_home.join("volt-touch.json")).is_ok()
+                    };
+                    if saved {
                         crate::rust_handoff::mirror_launcher_touch(&game_home);
                     }
+                    self.pending_touch_settings_save = false;
+                    self.invalidate_settings_cache();
                     self.catalog.status = format!(
                         "Saved {} preset '{}' (controls/{}/{}.json).",
                         tc.settings.control_style.label(),

@@ -46,67 +46,93 @@ pub fn rust_account_key(volt_key: &str) -> String {
     }
 }
 
-/// Keep both names of the active MCPE/GoyControl layout consistent, without clobbering
-/// a newer in-game edit with a stale launcher snapshot. Preset directories are already shared.
+/// Keep the active MCPE/GoyControl layout consistent across `volt-touch.json` and any legacy
+/// `sunrise-touch.json` / `horizon-touch.json` copies, without clobbering a newer in-game edit
+/// with a stale snapshot. Preset directories are already shared.
 pub fn sync_control_settings(home: &Path) -> Result<(), String> {
-    let launcher = if home.join("volt-touch.json").is_file() {
-        home.join("volt-touch.json")
-    } else {
-        home.join("horizon-touch.json")
-    };
+    let volt = home.join("volt-touch.json");
+    let legacy_horizon = home.join("horizon-touch.json");
     let game = home.join("sunrise-touch.json");
     let read = |path: &Path| -> Option<(Vec<u8>, std::time::SystemTime)> {
         let meta = std::fs::metadata(path).ok()?;
-        if !meta.is_file() || meta.len() > 2 * 1024 * 1024 { return None; }
+        if !meta.is_file() || meta.len() > 2 * 1024 * 1024 {
+            return None;
+        }
         let bytes = std::fs::read(path).ok()?;
         let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-        if !value.is_object() || value.get("control_style").is_none() { return None; }
+        if !value.is_object() || value.get("control_style").is_none() {
+            return None;
+        }
         Some((bytes, meta.modified().ok()?))
     };
-    let (source, target) = match (read(&launcher), read(&game)) {
-        // Tie-break in favor of `sunrise-touch.json` (the live game engine) because Android
-        // FUSE/sdcardfs filesystems can truncate mtimes to 1-2 second granularity.
-        (Some((left, lt)), Some((right, rt))) if left != right => {
-            if rt >= lt { (right, launcher) } else { (left, game) }
-        }
-        (Some((left, _)), None) => {
-            if launcher.file_name().and_then(|n| n.to_str()) == Some("volt-touch.json") {
-                return Ok(());
+    let mut best: Option<(&Path, Vec<u8>, std::time::SystemTime, u8)> = None;
+    // Tie-break `sunrise-touch.json` (live stock engine) > `horizon-touch.json` > `volt-touch.json`
+    // because Android FUSE/sdcardfs filesystems can truncate mtimes to 1-2 second granularity.
+    for (rank, candidate) in [(0u8, volt.as_path()), (1u8, legacy_horizon.as_path()), (2u8, game.as_path())] {
+        if let Some((bytes, mtime)) = read(candidate) {
+            let replace = match &best {
+                None => true,
+                Some((_, _, bt, br)) => mtime > *bt || (mtime == *bt && rank > *br),
+            };
+            if replace {
+                best = Some((candidate, bytes, mtime, rank));
             }
-            (left, home.join("volt-touch.json"))
-        }
-        (None, Some((right, _))) => (right, launcher),
-        _ => return Ok(()),
-    };
-    // Both engines have some private UI preferences. Keep unknown top-level fields
-    // on the receiving side instead of erasing them when the other engine saves.
-    let mut merged: serde_json::Value = serde_json::from_slice(&source).map_err(|e| e.to_string())?;
-    let previous_value = read(&target)
-        .and_then(|(previous, _)| serde_json::from_slice::<serde_json::Value>(&previous).ok());
-    if let (Some(incoming), Some(serde_json::Value::Object(previous))) =
-        (merged.as_object_mut(), previous_value.as_ref())
-    {
-        for (key, value) in previous {
-            incoming.entry(key.clone()).or_insert_with(|| value.clone());
         }
     }
-    if previous_value.as_ref() == Some(&merged) {
+    let Some((winner, source, _, _)) = best else {
         return Ok(());
+    };
+    let mut targets: Vec<&Path> = Vec::new();
+    if winner != volt.as_path() {
+        targets.push(volt.as_path());
     }
-    let source = serde_json::to_vec_pretty(&merged).map_err(|e| e.to_string())?;
-    let part = target.with_extension("handoff.partial");
-    std::fs::write(&part, source).map_err(|e| e.to_string())?;
-    std::fs::rename(part, target).map_err(|e| e.to_string())
+    if winner != game.as_path() && game.is_file() {
+        targets.push(game.as_path());
+    }
+    for target in targets {
+        // Both engines have some private UI preferences. Keep unknown top-level fields
+        // on the receiving side instead of erasing them when the other engine saves.
+        let mut merged: serde_json::Value =
+            serde_json::from_slice(&source).map_err(|e| e.to_string())?;
+        let previous_value = read(target)
+            .and_then(|(previous, _)| serde_json::from_slice::<serde_json::Value>(&previous).ok());
+        if let (Some(incoming), Some(serde_json::Value::Object(previous))) =
+            (merged.as_object_mut(), previous_value.as_ref())
+        {
+            for (key, value) in previous {
+                incoming.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        if previous_value.as_ref() == Some(&merged) {
+            continue;
+        }
+        let encoded = serde_json::to_vec_pretty(&merged).map_err(|e| e.to_string())?;
+        let part = target.with_extension("handoff.partial");
+        std::fs::write(&part, encoded).map_err(|e| e.to_string())?;
+        std::fs::rename(part, target).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Atomically mirrors the freshly saved touch layout into `volt-touch.json` (and removes stale
 /// legacy `horizon-touch.json`/`sunrise-touch.json` copies unless stock runtime mirrors them)
 /// right after an explicit launcher Control Studio edit so coarse 1–2 second Android filesystem
-/// timestamps cannot let `sync_control_settings`'s `rt >= lt` tie-breaker revert it.
+/// timestamps cannot let `sync_control_settings`'s tie-breaker revert it.
 pub fn mirror_launcher_touch(home: &Path) {
     let volt = home.join("volt-touch.json");
     let legacy_horizon = home.join("horizon-touch.json");
-    let source = if volt.is_file() { &volt } else { &legacy_horizon };
+    let mtime = |p: &Path| {
+        std::fs::metadata(p)
+            .ok()
+            .filter(|m| m.is_file() && m.len() > 0)
+            .and_then(|m| m.modified().ok())
+    };
+    let source = match (mtime(&volt), mtime(&legacy_horizon)) {
+        (Some(vt), Some(ht)) if ht > vt => &legacy_horizon,
+        (Some(_), _) => &volt,
+        (None, Some(_)) => &legacy_horizon,
+        (None, None) => return,
+    };
     let Ok(bytes) = std::fs::read(source) else {
         return;
     };
@@ -365,20 +391,22 @@ pub fn save_launcher_options(path: &Path, settings: &horizon_client::settings::S
     }
 }
 
-/// Patch only the listed top-level fields in `sunrise-touch.json` and `horizon-touch.json`
-/// while preserving every other in-game and engine-private touch preference.
+/// Patch only the listed top-level fields in `volt-touch.json` (and `sunrise-touch.json` when
+/// already present) while preserving every other in-game and engine-private touch preference.
 pub fn patch_touch_fields(home: &Path, patches: &[(&str, serde_json::Value)]) {
     if patches.is_empty() {
         return;
     }
     let _ = sync_control_settings(home);
+    let volt = home.join("volt-touch.json");
     let game = home.join("sunrise-touch.json");
-    let launcher = home.join("horizon-touch.json");
-    let base_bytes = std::fs::read(&game)
-        .or_else(|_| std::fs::read(&launcher))
+    let legacy = home.join("horizon-touch.json");
+    let base_bytes = std::fs::read(&volt)
+        .or_else(|_| std::fs::read(&game))
+        .or_else(|_| std::fs::read(&legacy))
         .ok();
     let Some(bytes) = base_bytes else {
-        // Neither touch file exists yet; let the engine initialize its defaults on first launch
+        // No touch file exists yet; let the engine initialize its defaults on first launch
         // unless we can build from the default MCPE schema with a valid `control_style`.
         if let Ok(mut value) = serde_json::to_value(horizon_client::touch::Settings::default_mcpe())
             && let Some(map) = value.as_object_mut()
@@ -387,11 +415,9 @@ pub fn patch_touch_fields(home: &Path, patches: &[(&str, serde_json::Value)]) {
                 map.insert((*k).to_owned(), v.clone());
             }
             if let Ok(out) = serde_json::to_vec_pretty(&value) {
-                for target in [&launcher, &game] {
-                    let part = target.with_extension("handoff.partial");
-                    if std::fs::write(&part, &out).is_ok() {
-                        let _ = std::fs::rename(part, target);
-                    }
+                let part = volt.with_extension("handoff.partial");
+                if std::fs::write(&part, &out).is_ok() {
+                    let _ = std::fs::rename(part, &volt);
                 }
             }
         }
@@ -414,10 +440,14 @@ pub fn patch_touch_fields(home: &Path, patches: &[(&str, serde_json::Value)]) {
         return;
     }
     if let Ok(out) = serde_json::to_vec_pretty(&value) {
-        for target in [&launcher, &game] {
-            let part = target.with_extension("handoff.partial");
-            if std::fs::write(&part, &out).is_ok() {
-                let _ = std::fs::rename(part, target);
+        let part = volt.with_extension("handoff.partial");
+        if std::fs::write(&part, &out).is_ok() {
+            let _ = std::fs::rename(part, &volt);
+        }
+        if game.is_file() {
+            let gpart = game.with_extension("handoff.partial");
+            if std::fs::write(&gpart, &out).is_ok() {
+                let _ = std::fs::rename(gpart, &game);
             }
         }
     }

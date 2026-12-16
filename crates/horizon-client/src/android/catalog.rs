@@ -305,7 +305,8 @@ impl Config {
         let game_dir = config.game_home(home);
         let _ = crate::rust_handoff::sync_control_settings(&game_dir);
         crate::rust_handoff::sync_graphics_to_launcher(&game_dir);
-        let legacy = std::fs::read(game_dir.join("sunrise-touch.json"))
+        let legacy = std::fs::read(game_dir.join("volt-touch.json"))
+            .or_else(|_| std::fs::read(game_dir.join("sunrise-touch.json")))
             .or_else(|_| std::fs::read(game_dir.join("horizon-touch.json")))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
@@ -4193,17 +4194,19 @@ impl Catalog {
                     self.config.custom_profile_name = clean.clone();
                     let _ = crate::rust_handoff::sync_control_settings(&game_home);
                     let mut touch = horizon_client::touch::Settings::load_from(
-                        &game_home.join("horizon-touch.json"),
+                        &game_home.join("volt-touch.json"),
                     );
                     touch.active_profile = clean.clone();
-                    let _ = touch.save_profile(&game_home, &clean);
+                    if touch.save_profile(&game_home, &clean).is_ok() {
+                        crate::rust_handoff::mirror_launcher_touch(&game_home);
+                    }
                     self.status =
                         format!("Saved controls as '{clean}' in controlmap/{clean}.json.");
                 } else if self.editing == Some("profile_desc") {
                     let game_home = self.config.game_home(home);
                     let _ = crate::rust_handoff::sync_control_settings(&game_home);
                     let mut touch = horizon_client::touch::Settings::load_from(
-                        &game_home.join("horizon-touch.json"),
+                        &game_home.join("volt-touch.json"),
                     );
                     let name = self.config.custom_profile_name.trim().to_owned();
                     let desc = self.config.custom_profile_desc.trim().to_owned();

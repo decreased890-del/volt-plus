@@ -80,7 +80,7 @@ class VoltUiTests(unittest.TestCase):
 
     def test_patch_is_limited_to_reviewed_ui_files(self):
         patch = ui.PATCH.read_text()
-        self.assertEqual(patch.count('--- a/'), 47)
+        self.assertEqual(patch.count('--- a/'), 53)
         self.assertEqual(patch.count('--- /dev/null'), 3)
         for expected in ['("Volt",', 'Volt Settings...', 'Page::Video | Page::Credits',
                          'cfg!(target_os = "android") || logs.is_empty()',
@@ -93,11 +93,21 @@ class VoltUiTests(unittest.TestCase):
                          'START RECORDING', 'Without Controls (Clean)', 'Select All ON',
                          'In game audio', 'Mic + audio', 'MUSIC\'S', '"MODS"',
                          'pub const MOD_COUNT: usize = 50;', 'volt-client-mods.json',
-                         'volt-mod-logos.rgba', 'init_volt_music', 'volt-touch.json']:
+                         'volt-mod-logos.rgba', 'init_volt_music', 'volt-touch.json',
+                         'pub const MOD_SOURCES: [ModSource; MOD_COUNT]',
+                         'api.modrinth.com/v2/projects?ids=',
+                         '.volt-mod-icons', 'pub fn get_mod_icon(',
+                         'pub fn fullbright_night_vision(', 'pub fn no_distance_fog(',
+                         'pub fn zoom_sensitivity_scale(', 'pub fn auto_sprint_active(',
+                         'pub fn set_fire_overlay_style(', 'OpenModsHudEditor',
+                         'fn draw_compass_strip(', 'pub fn handle_hud_editor_touch(',
+                         'pub fn handle_zoom_pill_touch(',
+                         'self.client.settings.touch = self.client.mobile.controls.settings.clone();']:
             self.assertIn(expected, patch)
         for unwanted in ['LauncherActivity', 'access_token', 'refresh_token',
                          '--- a/crates/sunrise-client-render/src/options_ui/layout.rs',
-                         '+    fishing:', '+    mining:', '+    Switch,']:
+                         '+    fishing:', '+    mining:', '+    Switch,',
+                         'src("better-clouds"', 'src("subtle-effects"', 'src("real-life-time"']:
             self.assertNotIn(unwanted, patch)
 
     def test_title_cleanup_disables_both_visual_and_input_paths(self):

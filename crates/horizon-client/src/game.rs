@@ -22646,8 +22646,11 @@ fn ensure_factory_touch_layout() {
         home,
         horizon_client::touch::ControlStyle::GoyControl,
     );
-    let path = std::path::Path::new("horizon-touch.json");
-    if path.exists() {
+    let path = std::path::Path::new("volt-touch.json");
+    if path.exists()
+        || std::path::Path::new("sunrise-touch.json").exists()
+        || std::path::Path::new("horizon-touch.json").exists()
+    {
         return;
     }
     let settings = horizon_client::touch::Settings::default_mcpe();

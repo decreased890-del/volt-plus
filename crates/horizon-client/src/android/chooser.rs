@@ -303,7 +303,7 @@ impl Launcher {
             Kind::ControlProfile => {
                 let game_home = c.game_home(&self.home);
                 let touch = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
+                    &game_home.join("volt-touch.json"),
                 );
                 let style = touch.control_style;
                 let presets = horizon_client::touch::Settings::list_presets(&game_home, style);
