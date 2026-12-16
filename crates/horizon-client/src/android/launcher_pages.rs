@@ -13345,100 +13345,10 @@ impl Launcher {
     }
 
     fn apply_experimental_in_memory(&mut self) {
-        let cfg = self.catalog.config.clone();
-        horizon_client::ui_theme::motion::set_game_animations_disabled(
-            cfg.disable_game_animations,
-        );
-        self.modify_game_settings(|settings| {
-            if cfg.disable_game_animations {
-                settings.horizon.animated_textures = false;
-                settings.chunk_fade = 0.0;
-                settings.view_bobbing = false;
-                settings.menu_blur = 0;
-            } else if !cfg.super_perf_mode {
-                settings.horizon.animated_textures = true;
-                settings.chunk_fade = 1.0;
-                settings.view_bobbing = true;
-            }
-            // Discord drawing on top of the game: the same headroom as the next launch
-            // (`Config::apply_experimental_to_game`), applied now so the switch acts at once.
-            if cfg.discord_overlay_mode {
-                settings.horizon.animated_textures = false;
-                settings.menu_blur = 0;
-                settings.view_bobbing = false;
-                settings.render_distance = settings.render_distance.min(12);
-                settings.simulation_distance = settings.simulation_distance.min(8);
-                settings.horizon.entity_culling = true;
-            }
-            if cfg.super_perf_mode {
-                settings.render_distance = settings.render_distance.min(8);
-                settings.simulation_distance = settings.simulation_distance.min(6);
-                settings.menu_blur = 0;
-                settings.clouds = "false".into();
-                settings.particles = 2;
-                settings.entity_shadows = false;
-                settings.cutout_leaves = false;
-                settings.smooth_lighting = false;
-                settings.graphics_preset = "fast".into();
-                settings.horizon.upload_budget_kib = 1536;
-            }
-            settings.horizon.battery = cfg.battery_perf_mode;
-            if cfg.battery_perf_mode {
-                settings.render_distance = settings.render_distance.min(8);
-                settings.simulation_distance = settings.simulation_distance.min(5);
-                settings.max_fps = 60;
-                settings.vsync = true;
-                settings.menu_blur = 0;
-                settings.horizon.present_mode = horizon_client::graphics::PresentMode::Fifo;
-            } else if cfg.max_fps_mode || cfg.super_perf_mode {
-                settings.max_fps = 260;
-                settings.vsync = false;
-                settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
-                settings.inactivity_fps_limit = "minimized".into();
-            } else if !settings.vsync || settings.max_fps >= 260 {
-                settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
-                settings.inactivity_fps_limit = "minimized".into();
-            }
-            if cfg.fast_chunk_upload {
-                settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.max(4096);
-            } else if !cfg.super_perf_mode {
-                settings.horizon.upload_budget_kib = 2048;
-            }
-            settings.horizon.shader_pack_guard = cfg.shader_pack_guard;
-            settings.horizon.cave_culling = true;
-            settings.horizon.entity_culling = true;
-            // The game's frame limiter sleeps instead of spinning (`game/options.rs::limit_frame`).
-            settings.horizon.pacing = horizon_client::graphics::Pacing::Efficient;
-            if !(cfg.render_scale.percent() == 100 && settings.horizon.resolution_scale > 100) {
-                settings.horizon.resolution_scale = cfg.render_scale.percent().clamp(25, 100);
-            }
-            match cfg.renderer {
-                crate::catalog::RendererMode::OpenGl => {
-                    settings.horizon.api = horizon_client::graphics::GraphicsApi::OpenGl;
-                    settings.file.set(
-                        "preferredGraphicsBackend",
-                        horizon_client::options_file::V::Str("opengl".into()),
-                    );
-                }
-                crate::catalog::RendererMode::Vulkan
-                | crate::catalog::RendererMode::VulkanCompatibility => {
-                    settings.horizon.api = horizon_client::graphics::GraphicsApi::Vulkan;
-                    settings.file.set(
-                        "preferredGraphicsBackend",
-                        horizon_client::options_file::V::Str("vulkan".into()),
-                    );
-                }
-            }
-            crate::catalog::apply_low_memory_gameplay_limits(
-                settings,
-                horizon_client::android_runtime::is_low_ram_android(),
-            );
-        });
-        self.modify_touch_settings(|touch_cfg| {
-            touch_cfg.disable_game_animations = cfg.disable_game_animations;
-            touch_cfg.resolution_scale_percent = cfg.render_scale.percent().clamp(25, 100);
-            touch_cfg.zero_latency_touch = cfg.zero_latency_touch;
-        });
+        self.flush_pending_saves(true);
+        self.catalog.config.apply_experimental_to_game(&self.home);
+        self.invalidate_settings_cache();
+        let _ = self.touch_settings();
     }
 
     fn apply_slider_fraction(&mut self, action: Action, frac: f32) {

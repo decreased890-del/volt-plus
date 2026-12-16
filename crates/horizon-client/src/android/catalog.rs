@@ -302,7 +302,11 @@ impl Config {
         if value.get("renderer").is_none() && value["gpu_batching"].as_bool() == Some(true) {
             config.renderer = RendererMode::Vulkan;
         }
-        let legacy = std::fs::read(config.game_home(home).join("horizon-touch.json"))
+        let game_dir = config.game_home(home);
+        let _ = crate::rust_handoff::sync_control_settings(&game_dir);
+        crate::rust_handoff::sync_graphics_to_launcher(&game_dir);
+        let legacy = std::fs::read(game_dir.join("sunrise-touch.json"))
+            .or_else(|_| std::fs::read(game_dir.join("horizon-touch.json")))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
             .unwrap_or_default();
@@ -312,7 +316,27 @@ impl Config {
             .and_then(|v| v.as_u64())
             .filter(|&p| (25..=100).contains(&p))
         {
-            config.render_scale = crate::display::RenderScale::new(pct as u32);
+            let next_scale = crate::display::RenderScale::new(pct as u32);
+            if config.render_scale != next_scale {
+                config.render_scale = next_scale;
+                // Keep `.volt-applied-overrides.json` aligned with an in-game scale change
+                // so the next startup does not treat it as a new launcher override and
+                // rewrite unrelated `options.txt` / graphics / touch fields.
+                let marker = game_dir.join(".volt-applied-overrides.json");
+                if let Ok(raw) = std::fs::read_to_string(&marker)
+                    && let Ok(mut obj) = serde_json::from_str::<serde_json::Value>(&raw)
+                    && let Some(map) = obj.as_object_mut()
+                {
+                    map.insert(
+                        "render_scale".into(),
+                        serde_json::to_value(next_scale).unwrap_or(serde_json::Value::Null),
+                    );
+                    let part = marker.with_extension("partial");
+                    if std::fs::write(&part, obj.to_string()).is_ok() {
+                        let _ = std::fs::rename(part, marker);
+                    }
+                }
+            }
         }
         if !config.max_fps_unlocked_v3 {
             config.max_fps_unlocked_v2 = true;
@@ -432,7 +456,7 @@ impl Config {
         let options_path = game.join("options.txt");
         horizon_client::ui_theme::motion::set_game_animations_disabled(self.disable_game_animations);
         horizon_client::android_runtime::configure_shader_compat(self.shader_compatibility);
-        let overrides = serde_json::json!({
+        let overrides_val = serde_json::json!({
             "disable_game_animations": self.disable_game_animations,
             "shader_compatibility": self.shader_compatibility,
             "shader_pack_guard": self.shader_pack_guard,
@@ -445,39 +469,56 @@ impl Config {
             "renderer": self.renderer,
             "gesture_controls": self.gesture_controls,
             "zero_latency_touch": self.zero_latency_touch,
-        }).to_string();
+        });
+        let overrides = overrides_val.to_string();
         let marker = game.join(".volt-applied-overrides.json");
         if options_path.is_file() && !marker.exists() {
             // Upgrade: adopt existing game settings, never reset them to launcher defaults.
             let _ = std::fs::write(&marker, &overrides);
             return;
         }
-        if options_path.is_file() && std::fs::read_to_string(&marker).ok().as_deref() == Some(overrides.as_str()) {
+        let prev_val = std::fs::read_to_string(&marker)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+        if options_path.is_file() && prev_val.as_ref() == Some(&overrides_val) {
             return;
         }
-        // Preserve in-game graphics fields when changing a launcher override, too.
-        let engine_graphics = game.join("sunrise-graphics.txt");
-        if engine_graphics.is_file() {
-            let _ = std::fs::copy(&engine_graphics, game.join("horizon-graphics.txt"));
-        }
+        // Pull the latest in-game touch/graphics state BEFORE applying only the launcher
+        // switches that actually changed, so unrelated in-game edits are never overwritten.
+        let _ = crate::rust_handoff::sync_control_settings(&game);
+        crate::rust_handoff::sync_graphics_to_launcher(&game);
+        let prev_map = prev_val.as_ref().and_then(|v| v.as_object());
+        let next_map = overrides_val.as_object();
+        let first_init = !options_path.is_file() || prev_map.is_none();
+        let changed = |key: &str| -> bool {
+            first_init
+                || prev_map.and_then(|m| m.get(key)) != next_map.and_then(|m| m.get(key))
+        };
         let mut settings = horizon_client::settings::Settings::load(&options_path);
+        let mut options_dirty = !options_path.is_file();
         horizon_client::ui_theme::motion::set_game_animations_disabled(
             self.disable_game_animations,
         );
         horizon_client::android_runtime::configure_shader_compat(self.shader_compatibility);
         // The game reads it to name the switch when a start is killed with a pack picked.
-        settings.horizon.shader_pack_guard = self.shader_pack_guard;
-        if self.disable_game_animations {
-            settings.horizon.animated_textures = false;
-            settings.chunk_fade = 0.0;
-            settings.view_bobbing = false;
-            settings.menu_blur = 0;
-        } else if !self.super_perf_mode {
-            settings.horizon.animated_textures = true;
-            settings.chunk_fade = 1.0;
-            settings.view_bobbing = true;
+        if changed("shader_pack_guard") {
+            settings.horizon.shader_pack_guard = self.shader_pack_guard;
+            options_dirty = true;
         }
-        if self.super_perf_mode {
+        if changed("disable_game_animations") || changed("super_perf_mode") {
+            if self.disable_game_animations {
+                settings.horizon.animated_textures = false;
+                settings.chunk_fade = 0.0;
+                settings.view_bobbing = false;
+                settings.menu_blur = 0;
+            } else if !self.super_perf_mode {
+                settings.horizon.animated_textures = true;
+                settings.chunk_fade = 1.0;
+                settings.view_bobbing = true;
+            }
+            options_dirty = true;
+        }
+        if changed("super_perf_mode") && self.super_perf_mode {
             settings.render_distance = settings.render_distance.min(8);
             settings.simulation_distance = settings.simulation_distance.min(6);
             settings.menu_blur = 0;
@@ -488,87 +529,112 @@ impl Config {
             settings.smooth_lighting = false;
             settings.graphics_preset = "fast".into();
             settings.horizon.upload_budget_kib = 1536;
+            options_dirty = true;
         }
-        settings.horizon.battery = self.battery_perf_mode;
-        if self.battery_perf_mode {
-            settings.render_distance = settings.render_distance.min(8);
-            settings.simulation_distance = settings.simulation_distance.min(5);
-            settings.max_fps = 60;
-            settings.vsync = true;
-            settings.menu_blur = 0;
-            settings.horizon.present_mode = horizon_client::graphics::PresentMode::Fifo;
-        } else if self.max_fps_mode || self.super_perf_mode {
-            settings.max_fps = 260;
-            settings.vsync = false;
-            settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
-            settings.inactivity_fps_limit = "minimized".into();
-        } else if !settings.vsync || settings.max_fps >= 260 {
-            settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
-            settings.inactivity_fps_limit = "minimized".into();
+        if changed("battery_perf_mode") || changed("max_fps_mode") || changed("super_perf_mode") {
+            settings.horizon.battery = self.battery_perf_mode;
+            if self.battery_perf_mode {
+                settings.render_distance = settings.render_distance.min(8);
+                settings.simulation_distance = settings.simulation_distance.min(5);
+                settings.max_fps = 60;
+                settings.vsync = true;
+                settings.menu_blur = 0;
+                settings.horizon.present_mode = horizon_client::graphics::PresentMode::Fifo;
+            } else if self.max_fps_mode || self.super_perf_mode {
+                settings.max_fps = 260;
+                settings.vsync = false;
+                settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
+                settings.inactivity_fps_limit = "minimized".into();
+            } else if !settings.vsync || settings.max_fps >= 260 {
+                settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
+                settings.inactivity_fps_limit = "minimized".into();
+            }
+            options_dirty = true;
         }
-        if self.fast_chunk_upload {
-            settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.max(4096);
-        } else if !self.super_perf_mode {
-            settings.horizon.upload_budget_kib = 2048;
+        if changed("fast_chunk_upload") || changed("super_perf_mode") {
+            if self.fast_chunk_upload {
+                settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.max(4096);
+            } else if !self.super_perf_mode {
+                settings.horizon.upload_budget_kib = 2048;
+            }
+            options_dirty = true;
         }
-        settings.horizon.cave_culling = true;
-        settings.horizon.entity_culling = true;
-        // Precise pacing spin-waits the end of every frame; on a phone that is a core busy for
-        // nothing, and the heat it makes is the stutter that follows. Battery Mode already asks
-        // for VSync, so the sleeping clock is what keeps the frame on time.
-        settings.horizon.pacing = horizon_client::graphics::Pacing::Efficient;
+        if first_init {
+            settings.horizon.cave_culling = true;
+            settings.horizon.entity_culling = true;
+            // Precise pacing spin-waits the end of every frame; on a phone that is a core busy for
+            // nothing, and the heat it makes is the stutter that follows. Battery Mode already asks
+            // for VSync, so the sleeping clock is what keeps the frame on time.
+            settings.horizon.pacing = horizon_client::graphics::Pacing::Efficient;
+            apply_low_memory_gameplay_limits(
+                &mut settings,
+                cfg!(target_os = "android")
+                    && horizon_client::android_runtime::is_low_ram_android(),
+            );
+            options_dirty = true;
+        }
+        let mut touch_patches: Vec<(&str, serde_json::Value)> = Vec::new();
         // Playing with Discord on top of the game (voice chat, the overlay) leaves far less room
-        // for frames: whatever else this settings page does, that session never has to pay for
-        // animated textures' re-uploads, a blurred backdrop, view bobbing and a long render
-        // distance at once. Applied when the switch goes on, so turning any of them back up
-        // inside the game afterwards is the player's choice and stays.
-        if self.discord_overlay_mode {
+        // for frames. Applied only when the switch is turned on, so turning any setting back up
+        // inside the game afterwards stays.
+        if changed("discord_overlay_mode") && self.discord_overlay_mode {
             settings.horizon.animated_textures = false;
             settings.menu_blur = 0;
             settings.view_bobbing = false;
             settings.render_distance = settings.render_distance.min(12);
             settings.simulation_distance = settings.simulation_distance.min(8);
             settings.horizon.entity_culling = true;
-            // Read and write under the settings page (`horizon-touch.json`), where the game's
-            // touch overlay keeps them.
-            let touch_path = game.join("horizon-touch.json");
-            let mut touch = horizon_client::touch::Settings::load_from(&touch_path);
-            if !touch.overlay_show_in_gameplay || touch.overlay_hide_in_menus {
-                touch.overlay_show_in_gameplay = true;
-                touch.overlay_hide_in_menus = false;
-                let _ = touch.save_to(&touch_path);
-            }
+            touch_patches.push(("overlay_show_in_gameplay", serde_json::Value::Bool(true)));
+            touch_patches.push(("overlay_hide_in_menus", serde_json::Value::Bool(false)));
+            options_dirty = true;
         }
-        if !(self.render_scale.percent() == 100 && settings.horizon.resolution_scale > 100) {
+        if changed("render_scale")
+            && !(self.render_scale.percent() == 100 && settings.horizon.resolution_scale > 100)
+        {
             settings.horizon.resolution_scale = self.render_scale.percent().clamp(25, 100);
+            options_dirty = true;
         }
-        match self.renderer {
-            RendererMode::OpenGl => {
-                settings.horizon.api = horizon_client::graphics::GraphicsApi::OpenGl;
-                settings.file.set("preferredGraphicsBackend", horizon_client::options_file::V::Str("opengl".into()));
+        if changed("renderer") {
+            match self.renderer {
+                RendererMode::OpenGl => {
+                    settings.horizon.api = horizon_client::graphics::GraphicsApi::OpenGl;
+                    settings.file.set("preferredGraphicsBackend", horizon_client::options_file::V::Str("opengl".into()));
+                }
+                RendererMode::Vulkan | RendererMode::VulkanCompatibility => {
+                    settings.horizon.api = horizon_client::graphics::GraphicsApi::Vulkan;
+                    settings.file.set("preferredGraphicsBackend", horizon_client::options_file::V::Str("vulkan".into()));
+                }
             }
-            RendererMode::Vulkan | RendererMode::VulkanCompatibility => {
-                settings.horizon.api = horizon_client::graphics::GraphicsApi::Vulkan;
-                settings.file.set("preferredGraphicsBackend", horizon_client::options_file::V::Str("vulkan".into()));
-            }
+            options_dirty = true;
         }
-        apply_low_memory_gameplay_limits(
-            &mut settings,
-            cfg!(target_os = "android") && horizon_client::android_runtime::is_low_ram_android(),
-        );
-        settings.save(&options_path);
-        let _ = std::fs::copy(
-            game.join("horizon-graphics.txt"),
-            game.join("sunrise-graphics.txt"),
-        );
-        let touch_path = game.join("horizon-touch.json");
-        let mut touch_cfg = horizon_client::touch::Settings::load_from(&touch_path);
-        touch_cfg.disable_game_animations = self.disable_game_animations;
-        touch_cfg.gesture_controls = self.gesture_controls;
-        touch_cfg.resolution_scale_percent = self.render_scale.percent().clamp(25, 100);
-        touch_cfg.zero_latency_touch = self.zero_latency_touch;
-        let _ = touch_cfg.save_to(&touch_path);
-        let _ = std::fs::copy(&touch_path, game.join("sunrise-touch.json"));
+        if options_dirty {
+            crate::rust_handoff::save_launcher_options(&options_path, &settings);
+        }
+        if changed("disable_game_animations") {
+            touch_patches.push((
+                "disable_game_animations",
+                serde_json::Value::Bool(self.disable_game_animations),
+            ));
+        }
+        if changed("gesture_controls") {
+            touch_patches.push((
+                "gesture_controls",
+                serde_json::Value::Bool(self.gesture_controls),
+            ));
+        }
+        if changed("render_scale") {
+            touch_patches.push((
+                "resolution_scale_percent",
+                serde_json::json!(self.render_scale.percent().clamp(25, 100)),
+            ));
+        }
+        if changed("zero_latency_touch") {
+            touch_patches.push((
+                "zero_latency_touch",
+                serde_json::Value::Bool(self.zero_latency_touch),
+            ));
+        }
+        crate::rust_handoff::patch_touch_fields(&game, &touch_patches);
         // Mark only after all launcher overrides have been applied. Future starts leave
         // the game's own values alone until these launcher switches change.
         let part = marker.with_extension("partial");
@@ -3321,11 +3387,12 @@ impl Catalog {
                                 )?
                             } else {
                                 if let Some(pack_name) = activated {
+                                    crate::rust_handoff::sync_graphics_to_launcher(&game);
                                     let options_path = game.join("options.txt");
                                     let mut settings =
                                         horizon_client::settings::Settings::load(&options_path);
                                     settings.horizon.shader_pack = pack_name.clone();
-                                    settings.save(&options_path);
+                                    crate::rust_handoff::save_launcher_options(&options_path, &settings);
                                     // Picking a pack is the player's decision to try it.
                                     horizon_client::shader_guard::unblock(&game, &pack_name);
                                 }
@@ -3424,6 +3491,7 @@ impl Catalog {
             return;
         };
         let game = self.config.game_home(home);
+        crate::rust_handoff::sync_graphics_to_launcher(&game);
         let path = game.join("options.txt");
         let mut settings = horizon_client::settings::Settings::load(&path);
         match item.kind {
@@ -3477,7 +3545,7 @@ impl Catalog {
                 } else {
                     settings.resource_packs.push(id);
                 }
-                settings.save(&path);
+                crate::rust_handoff::save_launcher_options(&path, &settings);
             }
             horizon_client::content_files::Kind::Shaders => {
                 settings.horizon.shader_pack = if item.enabled {
@@ -3485,7 +3553,7 @@ impl Catalog {
                 } else {
                     item.file.clone()
                 };
-                settings.save(&path);
+                crate::rust_handoff::save_launcher_options(&path, &settings);
                 if !item.enabled && !item.file.is_empty() {
                     // Picking a pack again is the player's decision to retry it.
                     horizon_client::shader_guard::unblock(&game, &item.file);
@@ -3579,6 +3647,7 @@ impl Catalog {
             let mut installed = Installed::load(&game);
             installed.entries.retain(|e| e.file != relative);
             installed.save(&game)?;
+            crate::rust_handoff::sync_graphics_to_launcher(&game);
             let path = game.join("options.txt");
             let mut settings = horizon_client::settings::Settings::load(&path);
             if item.kind == horizon_client::content_files::Kind::Packs {
@@ -3591,7 +3660,7 @@ impl Catalog {
             {
                 settings.horizon.shader_pack.clear();
             }
-            settings.save(&path);
+            crate::rust_handoff::save_launcher_options(&path, &settings);
             if item.kind == horizon_client::content_files::Kind::Mods {
                 let mut on = horizon_client::mod_list::ModList::load(&game);
                 if let Some(id) = item

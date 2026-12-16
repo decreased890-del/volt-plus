@@ -659,14 +659,22 @@ impl Settings {
         self.to_file().serialize()
     }
     pub fn save(&self, path: &Path) {
+        self.save_without_touch(path);
+        #[cfg(target_os = "android")]
+        if let Some(dir) = path.parent() {
+            let _ = self.touch.save_to(&dir.join("horizon-touch.json"));
+        }
+    }
+    /// Write `options.txt` and its companion files without rewriting `horizon-touch.json`.
+    /// Touch controls are persisted on their own path so saving an unrelated game option
+    /// cannot bump `horizon-touch.json`'s mtime past a newer in-game `sunrise-touch.json`.
+    pub fn save_without_touch(&self, path: &Path) {
         self.describe_for_crashes();
         let _ = fs::write(path, self.serialize());
         if let Some(dir) = path.parent() {
             self.horizon.save(dir);
             self.controller.save(dir);
             let _ = self.keypad.save(&dir.join("horizon-keypad.json"));
-            #[cfg(target_os = "android")]
-            let _ = self.touch.save_to(&dir.join("horizon-touch.json"));
             self.extras.save(dir);
             self.mods.save(dir);
         }

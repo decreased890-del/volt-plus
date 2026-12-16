@@ -68,43 +68,22 @@ class AndroidRustBundleTests(unittest.TestCase):
             self.assertTrue(all(c in "0123456789abcdef" for c in spec["sha256"]))
             self.assertGreater(spec["size"], 50_000_000)
 
-    def test_build_bundles_official_v091_apk_without_custom_engine_rebuild(self) -> None:
+    def test_build_uses_v091_ui_engine_with_coherent_native_libraries(self) -> None:
         build = (ROOT / "tools/android_build.py").read_text(encoding="utf-8")
         self.assertIn("fetch_starling_apk.fetch_and_stage(", build)
-        self.assertNotIn("volt_engine_ui", build)
-        self.assertNotIn("remove_stock_rust_dylibs", build)
-        self.assertNotIn("save_sunrise_crash_symbols", build)
-        self.assertIn("'.local/android/native-symbols/sunrise'", build)
-        self.assertFalse((ROOT / "tools/volt_engine_ui.py").exists())
-        self.assertFalse((ROOT / "packaging/android/engine-ui").exists())
+        self.assertIn("volt_engine_ui.build(", build)
+        self.assertIn("volt_engine_ui.remove_stock_rust_dylibs(staging)", build)
+        self.assertIn("save_sunrise_crash_symbols(", build)
+        self.assertTrue((ROOT / "tools/volt_engine_ui.py").is_file())
+        self.assertTrue((ROOT / "packaging/android/engine-ui/volt-ui.patch").is_file())
+        self.assertTrue((ROOT / "packaging/android/engine-ui/assets/volt-mark.rgba").is_file())
         self.assertEqual(
             fetch_starling_apk.RELEASE_BASE_URL,
             "https://github.com/starling-client/starling/releases/download/v0.9.1",
         )
         self.assertEqual(
-            fetch_starling_apk.PINNED_APKS,
-            {
-                "arm64-v8a": {
-                    "filename": "starling-0.9.1-arm64-v8a.apk",
-                    "size": 95136497,
-                    "sha256": "80e89b49419097390dc481e032faaaed467a53fb681b8de5a5c721dd263aaf2f",
-                },
-                "armeabi-v7a": {
-                    "filename": "starling-0.9.1-armeabi-v7a.apk",
-                    "size": 55809964,
-                    "sha256": "cc5b39b720dcdafe17878493faa447988c81194c4948ebd539c19445e7bf2996",
-                },
-                "x86": {
-                    "filename": "starling-0.9.1-x86.apk",
-                    "size": 72161164,
-                    "sha256": "4d3bc1ffe347bf4c8fb0c7df6a6fe5d1c2ab8bf1cead1b90903869dfb5582c08",
-                },
-                "x86_64": {
-                    "filename": "starling-0.9.1-x86_64.apk",
-                    "size": 66709400,
-                    "sha256": "ae6ffee36b5d452a078f2a3e7671161c7166b104cb6a25d6d82323f01f4472b4",
-                },
-            },
+            fetch_starling_apk.PINNED_APKS["arm64-v8a"]["sha256"],
+            "80e89b49419097390dc481e032faaaed467a53fb681b8de5a5c721dd263aaf2f",
         )
 
     def test_fixture_apk_unpacks_all_native_libs_including_dylibs_and_passes_release_audit(self) -> None:

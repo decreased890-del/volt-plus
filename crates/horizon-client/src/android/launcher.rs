@@ -199,7 +199,7 @@ fn spawn_launcher_save_worker() -> mpsc::Sender<LauncherSaveJob> {
                     if let Some(dir) = path.parent() {
                         let _ = std::fs::create_dir_all(dir);
                     }
-                    s.save(&path);
+                    crate::rust_handoff::save_launcher_options(&path, &s);
                 }
                 if let Some((game_home, mut t)) = touch {
                     let _ = std::fs::create_dir_all(&game_home);
@@ -749,11 +749,12 @@ impl Launcher {
                 // the block keeps every launch safe in between, and picking the pack again
                 // is what lifts it (shader_catalog::install).
                 horizon_client::shader_guard::block(&shader_home, &pack);
+                crate::rust_handoff::sync_graphics_to_launcher(&shader_home);
                 let options = shader_home.join("options.txt");
                 let mut settings = horizon_client::settings::Settings::load(&options);
                 if !settings.horizon.shader_pack.trim().is_empty() {
                     settings.horizon.shader_pack.clear();
-                    settings.save(&options);
+                    crate::rust_handoff::save_launcher_options(&options, &settings);
                 }
                 let mut changed = false;
                 if !catalog.config.shader_compatibility {
@@ -904,6 +905,8 @@ impl Launcher {
             );
         }
         let initial_game_home = catalog.config.game_home(&home);
+        let _ = crate::rust_handoff::sync_control_settings(&initial_game_home);
+        crate::rust_handoff::sync_graphics_to_launcher(&initial_game_home);
         let mouse_touch =
             horizon_client::touch::Settings::load_from(&initial_game_home.join("horizon-touch.json"));
         let skin_online = skin_online::SkinOnlineState::new(&home);
@@ -1067,28 +1070,28 @@ impl Launcher {
     }
 
     pub(super) fn game_settings(&mut self) -> horizon_client::settings::Settings {
-        let path = self.catalog.config.game_home(&self.home).join("options.txt");
+        let game_home = self.catalog.config.game_home(&self.home);
+        let path = game_home.join("options.txt");
         if let Some((cached_path, cached)) = &self.cached_game_settings
             && cached_path == &path
         {
             return cached.clone();
         }
+        crate::rust_handoff::sync_graphics_to_launcher(&game_home);
         let loaded = horizon_client::settings::Settings::load(&path);
         self.cached_game_settings = Some((path, loaded.clone()));
         loaded
     }
 
     pub(super) fn touch_settings(&mut self) -> horizon_client::touch::Settings {
-        let path = self
-            .catalog
-            .config
-            .game_home(&self.home)
-            .join("horizon-touch.json");
+        let game_home = self.catalog.config.game_home(&self.home);
+        let path = game_home.join("horizon-touch.json");
         if let Some((cached_path, cached)) = &self.cached_touch_settings
             && cached_path == &path
         {
             return cached.clone();
         }
+        let _ = crate::rust_handoff::sync_control_settings(&game_home);
         let loaded = horizon_client::touch::Settings::load_from(&path);
         self.cached_touch_settings = Some((path, loaded.clone()));
         self.mouse_touch = loaded.clone();
@@ -1719,6 +1722,7 @@ impl Launcher {
             }
 
             crate::platform::hide();
+            self.flush_pending_saves(true);
             self.catalog.config.save(&self.home)?;
             self.catalog.config.apply_experimental_to_game(&self.home);
             let keypad_path = self
@@ -1825,6 +1829,7 @@ impl Launcher {
             crate::native_ime::wallpaper_stop();
             self.wallpaper_has_frame = false;
             crate::rust_handoff::launch(&handoff)?;
+            self.invalidate_settings_cache();
             self.launching = false;
             self.installed_cache = None;
             self.catalog.status = "rust is running.".into();
@@ -2151,6 +2156,12 @@ impl ApplicationHandler for Launcher {
             return;
         }
         let had_window = self.window.is_some();
+        if !self.pending_game_settings_save && !self.pending_touch_settings_save {
+            let game_home = self.catalog.config.game_home(&self.home);
+            let _ = crate::rust_handoff::sync_control_settings(&game_home);
+            crate::rust_handoff::sync_graphics_to_launcher(&game_home);
+            self.invalidate_settings_cache();
+        }
         if let Err(error) = self.open_guarded(events) {
             let msg = error.to_string();
             self.fail(error);

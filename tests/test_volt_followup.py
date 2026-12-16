@@ -1,14 +1,47 @@
-"""Source-contract checks for the Android handoff and host integration boundaries.
+"""Source-contract checks for the pinned engine patch and Android handoff boundaries.
 Native CI compiles these paths; device input/network behavior requires device tests.
 """
 from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+PATCH = (ROOT / 'packaging/android/engine-ui/volt-ui.patch').read_text()
 HANDOFF = (ROOT / 'crates/horizon-client/src/android/rust_handoff.rs').read_text()
 
 
 class FollowupContracts(unittest.TestCase):
+    def test_four_binding_imports_survive_runtime_press_and_release(self):
+        self.assertIn('+    pub fourth_key: String', PATCH)
+        self.assertIn('+        for t in [&self.key, &self.second_key, &self.third_key, &self.fourth_key]', PATCH)
+        self.assertIn('self.custom_fingers.insert(id, owned)', PATCH)
+        self.assertIn('for token in tokens.into_iter().rev()', PATCH)
+        self.assertIn('action:horizon.toggle_keyboard', PATCH)
+        self.assertIn('action:horizon.open_menu', PATCH)
+
+    def test_browse_renames_only_without_deleting_catalog_actions(self):
+        self.assertIn('-"Catalog"'.replace('-"', '-        "'), PATCH)
+        self.assertIn('+        "Browse",', PATCH)
+        for line in PATCH.splitlines():
+            if line.startswith('-') and not line.startswith('---'):
+                self.assertNotIn('catalog_install(', line)
+                self.assertNotIn('catalog_remove(', line)
+                self.assertNotIn('auto_updates_on(', line)
+
+    def test_settings_persistence_merges_without_clobbering_touch_or_graphics(self):
+        settings = (ROOT / 'crates/horizon-client-render/src/settings.rs').read_text()
+        catalog = (ROOT / 'crates/horizon-client/src/android/catalog.rs').read_text()
+        pages = (ROOT / 'crates/horizon-client/src/android/launcher_pages.rs').read_text()
+        self.assertIn('pub fn save_without_touch(&self, path: &Path)', settings)
+        self.assertIn('pub fn sync_graphics_to_launcher(dir: &Path)', HANDOFF)
+        self.assertIn('pub fn merge_graphics_changes(engine_path: &Path', HANDOFF)
+        self.assertIn('pub fn save_launcher_options(path: &Path', HANDOFF)
+        self.assertIn('pub fn patch_touch_fields(home: &Path', HANDOFF)
+        self.assertIn('if previous_value.as_ref() == Some(&merged)', HANDOFF)
+        self.assertIn('crate::rust_handoff::save_launcher_options(', catalog)
+        self.assertIn('crate::rust_handoff::patch_touch_fields(&game, &touch_patches)', catalog)
+        self.assertIn('self.catalog.config.apply_experimental_to_game(&self.home)', pages)
+        self.assertIn('sunrise_gameplay_common::game::Screen::Options', PATCH)
+        self.assertIn('self.mobile_options_apply(true);', PATCH)
     def test_controls_sync_before_launcher_load_and_before_game_launch(self):
         launcher = (ROOT / 'crates/horizon-client/src/android/launcher.rs').read_text()
         self.assertLess(launcher.index('rust_handoff::sync_control_settings(&game_home)'),
@@ -47,7 +80,7 @@ class FollowupContracts(unittest.TestCase):
         catalog = (ROOT / 'crates/horizon-client/src/android/catalog.rs').read_text()
         self.assertIn('.volt-applied-overrides.json', catalog)
         early = catalog[catalog.index('pub fn apply_experimental_to_game'):]
-        self.assertLess(early.index('Some(overrides.as_str())'), early.index('Settings::load(&options_path)'))
+        self.assertLess(early.index('prev_val.as_ref() == Some(&overrides_val)'), early.index('Settings::load(&options_path)'))
         self.assertIn('if options_path.is_file() && !marker.exists()', early)
         self.assertIn('if to.exists() { continue; }', HANDOFF)
         self.assertIn('starling_game_directory()', catalog)

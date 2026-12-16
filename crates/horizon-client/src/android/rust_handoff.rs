@@ -70,15 +70,185 @@ pub fn sync_control_settings(home: &Path) -> Result<(), String> {
     // Both engines have some private UI preferences. Keep unknown top-level fields
     // on the receiving side instead of erasing them when the other engine saves.
     let mut merged: serde_json::Value = serde_json::from_slice(&source).map_err(|e| e.to_string())?;
-    if let (Some(incoming), Some((previous, _))) = (merged.as_object_mut(), read(&target)) {
-        if let Ok(serde_json::Value::Object(previous)) = serde_json::from_slice(&previous) {
-            for (key, value) in previous { incoming.entry(key).or_insert(value); }
+    let previous_value = read(&target)
+        .and_then(|(previous, _)| serde_json::from_slice::<serde_json::Value>(&previous).ok());
+    if let (Some(incoming), Some(serde_json::Value::Object(previous))) =
+        (merged.as_object_mut(), previous_value.as_ref())
+    {
+        for (key, value) in previous {
+            incoming.entry(key.clone()).or_insert_with(|| value.clone());
         }
+    }
+    if previous_value.as_ref() == Some(&merged) {
+        return Ok(());
     }
     let source = serde_json::to_vec_pretty(&merged).map_err(|e| e.to_string())?;
     let part = target.with_extension("handoff.partial");
     std::fs::write(&part, source).map_err(|e| e.to_string())?;
     std::fs::rename(part, target).map_err(|e| e.to_string())
+}
+
+/// Pull `sunrise-graphics.txt` into `horizon-graphics.txt` whenever the bundled game
+/// engine wrote a newer copy (or `horizon-graphics.txt` does not exist yet), so launcher
+/// reads reflect the player's latest in-game graphics settings.
+pub fn sync_graphics_to_launcher(dir: &Path) {
+    let engine = dir.join("sunrise-graphics.txt");
+    let launcher = dir.join("horizon-graphics.txt");
+    let Ok(engine_meta) = std::fs::metadata(&engine) else {
+        return;
+    };
+    if !engine_meta.is_file() {
+        return;
+    }
+    let should_copy = match (
+        engine_meta.modified().ok(),
+        std::fs::metadata(&launcher).ok().and_then(|m| m.modified().ok()),
+    ) {
+        (Some(et), Some(lt)) => et > lt,
+        (_, None) => true,
+        _ => false,
+    };
+    if should_copy
+        && let Ok(bytes) = std::fs::read(&engine)
+        && std::fs::read(&launcher).ok().as_deref() != Some(bytes.as_slice())
+    {
+        let part = launcher.with_extension("handoff.partial");
+        if std::fs::write(&part, &bytes).is_ok() {
+            let _ = std::fs::rename(part, &launcher);
+        }
+    }
+}
+
+/// Apply only the `key:value` entries that changed between `before` and `after` (or all
+/// entries when `engine_path` does not exist yet) into `engine_path`, preserving every
+/// Starling-only key and every untouched in-game line.
+pub fn merge_graphics_changes(engine_path: &Path, before: &str, after: &str) {
+    let parse_map = |text: &str| -> std::collections::BTreeMap<String, String> {
+        let mut map = std::collections::BTreeMap::new();
+        for line in text.lines() {
+            if let Some((k, v)) = line.split_once(':') {
+                map.insert(k.to_owned(), v.to_owned());
+            }
+        }
+        map
+    };
+    let prev = parse_map(before);
+    let next = parse_map(after);
+    let existing = std::fs::read_to_string(engine_path).ok();
+    let mut changed = std::collections::BTreeMap::new();
+    for (k, v) in &next {
+        if existing.is_none() || prev.get(k) != Some(v) {
+            changed.insert(k.clone(), v.clone());
+        }
+    }
+    if changed.is_empty() && existing.is_some() {
+        return;
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    if let Some(base) = existing {
+        for line in base.lines() {
+            if let Some((k, _)) = line.split_once(':')
+                && let Some(new_val) = changed.get(k)
+            {
+                lines.push(format!("{k}:{new_val}"));
+                seen.insert(k.to_owned());
+                continue;
+            }
+            lines.push(line.to_owned());
+        }
+    }
+    for (k, v) in changed {
+        if seen.insert(k.clone()) {
+            lines.push(format!("{k}:{v}"));
+        }
+    }
+    let mut out = lines.join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    let part = engine_path.with_extension("handoff.partial");
+    if std::fs::write(&part, out).is_ok() {
+        let _ = std::fs::rename(part, engine_path);
+    }
+}
+
+/// Save launcher-edited `options.txt` and its companion files without touching
+/// `horizon-touch.json`, and merge only the graphics keys that actually changed into
+/// `sunrise-graphics.txt` so Starling-only keys and untouched in-game settings stay intact.
+pub fn save_launcher_options(path: &Path, settings: &horizon_client::settings::Settings) {
+    let dir = path.parent();
+    let before = dir
+        .and_then(|d| {
+            std::fs::read_to_string(d.join("horizon-graphics.txt"))
+                .or_else(|_| std::fs::read_to_string(d.join("sunrise-graphics.txt")))
+                .ok()
+        })
+        .map(|raw| horizon_client::graphics::Graphics::parse(&raw).serialize())
+        .unwrap_or_default();
+    let after = settings.horizon.serialize();
+    settings.save_without_touch(path);
+    if let Some(dir) = dir {
+        merge_graphics_changes(&dir.join("sunrise-graphics.txt"), &before, &after);
+    }
+}
+
+/// Patch only the listed top-level fields in `sunrise-touch.json` and `horizon-touch.json`
+/// while preserving every other in-game and engine-private touch preference.
+pub fn patch_touch_fields(home: &Path, patches: &[(&str, serde_json::Value)]) {
+    if patches.is_empty() {
+        return;
+    }
+    let _ = sync_control_settings(home);
+    let game = home.join("sunrise-touch.json");
+    let launcher = home.join("horizon-touch.json");
+    let base_bytes = std::fs::read(&game)
+        .or_else(|_| std::fs::read(&launcher))
+        .ok();
+    let Some(bytes) = base_bytes else {
+        // Neither touch file exists yet; let the engine initialize its defaults on first launch
+        // unless we can build from the default MCPE schema with a valid `control_style`.
+        if let Ok(mut value) = serde_json::to_value(horizon_client::touch::Settings::default_mcpe())
+            && let Some(map) = value.as_object_mut()
+        {
+            for (k, v) in patches {
+                map.insert((*k).to_owned(), v.clone());
+            }
+            if let Ok(out) = serde_json::to_vec_pretty(&value) {
+                for target in [&launcher, &game] {
+                    let part = target.with_extension("handoff.partial");
+                    if std::fs::write(&part, &out).is_ok() {
+                        let _ = std::fs::rename(part, target);
+                    }
+                }
+            }
+        }
+        return;
+    };
+    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return;
+    };
+    let Some(map) = value.as_object_mut() else {
+        return;
+    };
+    let mut dirty = false;
+    for (k, v) in patches {
+        if map.get(*k) != Some(v) {
+            map.insert((*k).to_owned(), v.clone());
+            dirty = true;
+        }
+    }
+    if !dirty {
+        return;
+    }
+    if let Ok(out) = serde_json::to_vec_pretty(&value) {
+        for target in [&launcher, &game] {
+            let part = target.with_extension("handoff.partial");
+            if std::fs::write(&part, &out).is_ok() {
+                let _ = std::fs::rename(part, target);
+            }
+        }
+    }
 }
 
 /// Synchronizes Volt Plus's `horizon-*` settings, touch controls, and mod lists in `dir` to
