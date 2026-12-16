@@ -278,6 +278,13 @@ impl Config {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let mut config: Self = serde_json::from_value(value.clone()).unwrap_or_default();
+        if config.theme.background_mode == horizon_client::ui_theme::BackgroundMode::Solid
+            && let Some(saved_mode) = value.get("volt_background_mode").cloned().and_then(|v| {
+                serde_json::from_value::<horizon_client::ui_theme::BackgroundMode>(v).ok()
+            })
+        {
+            config.theme.background_mode = saved_mode;
+        }
         if cfg!(target_pointer_width = "32") && value.get("renderer").is_none() {
             config.renderer = RendererMode::VulkanCompatibility;
         }

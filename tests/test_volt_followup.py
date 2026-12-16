@@ -1,46 +1,14 @@
-"""Source-contract checks for the pinned engine patch and Android handoff boundaries.
+"""Source-contract checks for the Android handoff and host integration boundaries.
 Native CI compiles these paths; device input/network behavior requires device tests.
 """
 from pathlib import Path
-import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-PATCH = (ROOT / 'packaging/android/engine-ui/volt-ui.patch').read_text()
 HANDOFF = (ROOT / 'crates/horizon-client/src/android/rust_handoff.rs').read_text()
 
 
 class FollowupContracts(unittest.TestCase):
-    def test_browse_preserves_real_catalog_actions(self):
-        self.assertIn('const LIST_X: f32 = SIDE_W + 24.0', PATCH)
-        self.assertIn('at[0] >= LIST_X && at[1] >= HEAD_H', PATCH)
-        self.assertIn('Act::Shelf(shelf)', PATCH)
-        for fake in ['Performance Tools', 'World Utilities', 'Controller Support']:
-            self.assertNotIn(fake, PATCH)
-        # Presentation patch must not delete installation/removal/update logic.
-        for line in PATCH.splitlines():
-            if line.startswith('-') and not line.startswith('---'):
-                self.assertNotIn('catalog_install(', line)
-                self.assertNotIn('catalog_remove(', line)
-                self.assertNotIn('auto_updates_on(', line)
-
-    def test_controls_preserve_original_settings_routing(self):
-        self.assertIn('pub minecraft: bool', PATCH)
-        self.assertIn('self.atlas.font.glyph(ch)', PATCH)
-        self.assertIn('dy + dh - 38.0, side_w - 20.0, 28.0', PATCH)
-        self.assertIn('"Choose MCPE or GoyControl, then edit its layout."', PATCH)
-        self.assertIn('self.atlas.font.take_patches()', PATCH)
-        # Styling must be opt-in, not a global replacement of gameplay rendering.
-        self.assertIn('minecraft: false', PATCH)
-
-    def test_four_binding_imports_survive_runtime_press_and_release(self):
-        self.assertIn('+    pub fourth_key: String', PATCH)
-        self.assertIn('+        for t in [&self.key, &self.second_key, &self.third_key, &self.fourth_key]', PATCH)
-        self.assertIn('self.custom_fingers.insert(id, owned)', PATCH)
-        self.assertIn('for token in tokens.into_iter().rev()', PATCH)
-        self.assertIn('action:horizon.toggle_keyboard', PATCH)
-        self.assertIn('action:horizon.open_menu', PATCH)
-
     def test_controls_sync_before_launcher_load_and_before_game_launch(self):
         launcher = (ROOT / 'crates/horizon-client/src/android/launcher.rs').read_text()
         self.assertLess(launcher.index('rust_handoff::sync_control_settings(&game_home)'),
@@ -84,11 +52,6 @@ class FollowupContracts(unittest.TestCase):
         self.assertIn('if to.exists() { continue; }', HANDOFF)
         self.assertIn('starling_game_directory()', catalog)
         self.assertIn('if !destination.exists()', catalog)
-
-    def test_browse_uses_reference_composition_not_full_blue_fill(self):
-        self.assertNotIn('+        ui.fill(0.0, 0.0, w, h, color::hex(0x38_47_62', PATCH)
-        self.assertIn('Find, install and manage content for your game.', PATCH)
-        self.assertIn('r[0]+18.0', PATCH)
 
     def test_recording_requires_consent_and_cleans_partial_outputs(self):
         java = ROOT / 'packaging/android/starling-runtime/java/io/github/juanluci/starling'

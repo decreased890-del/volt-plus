@@ -75,6 +75,9 @@ import javax.crypto.spec.GCMParameterSpec;
 public class StarlingActivity extends NativeActivity {
     /** Game directory selected by the Volt Plus launcher for this profile. */
     public static final String EXTRA_GAME_FOLDER = "dev.horizon.android.GAME_FOLDER";
+    private static final String LAUNCHER_OPEN_MARKER = "launcher-open";
+    private static final String LAUNCHER_PLAY_MARKER = "launcher-play";
+    private static final String HOST_LAUNCHER_ACTIVITY = "dev.horizon.android.HorizonActivity";
 
     private GameRecording gameRecording;
     private DisplayPreferences displayPreferences;
@@ -206,10 +209,65 @@ public class StarlingActivity extends NativeActivity {
                 : new GameFolder(context.getFilesDir(), true);
     }
 
-    /** The game folder selected for this launch, else Starling's normal shared folder. */
+    static String bootstrapFolder(Context context, String requested) {
+        return requested != null && !requested.isEmpty()
+                ? requested
+                : context.getFilesDir().getAbsolutePath();
+    }
+
+    /** Returns true and removes the marker when Starling asked to return to its launcher UI. */
+    static boolean consumeLauncherOpen(Context context) {
+        File marker = new File(context.getFilesDir(), LAUNCHER_OPEN_MARKER);
+        if (!marker.isFile()) return false;
+        marker.delete();
+        return true;
+    }
+
+    /** Ensures Starling's ha_launcher::start() enters Start::Game directly instead of its own
+     * dashboard by clearing any stale launcher-open marker and creating launcher-play. */
+    static void prepareDirectGameLaunch(Context context) {
+        File filesDir = context.getFilesDir();
+        if (!filesDir.isDirectory()) filesDir.mkdirs();
+        new File(filesDir, LAUNCHER_OPEN_MARKER).delete();
+        File play = new File(filesDir, LAUNCHER_PLAY_MARKER);
+        if (!play.isFile()) {
+            try {
+                play.createNewFile();
+            } catch (java.io.IOException ignored) {
+                // android-launcher.json open_directly remains as fallback.
+            }
+        }
+    }
+
+    /** Builds a GameActivity intent anchored to the private bootstrap folder with direct-play
+     * markers prepared so restarts, retries, and file-open entries bypass Starling's dashboard. */
+    static Intent directGameIntent(Context context, String requested) {
+        prepareDirectGameLaunch(context);
+        Intent game = new Intent(context, GameActivity.class);
+        game.putExtra(EXTRA_GAME_FOLDER, bootstrapFolder(context, requested));
+        game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return game;
+    }
+
+    /** Routes Starling's in-game "Launcher" restart back to Volt Plus's HorizonActivity. */
+    static boolean openHostLauncher(Context context) {
+        try {
+            Intent launcher = new Intent();
+            launcher.setClassName(context.getPackageName(), HOST_LAUNCHER_ACTIVITY);
+            launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            context.startActivity(launcher);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException e) {
+            return false;
+        }
+    }
+
+    /** The private bootstrap folder for this launch; defaults to getFilesDir() instead of shared
+     * storage so startup markers and resources remain anchored here while --game-dir and
+     * .volt-player-folder direct player files to the selected profile. */
     private String gameFolder() {
-        String selected = getIntent().getStringExtra(EXTRA_GAME_FOLDER);
-        return selected != null && !selected.isEmpty() ? selected : sharedFolder(this);
+        Intent intent = getIntent();
+        return bootstrapFolder(this, intent != null ? intent.getStringExtra(EXTRA_GAME_FOLDER) : null);
     }
 
     public void openDiagnostics() {
@@ -236,6 +294,7 @@ public class StarlingActivity extends NativeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        prepareDirectGameLaunch(this);
         StartupRecovery.begin(this);
         loadGame();
         // Before super.onCreate starts the game's thread, which reads it first thing.
@@ -532,6 +591,12 @@ public class StarlingActivity extends NativeActivity {
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent != null) setIntent(intent);
+    }
+
+    @Override
     protected void onStop() {
         GameRecordingService.finishNow();
         stopService(new Intent(this, GameRecordingService.class));
@@ -824,6 +889,7 @@ public class StarlingActivity extends NativeActivity {
     public void restart(String message) {
         Intent again = new Intent(this, LauncherActivity.class);
         again.putExtra(LauncherActivity.AFTER, android.os.Process.myPid());
+        again.putExtra(EXTRA_GAME_FOLDER, gameFolder());
         if (message != null && !message.isEmpty()) {
             again.putExtra(LauncherActivity.MESSAGE, message);
         }

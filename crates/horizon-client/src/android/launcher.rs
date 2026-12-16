@@ -1573,12 +1573,24 @@ impl Launcher {
         if self.exit_confirmation
             || self.chooser.is_some()
             || self.worker.is_some()
-            || self.session_worker.is_some()
             || self.launch_pending_tick
         {
             return Ok(());
         }
         if self.login.pending() {
+            return Ok(());
+        }
+        if self.session_worker.is_some() {
+            // A background session pre-warm may already be running when Play is tapped; mark
+            // the launch pending so completion proceeds directly into the game.
+            if !self.launching {
+                self.launching = true;
+                self.error = None;
+                self.catalog.status = "Preparing account session and appearance...".into();
+                if let Some(window) = &self.window {
+                    window.request_redraw();
+                }
+            }
             return Ok(());
         }
         crate::diagnostics::heartbeat(
@@ -1594,6 +1606,7 @@ impl Launcher {
         let replay_for_volt = self.pending_replay.is_some();
         if !replay_for_volt {
             if !crate::rust_handoff::resources_ready(&self.home) {
+                self.launching = false;
                 if self.worker.is_none() {
                     let Some(library_dir) = crate::platform::native_library_dir() else {
                         return Err("Android could not locate the app's native libraries.".into());

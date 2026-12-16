@@ -116,7 +116,7 @@ public final class DiagnosticsActivity extends Activity {
         root.addView(status);
         View.OnClickListener retry = new View.OnClickListener() {
             @Override public void onClick(View view) {
-                startActivity(new Intent(DiagnosticsActivity.this, GameActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                startActivity(StarlingActivity.directGameIntent(DiagnosticsActivity.this, null));
                 finish();
             }
         };

@@ -59,7 +59,9 @@ public final class LauncherActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            play();
+                            if (!isFinishing()) {
+                                play(true);
+                            }
                         }
                     });
                 }
@@ -74,7 +76,7 @@ public final class LauncherActivity extends Activity {
                 @Override
                 public void run() {
                     copying.dismiss();
-                    play();
+                    play(false);
                 }
             });
         } else if (StartupRecovery.interrupted(this)) {
@@ -82,15 +84,24 @@ public final class LauncherActivity extends Activity {
                     .putExtra(StartupRecovery.RECOVERY, true));
             finish();
         } else {
-            play();
+            play(false);
         }
     }
 
-    private void play() {
+    private void play(boolean allowReturnToLauncher) {
+        if (allowReturnToLauncher
+                && StarlingActivity.consumeLauncherOpen(this)
+                && StarlingActivity.openHostLauncher(this)) {
+            finish();
+            overridePendingTransition(0, 0);
+            return;
+        }
         // The game's own task (singleTask): it stays in the recents, this one does not.
-        Intent game = new Intent(this, GameActivity.class);
-        game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        startActivity(game);
+        Intent intent = getIntent();
+        String requested = intent != null
+                ? intent.getStringExtra(StarlingActivity.EXTRA_GAME_FOLDER)
+                : null;
+        startActivity(StarlingActivity.directGameIntent(this, requested));
         finish();
         // Straight into the game's black first frame, no window animation between.
         overridePendingTransition(0, 0);

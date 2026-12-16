@@ -408,6 +408,27 @@ fn ensure_direct_launcher_markers(private_home: &Path, storage_root: &Path, prof
     if !name.trim().is_empty() {
         obj.insert("name".into(), serde_json::json!(name.trim()));
     }
+    // Starling v0.9.1's ha_launcher::catalog::Config::load deserializes with
+    // serde_json::from_value(...).unwrap_or_default(), and its BackgroundMode only accepts
+    // "solid" and "gradient". Stash Volt-only variants in an unknown sibling field (restored
+    // in catalog::Config::load) so Starling never falls back to open_directly = false /
+    // onboarding = unseen and opens its own launcher dashboard or onboarding dialog.
+    let volt_background_mode = obj
+        .get_mut("theme")
+        .and_then(|theme| theme.as_object_mut())
+        .and_then(|theme| {
+            let mode = theme.get("background_mode")?.as_str()?;
+            if matches!(mode, "solid" | "gradient") {
+                None
+            } else {
+                let saved = mode.to_owned();
+                theme.insert("background_mode".into(), serde_json::json!("solid"));
+                Some(saved)
+            }
+        });
+    if let Some(mode) = volt_background_mode {
+        obj.insert("volt_background_mode".into(), serde_json::json!(mode));
+    }
     let text = serde_json::to_string_pretty(&obj).map_err(|e| e.to_string())?;
     let part = storage_root.join("android-launcher.rust.partial");
     std::fs::write(&part, format!("{text}\n")).map_err(|e| e.to_string())?;
