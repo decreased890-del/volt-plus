@@ -7,9 +7,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -33,6 +35,8 @@ final class NativeMods {
     static final String STOCK_BUILD_COMMIT = "8eb271b31629aa7941618596b70ca93fc576fcb5";
     private static final String NATIVE_LIBS = "native-libs";
     private static final String NATIVE_LIBS_RECORD = "native-mods.json";
+    /** Kept under `files/native/` so stock `native_libs_follow()` renames do not erase it. */
+    private static final String STOCK_APK = "stock-apk";
     /** Beside a build's library: the `stamp` of the install it was made under (native_builds.rs). */
     private static final String APK = "apk";
     /** Starts that ended before the first frame, after which the build is set aside. */
@@ -93,30 +97,139 @@ final class NativeMods {
 
     /** Whether Compile v2 `files/native-libs/` holds at least one mod for `STOCK_BUILD_COMMIT`. */
     static boolean hasActiveStoreLibs(Context context) {
+        return hasActiveStoreLibs(context, null);
+    }
+
+    /**
+     * Whether Compile v2 `files/native-libs/` holds at least one staged library compiled under this
+     * exact APK install for `STOCK_BUILD_COMMIT` AND still installed and enabled in `playerFolder`.
+     */
+    static boolean hasActiveStoreLibs(Context context, String playerFolder) {
         File folder = new File(context.getFilesDir(), NATIVE_LIBS);
         String recordText = read(new File(folder, NATIVE_LIBS_RECORD));
         String aboutText = read(new File(folder, "build.json"));
         if (recordText == null || aboutText == null) {
             return false;
         }
+        String stamp = stamp(context);
+        if (stamp == null || !stamp.equals(read(new File(dir(context), STOCK_APK)))) {
+            return false;
+        }
         try {
-            if (!STOCK_BUILD_COMMIT.equals(new JSONObject(aboutText).optString("build"))) {
+            JSONObject about = new JSONObject(aboutText);
+            if (!STOCK_BUILD_COMMIT.equals(about.optString("build"))) {
                 return false;
             }
             JSONArray libraries = new JSONObject(recordText).optJSONArray("libraries");
-            return libraries != null && libraries.length() > 0;
+            if (libraries == null || libraries.length() == 0) {
+                return false;
+            }
+            boolean hasLibraryFile = false;
+            for (int i = 0; i < libraries.length(); i++) {
+                JSONObject entry = libraries.optJSONObject(i);
+                String fileName = entry == null ? "" : entry.optString("file").trim();
+                if (!fileName.isEmpty()
+                        && !fileName.contains("/")
+                        && !fileName.contains("\\")
+                        && !fileName.startsWith(".")
+                        && new File(folder, fileName).isFile()) {
+                    hasLibraryFile = true;
+                    break;
+                }
+            }
+            if (!hasLibraryFile) {
+                return false;
+            }
+            String resolved = (playerFolder != null && !playerFolder.isEmpty())
+                    ? playerFolder
+                    : StarlingActivity.playerFolder(context);
+            File playerDir = (resolved != null && !resolved.isEmpty())
+                    ? new File(resolved)
+                    : context.getFilesDir();
+            if (!hasInstalledNativeModFiles(new File(playerDir, "sunrise-native-mods"))) {
+                return false;
+            }
+            JSONArray mods = about.optJSONArray("mods");
+            if (mods != null && mods.length() > 0) {
+                Set<String> disabled = readDisabledMods(new File(playerDir, "sunrise-mods.txt"));
+                boolean anyEnabled = false;
+                for (int i = 0; i < mods.length(); i++) {
+                    JSONObject mod = mods.optJSONObject(i);
+                    String id = mod == null ? "" : mod.optString("id").trim();
+                    if (!id.isEmpty() && !disabled.contains(id)) {
+                        anyEnabled = true;
+                        break;
+                    }
+                }
+                if (!anyEnabled) {
+                    return false;
+                }
+            }
+            return true;
         } catch (JSONException e) {
             return false;
         }
     }
 
+    private static boolean hasInstalledNativeModFiles(File nativeDir) {
+        if (!nativeDir.isDirectory()) {
+            return false;
+        }
+        File[] files = nativeDir.listFiles();
+        if (files == null) {
+            return false;
+        }
+        for (File file : files) {
+            String name = file.getName();
+            if (file.isFile() && (name.endsWith(".smod") || name.endsWith(".hnmod"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Set<String> readDisabledMods(File modsFile) {
+        Set<String> disabled = new HashSet<>();
+        String text = read(modsFile);
+        if (text == null) {
+            return disabled;
+        }
+        for (String line : text.split("\n")) {
+            int sep = line.indexOf(':');
+            if (sep <= 0) {
+                continue;
+            }
+            String key = line.substring(0, sep).trim();
+            String value = line.substring(sep + 1).trim();
+            if ("false".equals(value) && key.startsWith("mod.") && key.length() > 4) {
+                disabled.add(key.substring(4));
+            }
+        }
+        return disabled;
+    }
+
     /**
-     * The bundled stock v0.9.1 runtime when active Compile v2 mods are staged for it, else null
-     * so the patched Volt UI library runs. Shares the `starts` crash-loop guard with `chosen`.
+     * The bundled stock v0.9.1 runtime when active Compile v2 mods are staged for this exact APK
+     * install and active profile, else null so the patched Volt UI library runs. Stale staged
+     * records left over from a previous APK install are paused automatically so updates never drop
+     * silently into base Starling. Shares the `starts` crash-loop guard with `chosen`.
      */
     static File chosenStock(Context context) {
         File library = stockLibrary(context);
-        if (library == null || !hasActiveStoreLibs(context)) {
+        if (library == null) {
+            return null;
+        }
+        File folder = new File(context.getFilesDir(), NATIVE_LIBS);
+        if (!new File(folder, NATIVE_LIBS_RECORD).isFile()) {
+            return null;
+        }
+        String stamp = stamp(context);
+        if (stamp == null || !stamp.equals(read(new File(dir(context), STOCK_APK)))) {
+            setAsideStock(context, "Volt updated, so native mods were paused to load Volt UI. "
+                    + "Open Mods to enable them again.");
+            return null;
+        }
+        if (!hasActiveStoreLibs(context, null)) {
             return null;
         }
         File dir = dir(context);
@@ -142,9 +255,20 @@ final class NativeMods {
                 + "), so Volt started without native mods.");
     }
 
+    /** Pause any staged native-mod build or Compile v2 store libs so the next start uses Volt UI. */
+    static void clearStock(Context context) {
+        new File(new File(context.getFilesDir(), NATIVE_LIBS), NATIVE_LIBS_RECORD).delete();
+        File dir = dir(context);
+        new File(dir, STOCK_APK).delete();
+        new File(dir, "current").delete();
+        new File(dir, "starts").delete();
+        new File(dir, "notice").delete();
+    }
+
     private static void setAsideStock(Context context, String notice) {
         new File(new File(context.getFilesDir(), NATIVE_LIBS), NATIVE_LIBS_RECORD).delete();
         File dir = dir(context);
+        new File(dir, STOCK_APK).delete();
         new File(dir, "starts").delete();
         write(new File(dir, "notice"), notice);
     }

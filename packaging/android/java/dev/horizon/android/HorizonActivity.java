@@ -786,6 +786,17 @@ public final class HorizonActivity extends android.app.NativeActivity {
         return shared != null ? shared : getFilesDir().getAbsolutePath();
     }
 
+    /** Whether launching `playerFolder` will run stock Starling v0.9.1 for Compile v2 mods. */
+    public boolean isStockRuntimePending(final String playerFolder) {
+        return io.github.juanluci.starling.StarlingActivity.isStockRuntimePending(
+                this, playerFolder);
+    }
+
+    /** Pauses staged native-mod runtimes so the next launch uses the patched Volt UI engine. */
+    public void clearStockRuntime() {
+        io.github.juanluci.starling.StarlingActivity.clearStockRuntime(this);
+    }
+
     /** Launch Starling in process `:rust` using the launcher-selected profile directory. */
     public boolean launchRust(final String storageFolder, final String playerFolder) {
         try {

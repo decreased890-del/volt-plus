@@ -59,6 +59,7 @@ pub(super) struct Launcher {
     install_cancelled: Arc<std::sync::atomic::AtomicBool>,
     install_transfer: crate::catalog::TransferTracker,
     installed_cache: Option<(Instant, bool)>,
+    pub(super) stock_runtime_cache: Option<(Instant, PathBuf, bool)>,
     road_game: Option<cross_road::RoadGame>,
     auto_launch_after_install: bool,
     pub(super) anim: pages::AnimState,
@@ -203,10 +204,13 @@ fn spawn_launcher_save_worker() -> mpsc::Sender<LauncherSaveJob> {
                 }
                 if let Some((game_home, mut t)) = touch {
                     let _ = std::fs::create_dir_all(&game_home);
-                    if !t.is_default_preset() {
-                        let _ = t.save_replace_preset(&game_home);
+                    let saved = if !t.is_default_preset() {
+                        t.save_replace_preset(&game_home).is_ok()
                     } else {
-                        let _ = t.save_to(&game_home.join("horizon-touch.json"));
+                        t.save_to(&game_home.join("horizon-touch.json")).is_ok()
+                    };
+                    if saved {
+                        crate::rust_handoff::mirror_launcher_touch(&game_home);
                     }
                 }
                 if let Some(ack) = flush_ack {
@@ -230,6 +234,21 @@ impl Launcher {
         let ready = crate::rust_handoff::resources_ready(&self.home);
         self.installed_cache = Some((Instant::now(), ready));
         ready
+    }
+
+    /// Whether tapping Play for the currently selected profile will boot stock Starling v0.9.1
+    /// for active Compile v2 native mods (cached briefly per profile folder).
+    pub(super) fn stock_runtime_pending_for_display(&mut self) -> bool {
+        let game_home = self.catalog.config.game_home(&self.home);
+        if let Some((checked, cached_home, pending)) = self.stock_runtime_cache.as_ref()
+            && checked.elapsed() < Duration::from_secs(2)
+            && *cached_home == game_home
+        {
+            return *pending;
+        }
+        let pending = crate::platform::is_stock_runtime_pending(&game_home);
+        self.stock_runtime_cache = Some((Instant::now(), game_home, pending));
+        pending
     }
 
     /// Whether a new wallpaper video frame should be pulled this redraw.
@@ -544,7 +563,9 @@ impl Launcher {
                     horizon_client::osk::Output::Close => false,
                 };
                 if handled {
-                    let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
+                    if tc.settings.save_to(&game_home.join("horizon-touch.json")).is_ok() {
+                        crate::rust_handoff::mirror_launcher_touch(&game_home);
+                    }
                     crate::platform::hide();
                 }
             }
@@ -556,7 +577,9 @@ impl Launcher {
                         &output,
                     ))
             {
-                let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
+                if tc.settings.save_to(&game_home.join("horizon-touch.json")).is_ok() {
+                    crate::rust_handoff::mirror_launcher_touch(&game_home);
+                }
                 if horizon_client::touch_ui::output_dismisses(&output) {
                     crate::platform::hide();
                 }
@@ -982,6 +1005,7 @@ impl Launcher {
             feedback: None,
             install: Arc::default(),
             installed_cache: None,
+            stock_runtime_cache: None,
             install_paused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             install_cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             install_transfer: Default::default(),
@@ -1486,7 +1510,9 @@ impl Launcher {
         if let Some(tc) = &mut self.control_editor {
             let game_home = self.catalog.config.game_home(&self.home);
             if tc.request_editor_back() {
-                let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
+                if tc.settings.save_to(&game_home.join("horizon-touch.json")).is_ok() {
+                    crate::rust_handoff::mirror_launcher_touch(&game_home);
+                }
                 self.control_editor = None;
             }
             return;
@@ -1832,6 +1858,7 @@ impl Launcher {
             self.invalidate_settings_cache();
             self.launching = false;
             self.installed_cache = None;
+            self.stock_runtime_cache = None;
             self.catalog.status = "rust is running.".into();
             return Ok(());
         }
@@ -2488,6 +2515,7 @@ impl Launcher {
         if let Some(result) = self.worker.as_ref().and_then(|w| w.try_recv().ok()) {
             self.worker = None;
             self.installed_cache = None;
+            self.stock_runtime_cache = None;
             if self.install_cancelled.load(std::sync::atomic::Ordering::Relaxed) {
                 self.road_game = None;
                 self.auto_launch_after_install = false;

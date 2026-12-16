@@ -1358,7 +1358,7 @@ index 4b396a0..19adc0e 100644
          if let Some(project) = &card.removing {
              draw_confirm(&mut ui, &project.title, &mut drawn);
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs b/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
-index 6653811..84b2537 100644
+index 6653811..2e4e7c8 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
 @@ -69,10 +69,24 @@ const ID: &str = "starling-native-builds";
@@ -1590,7 +1590,41 @@ index 6653811..84b2537 100644
      put_native_libs(&libraries, &wanted)?;
      shared
          .lock()
-@@ -1130,13 +1230,13 @@ fn native_game_for(
+@@ -998,6 +1098,15 @@ fn put_native_libs(
+     }
+     std::fs::rename(&next, &folder).map_err(io(&folder))?;
+     let _ = std::fs::remove_dir_all(&old);
++    if has_stock_store_runtime() {
++        let root = dir();
++        if libraries.is_empty() {
++            let _ = std::fs::remove_file(root.join("stock-apk"));
++        } else if let Some(stamp) = apk_stamp() {
++            std::fs::create_dir_all(&root).map_err(io(&root))?;
++            std::fs::write(root.join("stock-apk"), stamp).map_err(io(&root))?;
++        }
++    }
+     Ok(())
+ }
+ 
+@@ -1008,6 +1117,17 @@ fn native_libs_mods() -> Option<BTreeSet<String>> {
+     if !loads_store_builds() || !folder.join(store::RECORD).is_file() {
+         return None;
+     }
++    if has_stock_store_runtime() {
++        let Some(stamp) = apk_stamp() else {
++            return None;
++        };
++        let recorded = std::fs::read_to_string(dir().join("stock-apk"))
++            .ok()
++            .map(|t| t.trim().to_owned());
++        if recorded.as_deref() != Some(stamp.as_str()) {
++            return None;
++        }
++    }
+     let about = std::fs::read_to_string(folder.join("build.json"))
+         .ok()
+         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+@@ -1130,13 +1250,13 @@ fn native_game_for(
              NativeGameAct::Compile,
          ));
      }
@@ -1606,7 +1640,7 @@ index 6653811..84b2537 100644
          game.buttons.push((
              tr("starling.mods.native.play_without", &[]),
              NativeGameAct::PlayWithout,
-@@ -1396,7 +1496,8 @@ fn build_in_store(
+@@ -1396,7 +1516,8 @@ fn build_in_store(
  ) -> Result<(Vec<store::Library>, Vec<String>), String> {
      let abi = releases::process_abi();
      let mut pending = Vec::new();
@@ -1616,7 +1650,7 @@ index 6653811..84b2537 100644
          let path = wanted
              .iter()
              .find(|(_, x)| x == w)
-@@ -1406,14 +1507,16 @@ fn build_in_store(
+@@ -1406,14 +1527,16 @@ fn build_in_store(
          if body.len() > LARGEST_REQUEST {
              return Err(format!("{} is too big to compile.", w.id));
          }
@@ -1640,7 +1674,7 @@ index 6653811..84b2537 100644
          *asked += 1;
          let answer: serde_json::Value = agent
              .post(&format!("{server}/v2/mod?build={}&abi={abi}", build.build))
-@@ -1482,7 +1585,10 @@ fn build_set_in_store(
+@@ -1482,7 +1605,10 @@ fn build_set_in_store(
      }
      {
          let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1652,7 +1686,7 @@ index 6653811..84b2537 100644
          s.building_since = None;
      }
      *asked += 1;
-@@ -1525,11 +1631,13 @@ fn wait_in_store(
+@@ -1525,11 +1651,13 @@ fn wait_in_store(
      let repo = store::STORE_REPO;
      let tag = store::mods_tag(&build.build);
      let mut failed = Vec::new();
@@ -1668,7 +1702,7 @@ index 6653811..84b2537 100644
      let started = Instant::now();
      let mut stale = BTreeMap::new();
      let mut built = Vec::new();
-@@ -1569,6 +1677,19 @@ fn wait_in_store(
+@@ -1569,6 +1697,19 @@ fn wait_in_store(
              }
              still.push((w, job));
          }
@@ -1688,7 +1722,7 @@ index 6653811..84b2537 100644
          pending = still;
          if pending.is_empty() {
              break;
-@@ -1635,22 +1756,36 @@ fn told(
+@@ -1635,22 +1776,36 @@ fn told(
      let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);
      match status["state"].as_str() {
          Some("starting") => {
@@ -1728,7 +1762,7 @@ index 6653811..84b2537 100644
          }
          Some("done") => return Ok(Some(status)),
          Some("failed") => {
-@@ -1750,11 +1885,17 @@ fn wait_on_github(
+@@ -1750,11 +1905,17 @@ fn wait_on_github(
      asked: &mut u32,
  ) -> Result<(serde_json::Value, String), String> {
      let tags = store::results_tags(job);
@@ -1751,7 +1785,7 @@ index 6653811..84b2537 100644
      // A failure there at the first look that may pass is the last build's, and the service builds
      // the job again (a failure for good it answers as it is): only a failure since is this one's.
      let mut stale = None;
-@@ -1845,40 +1986,68 @@ fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String
+@@ -1845,40 +2006,68 @@ fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String
      let custom = for_development.is_none().then(custom_server).flatten();
      // Starling's own service builds in Starling's own repository, also before its answer says so.
      let own_service = for_development.is_none() && custom.is_none();
@@ -1834,7 +1868,7 @@ index 6653811..84b2537 100644
              .set("Content-Type", "application/octet-stream")
              .send_bytes(&body)
              .map_err(service_error)?
-@@ -1895,7 +2064,7 @@ fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String
+@@ -1895,7 +2084,7 @@ fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String
          if started.elapsed() > WAKING {
              return Err("The build server did not wake up. Try again later.".into());
          }
@@ -1843,7 +1877,7 @@ index 6653811..84b2537 100644
          std::thread::sleep(POLL * 3);
      };
      if !plain(&job) {
-@@ -1928,7 +2097,14 @@ fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String
+@@ -1928,7 +2117,14 @@ fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String
      if want.len() != 64 || size == 0 {
          return Err("The build does not say its SHA-256.".into());
      }
@@ -1859,7 +1893,7 @@ index 6653811..84b2537 100644
      let name = format!("{COMPILED}{job}");
      let folder = dir().join(&name);
      std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-@@ -2117,11 +2293,13 @@ impl crate::game::ClientGame<'_> {
+@@ -2117,11 +2313,13 @@ impl crate::game::ClientGame<'_> {
                      .unwrap_or_else(PoisonError::into_inner)
                      .compiling;
                  // The warning first: the button pressed is its first.
@@ -1874,15 +1908,16 @@ index 6653811..84b2537 100644
                  });
              }
              NativeGameAct::ShowCompile => self.client.native_builds.stage = Some(Stage::Compiling),
-@@ -2129,6 +2307,7 @@ impl crate::game::ClientGame<'_> {
+@@ -2129,6 +2327,8 @@ impl crate::game::ClientGame<'_> {
              NativeGameAct::PlayWithout => {
                  let _ = std::fs::remove_file(dir().join("current"));
                  let _ = std::fs::remove_file(dir().join("starts"));
++                let _ = std::fs::remove_file(dir().join("stock-apk"));
 +                let _ = std::fs::remove_file(native_libs().join(store::RECORD));
              }
              NativeGameAct::BuildServer => {
                  crate::android::ask_build_server(custom_server().as_deref().unwrap_or(""));
-@@ -2153,7 +2332,8 @@ impl crate::game::ClientGame<'_> {
+@@ -2153,7 +2353,8 @@ impl crate::game::ClientGame<'_> {
          let _ = std::thread::Builder::new()
              .name("native builds".into())
              .spawn(move || {
@@ -1892,7 +1927,7 @@ index 6653811..84b2537 100644
                  if let Err(e) = &builds {
                      log::info!("Sunrise: no native mod builds listed: {e}");
                  }
-@@ -2184,23 +2364,6 @@ impl crate::game::ClientGame<'_> {
+@@ -2184,23 +2385,6 @@ impl crate::game::ClientGame<'_> {
                  self.client.settings.mods.native_game = game;
              }
          }
@@ -1916,7 +1951,7 @@ index 6653811..84b2537 100644
          let card = &mut self.client.native_builds;
          if !card.noticed.get() && self.client.title.0.is_some() && card.stage.is_none() {
              card.noticed.set(true);
-@@ -2242,7 +2405,7 @@ impl crate::game::ClientGame<'_> {
+@@ -2242,7 +2426,7 @@ impl crate::game::ClientGame<'_> {
          self.client.native_builds.stage.is_some()
      }
  
@@ -1925,7 +1960,7 @@ index 6653811..84b2537 100644
      pub(super) fn draw_native_builds(&self, batch: &mut HudBatch) {
          let Some(stage) = self.client.native_builds.stage.clone() else {
              return;
-@@ -2275,354 +2438,679 @@ impl crate::game::ClientGame<'_> {
+@@ -2275,354 +2459,679 @@ impl crate::game::ClientGame<'_> {
              )
          };
          let current = chosen();
@@ -2303,16 +2338,16 @@ index 6653811..84b2537 100644
 +                content_h += 10.0;
 +            }
 +            content_h += danger_h;
-         }
--        for line in &lines {
--            ui.text(Face::Regular, 13.0, x + pad, ty, color::MUTED, line);
--            ty += 19.0;
++        }
 +        if safety_h > 0.0 {
 +            if !body_lines.is_empty() || danger_h > 0.0 || show_bar {
 +                content_h += 10.0;
 +            }
 +            content_h += safety_h;
-+        }
+         }
+-        for line in &lines {
+-            ui.text(Face::Regular, 13.0, x + pad, ty, color::MUTED, line);
+-            ty += 19.0;
 +
 +        let mut btn_h_total = close_h;
 +        if !list_rows.is_empty() {
@@ -2634,16 +2669,16 @@ index 6653811..84b2537 100644
 +                s.status.clone()
 +            };
 +            (label, s.phase.min(3), computed.clamp(0.0, 1.0), elapsed)
-         };
--        let now = Instant::now();
--        let card = &self.client.native_builds;
++        };
 +
 +        let target = &self.client.native_builds.compile_target;
 +        let heading = if target.is_empty() {
 +            "Compiling native mods".to_owned()
 +        } else {
 +            format!("Compiling {target}")
-+        };
+         };
+-        let now = Instant::now();
+-        let card = &self.client.native_builds;
 +        let timer = format!("{:02}:{:02}", elapsed_secs / 60, elapsed_secs % 60);
 +        let pct = (frac * 100.0).round() as u32;
 +        let pct_text = format!("{pct}%");
@@ -2760,7 +2795,7 @@ index 6653811..84b2537 100644
 +            py + 12.0,
 +            vm::TEXT_PRI,
 +            &pct_text,
-+        );
+         );
 +
 +        draw_satin_bar(&mut ui, px + 18.0, py + 44.0, pw - 36.0, 14.0, frac);
 +        draw_step_row(&mut ui, px + 18.0, py + 72.0, pw - 36.0, phase);
@@ -2772,7 +2807,7 @@ index 6653811..84b2537 100644
 +            py + ph + 10.0,
 +            vm::TEXT_MUTED,
 +            "Compiling continues in the background if you hide this window.",
-         );
++        );
 +
 +        let hide_w = 150.0_f32;
 +        let hide_h = 30.0_f32;
@@ -2853,11 +2888,12 @@ index 6653811..84b2537 100644
          self.native_builds_press(at);
          true
      }
-@@ -2682,17 +3170,24 @@ impl crate::game::ClientGame<'_> {
+@@ -2682,17 +3191,25 @@ impl crate::game::ClientGame<'_> {
              }
              Act::StopUsing => {
                  let _ = std::fs::remove_file(dir().join("current"));
 +                let _ = std::fs::remove_file(dir().join("starts"));
++                let _ = std::fs::remove_file(dir().join("stock-apk"));
 +                let _ = std::fs::remove_file(native_libs().join(store::RECORD));
                  self.client.native_builds.stage = Some(Stage::List);
              }
@@ -2879,7 +2915,7 @@ index 6653811..84b2537 100644
                  let card = &mut self.client.native_builds;
                  card.on_github = github;
                  card.stage = Some(Stage::Compiling);
-@@ -2702,9 +3197,23 @@ impl crate::game::ClientGame<'_> {
+@@ -2702,9 +3219,23 @@ impl crate::game::ClientGame<'_> {
                      if s.compiling {
                          return;
                      }
@@ -2904,7 +2940,7 @@ index 6653811..84b2537 100644
                  }
                  let _ = std::thread::Builder::new()
                      .name("native mod compile".into())
-@@ -2751,3 +3260,362 @@ fn for_build(bundle: &sunrise_mod_package::index::native::Bundle) -> Result<Vec<
+@@ -2751,3 +3282,362 @@ fn for_build(bundle: &sunrise_mod_package::index::native::Bundle) -> Result<Vec<
      }
      Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
  }

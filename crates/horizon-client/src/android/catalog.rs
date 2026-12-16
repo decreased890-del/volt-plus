@@ -4212,7 +4212,9 @@ impl Catalog {
                             touch.preset_name = name.clone();
                         }
                         touch.preset_description = desc;
-                        let _ = touch.save_replace_preset(&game_home);
+                        if touch.save_replace_preset(&game_home).is_ok() {
+                            crate::rust_handoff::mirror_launcher_touch(&game_home);
+                        }
                         self.status = format!(
                             "Updated {} preset '{}'.",
                             touch.control_style.label(),
@@ -4236,7 +4238,9 @@ impl Catalog {
                                 final_name
                             );
                         } else {
-                            let _ = touch.save_new_preset(&game_home, &final_name, &desc);
+                            if touch.save_new_preset(&game_home, &final_name, &desc).is_ok() {
+                                crate::rust_handoff::mirror_launcher_touch(&game_home);
+                            }
                             self.status = format!(
                                 "Saved new {} preset '{}' (controls/{}/{}.json).",
                                 touch.control_style.label(),

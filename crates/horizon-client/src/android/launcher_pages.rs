@@ -380,6 +380,7 @@ pub(super) enum Action {
     UiOpacityDelta(i8),
     SettingsCat(SettingsCategory),
     Play,
+    ClearStockRuntime,
     PauseInstall,
     CancelInstall,
     OpenRoadGame,
@@ -2118,6 +2119,7 @@ impl Launcher {
         } else if page == Page::Play {
             use horizon_client::official_install::InstallStage;
             let installed = self.installed_for_display();
+            let stock_pending = installed && self.stock_runtime_pending_for_display();
             let installing = self.worker.is_some();
             let progress = *self.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if installing {
@@ -2189,6 +2191,20 @@ impl Launcher {
                 let label = if is_launching { "Launching rust..." } else if installed {
                     "Play rust"
                 } else { "Play rust (26.3)" };
+                if stock_pending && !is_launching {
+                    let pill_w = (w * 0.56).clamp(270.0, 410.0).min((w - 24.0).max(160.0));
+                    let pill_rect = [(w - pill_w) * 0.5, h - 112.0, pill_w, 24.0];
+                    ui.rounded(pill_rect[0], pill_rect[1], pill_rect[2], pill_rect[3], 12.0, my3_surface_high());
+                    ui.stroke_rounded(pill_rect[0], pill_rect[1], pill_rect[2], pill_rect[3], 12.0, 1.0, my3_border());
+                    ui.centered_fit(
+                        Face::Medium,
+                        10.0,
+                        [pill_rect[0] + 10.0, pill_rect[1], pill_rect[2] - 20.0, pill_rect[3]],
+                        my3_text(),
+                        "Native mods on (base Starling) · Return to Volt UI",
+                    );
+                    self.targets.push((pill_rect, Action::ClearStockRuntime));
+                }
                 let play_w = (w * 0.34).clamp(210.0, 310.0);
                 let play_rect = [(w - play_w) * 0.5, h - 46.0, play_w, 40.0];
                 ui.rounded(play_rect[0], play_rect[1], play_rect[2], play_rect[3], 20.0, my3_surface_high());
@@ -10668,6 +10684,11 @@ impl Launcher {
             other => other,
         };
         match action {
+            Some(Action::ClearStockRuntime) => {
+                crate::platform::clear_stock_runtime();
+                self.stock_runtime_cache = None;
+                self.catalog.status = "Native mods paused. Next launch uses Volt UI.".into();
+            }
             Some(Action::PauseInstall) => {
                 let next = !self.install_paused.load(Ordering::Relaxed);
                 self.install_paused.store(next, Ordering::Relaxed);
@@ -11015,10 +11036,13 @@ impl Launcher {
             Some(Action::CloseControlEditor) => {
                 if let Some(mut tc) = self.control_editor.take() {
                     let game_home = self.catalog.config.game_home(&self.home);
-                    if !tc.settings.is_default_preset() {
-                        let _ = tc.settings.save_replace_preset(&game_home);
+                    let saved = if !tc.settings.is_default_preset() {
+                        tc.settings.save_replace_preset(&game_home).is_ok()
                     } else {
-                        let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
+                        tc.settings.save_to(&game_home.join("horizon-touch.json")).is_ok()
+                    };
+                    if saved {
+                        crate::rust_handoff::mirror_launcher_touch(&game_home);
                     }
                     self.catalog.status = format!(
                         "Saved {} preset '{}'.",
@@ -11108,6 +11132,7 @@ impl Launcher {
                     let mut touch = self.touch_settings();
                     if let Ok(meta) = touch.save_or_replace_preset_by_name(&game_home, &name, &desc)
                     {
+                        crate::rust_handoff::mirror_launcher_touch(&game_home);
                         self.invalidate_settings_cache();
                         self.catalog.status = format!(
                             "Replaced {} preset '{}' (controls/{}/{}.json).",
@@ -13566,7 +13591,9 @@ impl Launcher {
                     tc.settings.save_async();
                 }
                 if closed || tc.editor.is_none() {
-                    let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
+                    if tc.settings.save_to(&game_home.join("horizon-touch.json")).is_ok() {
+                        crate::rust_handoff::mirror_launcher_touch(&game_home);
+                    }
                     self.catalog.status = format!(
                         "Saved {} preset '{}' (controls/{}/{}.json).",
                         tc.settings.control_style.label(),

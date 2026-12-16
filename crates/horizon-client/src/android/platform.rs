@@ -799,6 +799,30 @@ pub fn apply_high_refresh_rate(preferred_hz: u16) {
     });
 }
 
+/// Whether launching `player_folder` will run stock Starling v0.9.1 for active Compile v2 mods.
+pub fn is_stock_runtime_pending(player_folder: &std::path::Path) -> bool {
+    let player_str = player_folder.to_string_lossy().into_owned();
+    with_context(|env, activity| {
+        let j_player = JObject::from(env.new_string(&player_str)?);
+        env.call_method(
+            activity,
+            "isStockRuntimePending",
+            "(Ljava/lang/String;)Z",
+            &[JValue::Object(&j_player)],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+/// Pauses staged native-mod runtimes so the next launch uses the patched Volt UI engine.
+pub fn clear_stock_runtime() {
+    let _ = with_context(|env, activity| {
+        env.call_method(activity, "clearStockRuntime", "()V", &[])?;
+        Ok(())
+    });
+}
+
 /// Launches the bundled `rust` NativeActivity (`io.github.juanluci.starling.GameActivity`) in
 /// process `:rust`, passing the storage folder prepared by Volt Plus.
 pub fn launch_rust(storage_folder: &std::path::Path, player_folder: &std::path::Path) -> bool {

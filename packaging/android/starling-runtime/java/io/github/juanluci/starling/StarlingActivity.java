@@ -91,6 +91,8 @@ public class StarlingActivity extends NativeActivity {
 
     /** The build with native mods this game runs (loadGame), or null for the APK's own. */
     private File modBuild;
+    /** True when loadGame() booted the bundled unmodified Starling v0.9.1 runtime for mods. */
+    private boolean stockRuntimeActive;
 
     /** The build with native mods loaded in place of the APK's library (android_lib.rs). */
     private static final String GAME_LIBRARY = "STARLING_GAME_LIBRARY";
@@ -128,7 +130,9 @@ public class StarlingActivity extends NativeActivity {
                 // The game then marks no build as made for this install: none loads.
             }
         }
+        stockRuntimeActive = false;
         try {
+            Os.unsetenv(GAME_LIBRARY);
             Os.unsetenv(STOCK_RUNTIME_ACTIVE);
             Os.setenv(STOCK_RUNTIME, NativeMods.stockLibrary(this) != null ? "1" : "0", true);
         } catch (ErrnoException e) {
@@ -158,6 +162,7 @@ public class StarlingActivity extends NativeActivity {
                 System.load(stock.getPath());
                 // Do not point `modBuild` at read-only `nativeLibraryDir`.
                 modBuild = null;
+                stockRuntimeActive = true;
                 return;
             } catch (UnsatisfiedLinkError | ErrnoException e) {
                 try {
@@ -210,6 +215,17 @@ public class StarlingActivity extends NativeActivity {
         return allowed
                 ? new File(Environment.getExternalStorageDirectory(), name).getPath()
                 : null;
+    }
+
+    /** Whether the next launch for `playerDir` would use the stock Starling v0.9.1 runtime. */
+    public static boolean isStockRuntimePending(Context context, String playerDir) {
+        return NativeMods.stockLibrary(context) != null
+                && NativeMods.hasActiveStoreLibs(context, playerDir);
+    }
+
+    /** Pause staged native-mod runtimes so the next launch opens the patched Volt UI engine. */
+    public static void clearStockRuntime(Context context) {
+        NativeMods.clearStock(context);
     }
 
     /** Worlds/packs path shared by Open Folder and the Files document provider.
@@ -329,6 +345,12 @@ public class StarlingActivity extends NativeActivity {
         // Before super.onCreate starts the game's thread, which reads it first thing.
         onStorage(gameFolder());
         super.onCreate(savedInstanceState);
+        if (stockRuntimeActive) {
+            Toast.makeText(
+                    this,
+                    "Running base Starling v0.9.1 for active native mods. Disable them or tap Return to Volt UI in the launcher.",
+                    Toast.LENGTH_LONG).show();
+        }
         displayPreferences = new DisplayPreferences(this);
         gameRecording = new GameRecording(this);
         // Made here, on the UI thread: the game reads and writes it from its own.

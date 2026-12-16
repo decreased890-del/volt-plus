@@ -125,3 +125,13 @@ class FollowupContracts(unittest.TestCase):
         self.assertIn('tick_animated_cape', PATCH)
         self.assertIn('catalog_fetch_visible_icons', PATCH)
         self.assertIn('fn image_raw(', PATCH)
+
+    def test_launcher_touch_saves_mirror_to_game(self):
+        handoff = (ROOT / 'crates/horizon-client/src/android/rust_handoff.rs').read_text()
+        launcher = (ROOT / 'crates/horizon-client/src/android/launcher.rs').read_text()
+        pages = (ROOT / 'crates/horizon-client/src/android/launcher_pages.rs').read_text()
+        catalog = (ROOT / 'crates/horizon-client/src/android/catalog.rs').read_text()
+        self.assertIn('pub fn mirror_launcher_touch(home: &Path)', handoff)
+        self.assertGreaterEqual(launcher.count('mirror_launcher_touch('), 4)
+        self.assertGreaterEqual(pages.count('mirror_launcher_touch('), 3)
+        self.assertGreaterEqual(catalog.count('mirror_launcher_touch('), 2)

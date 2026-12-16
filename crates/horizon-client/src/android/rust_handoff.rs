@@ -90,6 +90,24 @@ pub fn sync_control_settings(home: &Path) -> Result<(), String> {
     std::fs::rename(part, target).map_err(|e| e.to_string())
 }
 
+/// Atomically mirrors `horizon-touch.json` to `sunrise-touch.json` right after an explicit
+/// launcher Control Studio edit so coarse 1–2 second Android filesystem timestamps cannot let
+/// `sync_control_settings`'s `rt >= lt` tie-breaker revert the freshly saved layout.
+pub fn mirror_launcher_touch(home: &Path) {
+    let launcher = home.join("horizon-touch.json");
+    let Ok(bytes) = std::fs::read(&launcher) else {
+        return;
+    };
+    if bytes.is_empty() {
+        return;
+    }
+    let game = home.join("sunrise-touch.json");
+    let part = game.with_extension("handoff.partial");
+    if std::fs::write(&part, &bytes).is_ok() {
+        let _ = std::fs::rename(part, game);
+    }
+}
+
 /// Pull `sunrise-graphics.txt` (and companion `sunrise-{extras,controller,mods,player}.txt`
 /// files) into their `horizon-*` mirrors whenever the bundled game engine wrote a copy with a
 /// newer or equal timestamp (or the launcher copy does not exist yet), so launcher reads always

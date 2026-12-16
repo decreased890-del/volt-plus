@@ -127,3 +127,38 @@ class VoltUiTests(unittest.TestCase):
         self.assertIn('action:key.drop', patch)
         self.assertIn('from_millis(320)', patch)
         self.assertIn('action:key.swapOffhand', patch)
+
+    def test_stock_runtime_gate_and_return_to_volt_ui(self):
+        java_dir = ROOT / 'packaging/android/starling-runtime/java/io/github/juanluci/starling'
+        native_mods = (java_dir / 'NativeMods.java').read_text()
+        starling_activity = (java_dir / 'StarlingActivity.java').read_text()
+        horizon_activity = (ROOT / 'packaging/android/java/dev/horizon/android/HorizonActivity.java').read_text()
+        platform_rs = (ROOT / 'crates/horizon-client/src/android/platform.rs').read_text()
+        launcher_rs = (ROOT / 'crates/horizon-client/src/android/launcher.rs').read_text()
+        launcher_pages = (ROOT / 'crates/horizon-client/src/android/launcher_pages.rs').read_text()
+        patch = (ROOT / 'packaging/android/engine-ui/volt-ui.patch').read_text()
+
+        for token in (
+            'STOCK_APK = "stock-apk"',
+            'sunrise-native-mods',
+            'sunrise-mods.txt',
+            'hasInstalledNativeModFiles',
+            'readDisabledMods',
+            'static void clearStock(Context context)',
+            'Volt updated, so native mods were paused',
+        ):
+            self.assertIn(token, native_mods)
+
+        self.assertIn('Os.unsetenv(GAME_LIBRARY);', starling_activity)
+        self.assertIn('public static boolean isStockRuntimePending(Context context, String playerDir)', starling_activity)
+        self.assertIn('public static void clearStockRuntime(Context context)', starling_activity)
+        self.assertIn('Running base Starling v0.9.1 for active native mods', starling_activity)
+
+        self.assertIn('public boolean isStockRuntimePending(final String playerFolder)', horizon_activity)
+        self.assertIn('public void clearStockRuntime()', horizon_activity)
+        self.assertIn('pub fn is_stock_runtime_pending(', platform_rs)
+        self.assertIn('pub fn clear_stock_runtime()', platform_rs)
+        self.assertIn('fn stock_runtime_pending_for_display(', launcher_rs)
+        self.assertIn('Action::ClearStockRuntime', launcher_pages)
+        self.assertIn('Return to Volt UI', launcher_pages)
+        self.assertIn('"stock-apk"', patch)
