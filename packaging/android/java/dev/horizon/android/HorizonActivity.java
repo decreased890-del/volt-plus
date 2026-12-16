@@ -104,6 +104,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
     @Override protected void onCreate(android.os.Bundle savedInstanceState) {
         loadGame();
         super.onCreate(savedInstanceState);
+        applyImmersiveBars();
         applyHighRefreshRate(this, 0);
         hideOsPointer(this);
     }
@@ -248,9 +249,46 @@ public final class HorizonActivity extends android.app.NativeActivity {
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
+            applyImmersiveBars();
             applyKeepScreenOn(getWindow());
             applyHighRefreshRate(this, 0);
             hideOsPointer(this);
+        }
+    }
+
+    private void applyImmersiveBars() {
+        try {
+            android.view.Window window = getWindow();
+            if (window == null) return;
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                android.view.WindowManager.LayoutParams lp = window.getAttributes();
+                lp.layoutInDisplayCutoutMode =
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                window.setAttributes(lp);
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                window.setDecorFitsSystemWindows(false);
+                android.view.WindowInsetsController ctrl = window.getInsetsController();
+                if (ctrl != null) {
+                    ctrl.hide(android.view.WindowInsets.Type.statusBars()
+                            | android.view.WindowInsets.Type.navigationBars());
+                    ctrl.setSystemBarsBehavior(
+                            android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            } else {
+                android.view.View decor = window.getDecorView();
+                if (decor != null) {
+                    decor.setSystemUiVisibility(
+                            android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                    | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                    | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                    | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                    | android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                                    | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                }
+            }
+        } catch (Throwable ignored) {
         }
     }
 

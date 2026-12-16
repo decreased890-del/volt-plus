@@ -875,6 +875,19 @@ impl Settings {
         let mut s: Self = std::fs::read(path)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
+            .or_else(|| {
+                for fallback_name in ["volt-touch.json", "sunrise-touch.json", "horizon-touch.json"] {
+                    let fb = path.with_file_name(fallback_name);
+                    if fb != path
+                        && let Some(parsed) = std::fs::read(&fb)
+                            .ok()
+                            .and_then(|b| serde_json::from_slice(&b).ok())
+                    {
+                        return Some(parsed);
+                    }
+                }
+                None
+            })
             .unwrap_or_default();
         s.sanitize();
         if s.control_style == ControlStyle::GoyControl

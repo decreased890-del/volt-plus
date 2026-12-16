@@ -207,7 +207,7 @@ fn spawn_launcher_save_worker() -> mpsc::Sender<LauncherSaveJob> {
                     let saved = if !t.is_default_preset() {
                         t.save_replace_preset(&game_home).is_ok()
                     } else {
-                        t.save_to(&game_home.join("horizon-touch.json")).is_ok()
+                        t.save_to(&game_home.join("volt-touch.json")).is_ok()
                     };
                     if saved {
                         crate::rust_handoff::mirror_launcher_touch(&game_home);
@@ -563,7 +563,7 @@ impl Launcher {
                     horizon_client::osk::Output::Close => false,
                 };
                 if handled {
-                    if tc.settings.save_to(&game_home.join("horizon-touch.json")).is_ok() {
+                    if tc.settings.save_to(&game_home.join("volt-touch.json")).is_ok() {
                         crate::rust_handoff::mirror_launcher_touch(&game_home);
                     }
                     crate::platform::hide();
@@ -577,7 +577,7 @@ impl Launcher {
                         &output,
                     ))
             {
-                if tc.settings.save_to(&game_home.join("horizon-touch.json")).is_ok() {
+                if tc.settings.save_to(&game_home.join("volt-touch.json")).is_ok() {
                     crate::rust_handoff::mirror_launcher_touch(&game_home);
                 }
                 if horizon_client::touch_ui::output_dismisses(&output) {
@@ -852,7 +852,7 @@ impl Launcher {
         if let Err(error) = crate::rust_handoff::sync_control_settings(&game_home) {
             log::warn!("Cannot synchronize the game's touch layout: {error}");
         }
-        let touch_file = game_home.join("horizon-touch.json");
+        let touch_file = game_home.join("volt-touch.json");
         if !touch_file.exists() {
             let touch = horizon_client::touch::Settings::default_mcpe();
             if let Some(dir) = touch_file.parent() {
@@ -930,9 +930,10 @@ impl Launcher {
         let initial_game_home = catalog.config.game_home(&home);
         let _ = crate::game_launch::ensure_game_home(&initial_game_home);
         let _ = crate::rust_handoff::sync_control_settings(&initial_game_home);
+        crate::rust_handoff::consolidate_volt_files(&initial_game_home, false);
         crate::rust_handoff::sync_graphics_to_launcher(&initial_game_home);
         let mouse_touch =
-            horizon_client::touch::Settings::load_from(&initial_game_home.join("horizon-touch.json"));
+            horizon_client::touch::Settings::load_from(&initial_game_home.join("volt-touch.json"));
         let skin_online = skin_online::SkinOnlineState::new(&home);
         let mut wallpaper_previews = std::array::from_fn(|_| None);
         let mut wallpaper_preview_palettes = [None; crate::wallpapers::WALLPAPERS.len()];
@@ -1110,7 +1111,7 @@ impl Launcher {
 
     pub(super) fn touch_settings(&mut self) -> horizon_client::touch::Settings {
         let game_home = self.catalog.config.game_home(&self.home);
-        let path = game_home.join("horizon-touch.json");
+        let path = game_home.join("volt-touch.json");
         if let Some((cached_path, cached)) = &self.cached_touch_settings
             && cached_path == &path
         {
@@ -1510,7 +1511,7 @@ impl Launcher {
         if let Some(tc) = &mut self.control_editor {
             let game_home = self.catalog.config.game_home(&self.home);
             if tc.request_editor_back() {
-                if tc.settings.save_to(&game_home.join("horizon-touch.json")).is_ok() {
+                if tc.settings.save_to(&game_home.join("volt-touch.json")).is_ok() {
                     crate::rust_handoff::mirror_launcher_touch(&game_home);
                 }
                 self.control_editor = None;
@@ -1755,7 +1756,7 @@ impl Launcher {
                 .catalog
                 .config
                 .game_home(&self.home)
-                .join("horizon-keypad.json");
+                .join("volt-keypad.json");
             if self.catalog.config.keypad_controls && !keypad_path.exists() {
                 if let Some(dir) = keypad_path.parent() {
                     std::fs::create_dir_all(dir)?;
@@ -1927,7 +1928,7 @@ impl Launcher {
                 .catalog
                 .config
                 .game_home(&self.home)
-                .join("horizon-keypad.json");
+                .join("volt-keypad.json");
             if self.catalog.config.keypad_controls && !keypad_path.exists() {
                 if let Some(dir) = keypad_path.parent() {
                     std::fs::create_dir_all(dir)?;
@@ -2186,6 +2187,10 @@ impl ApplicationHandler for Launcher {
         if !self.pending_game_settings_save && !self.pending_touch_settings_save {
             let game_home = self.catalog.config.game_home(&self.home);
             let _ = crate::rust_handoff::sync_control_settings(&game_home);
+            crate::rust_handoff::consolidate_volt_files(
+                &game_home,
+                crate::platform::is_stock_runtime_pending(&game_home),
+            );
             crate::rust_handoff::sync_graphics_to_launcher(&game_home);
             self.invalidate_settings_cache();
         }
@@ -2197,6 +2202,13 @@ impl ApplicationHandler for Launcher {
                 events.exit();
             }
         } else {
+            // Some Android 9/10 skins (e.g. XOS/HiOS) omit a fresh Focused(true)
+            // after Resumed, leaving the loop idle after suspended() cleared
+            // self.focused. Restore focus and request an immediate redraw.
+            self.focused = true;
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
             self.start_wallpaper();
         }
     }

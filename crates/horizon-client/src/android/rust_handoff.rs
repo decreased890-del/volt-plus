@@ -49,7 +49,11 @@ pub fn rust_account_key(volt_key: &str) -> String {
 /// Keep both names of the active MCPE/GoyControl layout consistent, without clobbering
 /// a newer in-game edit with a stale launcher snapshot. Preset directories are already shared.
 pub fn sync_control_settings(home: &Path) -> Result<(), String> {
-    let launcher = home.join("horizon-touch.json");
+    let launcher = if home.join("volt-touch.json").is_file() {
+        home.join("volt-touch.json")
+    } else {
+        home.join("horizon-touch.json")
+    };
     let game = home.join("sunrise-touch.json");
     let read = |path: &Path| -> Option<(Vec<u8>, std::time::SystemTime)> {
         let meta = std::fs::metadata(path).ok()?;
@@ -65,7 +69,12 @@ pub fn sync_control_settings(home: &Path) -> Result<(), String> {
         (Some((left, lt)), Some((right, rt))) if left != right => {
             if rt >= lt { (right, launcher) } else { (left, game) }
         }
-        (Some((left, _)), None) => (left, game),
+        (Some((left, _)), None) => {
+            if launcher.file_name().and_then(|n| n.to_str()) == Some("volt-touch.json") {
+                return Ok(());
+            }
+            (left, home.join("volt-touch.json"))
+        }
         (None, Some((right, _))) => (right, launcher),
         _ => return Ok(()),
     };
@@ -90,21 +99,140 @@ pub fn sync_control_settings(home: &Path) -> Result<(), String> {
     std::fs::rename(part, target).map_err(|e| e.to_string())
 }
 
-/// Atomically mirrors `horizon-touch.json` to `sunrise-touch.json` right after an explicit
-/// launcher Control Studio edit so coarse 1–2 second Android filesystem timestamps cannot let
-/// `sync_control_settings`'s `rt >= lt` tie-breaker revert the freshly saved layout.
+/// Atomically mirrors the freshly saved touch layout into `volt-touch.json` (and removes stale
+/// legacy `horizon-touch.json`/`sunrise-touch.json` copies unless stock runtime mirrors them)
+/// right after an explicit launcher Control Studio edit so coarse 1–2 second Android filesystem
+/// timestamps cannot let `sync_control_settings`'s `rt >= lt` tie-breaker revert it.
 pub fn mirror_launcher_touch(home: &Path) {
-    let launcher = home.join("horizon-touch.json");
-    let Ok(bytes) = std::fs::read(&launcher) else {
+    let volt = home.join("volt-touch.json");
+    let legacy_horizon = home.join("horizon-touch.json");
+    let source = if volt.is_file() { &volt } else { &legacy_horizon };
+    let Ok(bytes) = std::fs::read(source) else {
         return;
     };
     if bytes.is_empty() {
         return;
     }
-    let game = home.join("sunrise-touch.json");
-    let part = game.with_extension("handoff.partial");
-    if std::fs::write(&part, &bytes).is_ok() {
-        let _ = std::fs::rename(part, game);
+    if source != &volt {
+        let part = volt.with_extension("handoff.partial");
+        if std::fs::write(&part, &bytes).is_ok() {
+            let _ = std::fs::rename(part, &volt);
+        }
+    }
+    // Remove superseded legacy touch files so the game folder stays cleanly `volt-*`-named.
+    for old in ["horizon-touch.json", "sunrise-touch.json"] {
+        let p = home.join(old);
+        if p.is_file() && volt.is_file() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// Consolidates legacy `horizon-*`, `sunrise-*`, and `starling-servers.json` files inside `dir`
+/// into their canonical `volt-*` names (newest mtime wins). When `keep_stock_sunrise` is true
+/// (unmodified stock Starling v0.9.1 runtime pending for active Compile v2 native mods), keeps the
+/// primary `sunrise-*` mirror synced; otherwise removes superseded legacy duplicates safely.
+pub fn consolidate_volt_files(dir: &Path, keep_stock_sunrise: bool) {
+    const GROUPS: &[(&str, &[&str])] = &[
+        ("volt-touch.json", &["sunrise-touch.json", "horizon-touch.json"]),
+        ("volt-graphics.txt", &["sunrise-graphics.txt", "horizon-graphics.txt"]),
+        ("volt-extras.txt", &["sunrise-extras.txt", "horizon-extras.txt"]),
+        ("volt-controller.txt", &["sunrise-controller.txt", "horizon-controller.txt"]),
+        ("volt-keypad.json", &["sunrise-keypad.json", "horizon-keypad.json"]),
+        ("volt-mods.txt", &["sunrise-mods.txt", "horizon-mods.txt"]),
+        ("volt-player.txt", &["sunrise-player.txt", "horizon-player.txt"]),
+        ("volt-skins.json", &["sunrise-skins.json"]),
+        ("volt-appearance.json", &["sunrise-appearance.json", "horizon-appearance.json"]),
+        ("volt-servers.json", &["starling-servers.json"]),
+        ("volt-bluemap.txt", &["sunrise-bluemap.txt"]),
+        ("volt.txt", &["sunrise.txt"]),
+    ];
+    for &(canonical_name, legacies) in GROUPS {
+        let canonical = dir.join(canonical_name);
+        let mut best: Option<(std::path::PathBuf, std::time::SystemTime)> = None;
+        if let Ok(meta) = std::fs::metadata(&canonical)
+            && meta.is_file()
+            && meta.len() > 0
+            && let Ok(mt) = meta.modified()
+        {
+            best = Some((canonical.clone(), mt));
+        }
+        for &leg_name in legacies {
+            let cand = dir.join(leg_name);
+            if let Ok(meta) = std::fs::metadata(&cand)
+                && meta.is_file()
+                && meta.len() > 0
+                && let Ok(mt) = meta.modified()
+            {
+                let replace = match &best {
+                    None => true,
+                    Some((_, bt)) => mt > *bt,
+                };
+                if replace {
+                    best = Some((cand, mt));
+                }
+            }
+        }
+        let Some((src, _)) = best else {
+            continue;
+        };
+        if src != canonical
+            && let Ok(bytes) = std::fs::read(&src)
+        {
+            let part = canonical.with_extension("handoff.partial");
+            if std::fs::write(&part, &bytes).is_err()
+                || std::fs::rename(&part, &canonical).is_err()
+            {
+                continue;
+            }
+        }
+        if !canonical.is_file() {
+            continue;
+        }
+        if keep_stock_sunrise {
+            if let Some(&first_leg) = legacies.first()
+                && let Ok(bytes) = std::fs::read(&canonical)
+            {
+                let mirror = dir.join(first_leg);
+                let part = mirror.with_extension("handoff.partial");
+                if std::fs::write(&part, &bytes).is_ok() {
+                    let _ = std::fs::rename(&part, &mirror);
+                }
+            }
+            for &extra_leg in legacies.iter().skip(1) {
+                let p = dir.join(extra_leg);
+                if p.is_file() {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        } else {
+            for &leg_name in legacies {
+                let p = dir.join(leg_name);
+                if p.is_file() {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+    }
+    for old_dir in ["horizon-mods", "horizon-native-mods", "sunrise-mods", "sunrise-native-mods"] {
+        if keep_stock_sunrise && old_dir.starts_with("sunrise-") {
+            continue;
+        }
+        let d = dir.join(old_dir);
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        let mut only_nomedia = true;
+        for entry in rd.flatten() {
+            if entry.file_name() != ".nomedia" {
+                only_nomedia = false;
+                break;
+            }
+        }
+        if only_nomedia {
+            let _ = std::fs::remove_file(d.join(".nomedia"));
+            let _ = std::fs::remove_dir(&d);
+        }
     }
 }
 
@@ -502,9 +630,10 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
         }
     }
 
-    let profiles_path = game_home.join("sunrise-skins.json");
-    let mut all = std::fs::read(&profiles_path)
-        .ok()
+    let profiles_path = game_home.join("volt-skins.json");
+    let mut all = ["volt-skins.json", "sunrise-skins.json"]
+        .into_iter()
+        .find_map(|name| std::fs::read(game_home.join(name)).ok())
         .and_then(|b| serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&b).ok())
         .unwrap_or_default();
     let model = if slim { "slim" } else { "classic" };
@@ -520,7 +649,7 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
     all.insert(profile_key.to_owned(), entry_obj.clone());
     all.insert(String::new(), entry_obj);
     let text = serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?;
-    for target in [profiles_path, private_home.join("sunrise-skins.json")] {
+    for target in [profiles_path, private_home.join("volt-skins.json"), private_home.join("sunrise-skins.json")] {
         let part = target.with_extension("appearance.partial");
         std::fs::write(&part, &text).map_err(|e| e.to_string())?;
         std::fs::rename(part, target).map_err(|e| e.to_string())?;
@@ -731,6 +860,11 @@ pub fn launch(handoff: &RustHandoff) -> Result<(), String> {
 
     let profile_key = sync_accounts_to_rust(&handoff.private_home, &handoff.offline_name)?;
     sync_appearance_to_rust(&handoff.private_home, &handoff.game_home, &profile_key)?;
+
+    // Keep player/game folder cleanly `volt-*`-named; mirror `sunrise-*` only when the
+    // unmodified stock Starling v0.9.1 runtime is about to run for active Compile v2 native mods.
+    let stock_pending = crate::platform::is_stock_runtime_pending(&handoff.game_home);
+    consolidate_volt_files(&handoff.game_home, stock_pending);
 
     write_rust_args(handoff)?;
 

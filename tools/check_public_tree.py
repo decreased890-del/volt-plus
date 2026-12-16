@@ -49,6 +49,7 @@ STARLING_ANDROID_JAVA = frozenset(
         "SunriseImport.java",
         "TextMirror.java",
         "UpdateProvider.java",
+        "VoltMusicPlayer.java",
         "WorkService.java",
     )
 )

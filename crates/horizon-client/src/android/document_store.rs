@@ -31,15 +31,21 @@ const CONFIG_FILES: &[&str] = &[
     "sunrise-skins.json",
     "sunrise-touch.json",
     "usercache.json",
+    "volt-appearance.json",
+    "volt-bluemap.txt",
     "volt-capes.json",
+    "volt-client-mods.json",
     "volt-controller.txt",
     "volt-extras.txt",
     "volt-graphics.txt",
     "volt-keypad.json",
     "volt-mods.txt",
     "volt-player.txt",
+    "volt-servers.json",
+    "volt-skins.json",
     "volt-touch.json",
     "volt-wardrobe.json",
+    "volt.txt",
 ];
 static GAME_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn set_game_active(active: bool) {

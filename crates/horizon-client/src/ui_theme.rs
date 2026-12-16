@@ -1330,12 +1330,12 @@ impl<'a> Ui<'a> {
             };
             dpi.clamp(0.65, 4.5)
         };
-        // Ensure landscape viewports always have at least 410-440dp of vertical breathing room
-        // and 760-880dp of horizontal width even on high-density (3.0-3.5x) screens.
+        // Ensure landscape viewports always have at least 410dp of vertical breathing room
+        // and 760dp of horizontal width even on high-density or compact low-end (480p/540p) screens.
         let max_safe_density = if ph > pw {
-            (pw / 340.0).max(1.0)
+            (pw / 340.0).max(0.65)
         } else {
-            (ph / 410.0).min(pw / 760.0).max(1.0)
+            (ph / 410.0).min(pw / 760.0).max(0.65)
         };
         ui.density = (base_density * user_scale)
             .min(max_safe_density)

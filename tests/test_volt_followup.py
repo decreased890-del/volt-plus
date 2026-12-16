@@ -45,13 +45,13 @@ class FollowupContracts(unittest.TestCase):
     def test_controls_sync_before_launcher_load_and_before_game_launch(self):
         launcher = (ROOT / 'crates/horizon-client/src/android/launcher.rs').read_text()
         self.assertLess(launcher.index('rust_handoff::sync_control_settings(&game_home)'),
-                        launcher.index('let touch_file = game_home.join("horizon-touch.json")'))
+                        launcher.index('let touch_file = game_home.join("volt-touch.json")'))
         self.assertIn('if rt >= lt', HANDOFF)
         self.assertIn('et >= lt', HANDOFF)
         self.assertIn('"-launcher.json" | "-touch.json"', HANDOFF)
         self.assertIn('sync_control_settings(&handoff.game_home)?;', HANDOFF)
         self.assertIn('target.with_extension("handoff.partial")', HANDOFF)
-        self.assertIn('horizon-touch.json', PATCH)
+        self.assertIn('volt-touch.json', PATCH)
 
     def test_directory_provider_and_open_folder_share_player_path(self):
         host = (ROOT / 'packaging/android/java/dev/horizon/android/HorizonActivity.java').read_text()

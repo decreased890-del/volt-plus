@@ -17,7 +17,33 @@ SOURCE_SHA256 = '96f42d43c63d5d5e510a781536aeac2cfd5a1517e24b7867c73ce05415d1130
 SOURCE_URL = f'https://codeload.github.com/starling-client/starling/tar.gz/{SOURCE_COMMIT}'
 PATCH = ROOT / 'packaging/android/engine-ui/volt-ui.patch'
 MARK = PATCH.parent / 'assets/volt-mark.rgba'
+MOD_LOGOS = PATCH.parent / 'assets/volt-mod-logos.rgba'
+MUSIC_ENGINE = ROOT / 'crates/horizon-client/src/internet_music.rs'
 STOCK_LIBRARY = 'libsunrise_stock.so'
+
+_MUSIC_SHIM = """
+struct PreferIpv4Resolver;
+impl ureq::Resolver for PreferIpv4Resolver {
+    fn resolve(&self, netloc: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
+        use std::net::ToSocketAddrs;
+        let mut addrs: Vec<std::net::SocketAddr> = netloc.to_socket_addrs()?.collect();
+        addrs.sort_by_key(|a| !a.is_ipv4());
+        Ok(addrs)
+    }
+}
+
+trait RespJsonExt {
+    fn into_json<T: serde::de::DeserializeOwned>(self) -> std::io::Result<T>;
+}
+
+impl RespJsonExt for ureq::Response {
+    fn into_json<T: serde::de::DeserializeOwned>(self) -> std::io::Result<T> {
+        let mut buf = Vec::new();
+        self.into_reader().take(4 * 1024 * 1024).read_to_end(&mut buf)?;
+        serde_json::from_slice(&buf).map_err(std::io::Error::other)
+    }
+}
+"""
 
 
 def digest(path):
@@ -41,7 +67,9 @@ def prepare_source(cache):
             part.unlink(missing_ok=True)
     source = cache / f'starling-{SOURCE_COMMIT}'
     stamp = source / '.volt-ui-patch-sha256'
-    patch_hash = hashlib.sha256((digest(PATCH) + digest(MARK)).encode()).hexdigest()
+    patch_hash = hashlib.sha256(
+        (digest(PATCH) + digest(MARK) + digest(MOD_LOGOS) + digest(MUSIC_ENGINE)).encode()
+    ).hexdigest()
     if stamp.is_file() and stamp.read_text() == patch_hash:
         return source
     with tempfile.TemporaryDirectory(dir=cache) as scratch:
@@ -71,8 +99,9 @@ def prepare_source(cache):
             text=True,
             check=True,
         )
-        expected_files = PATCH.read_text(encoding='utf-8').count('\n--- a/') + (
-            1 if PATCH.read_text(encoding='utf-8').startswith('--- a/') else 0
+        patch_text = PATCH.read_text(encoding='utf-8')
+        expected_files = sum(
+            1 for line in patch_text.splitlines() if line.startswith('--- a/') or line == '--- /dev/null'
         )
         applied_files = sum(
             1 for line in applied.stderr.splitlines() if line.startswith('Applied patch ')
@@ -84,6 +113,12 @@ def prepare_source(cache):
         mark = extracted / 'crates/sunrise-client/assets/volt/volt-mark.rgba'
         mark.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(MARK, mark)
+        shutil.copyfile(MOD_LOGOS, mark.parent / 'volt-mod-logos.rgba')
+        music_src = MUSIC_ENGINE.read_text(encoding='utf-8').replace(
+            'horizon_port_pack::net::PreferIpv4Resolver', 'PreferIpv4Resolver'
+        )
+        music_dst = extracted / 'crates/sunrise-client/src/internet_music.rs'
+        music_dst.write_text(music_src + '\n' + _MUSIC_SHIM, encoding='utf-8')
         (extracted / stamp.name).write_text(patch_hash)
         if source.exists():
             shutil.rmtree(source)

@@ -81,15 +81,21 @@ final class GameFolder {
             "sunrise.txt",
             "touch-layout.json",
             "usercache.json",
+            "volt-appearance.json",
+            "volt-bluemap.txt",
             "volt-capes.json",
+            "volt-client-mods.json",
             "volt-controller.txt",
             "volt-extras.txt",
             "volt-graphics.txt",
             "volt-keypad.json",
             "volt-mods.txt",
             "volt-player.txt",
+            "volt-servers.json",
+            "volt-skins.json",
             "volt-touch.json",
-            "volt-wardrobe.json");
+            "volt-wardrobe.json",
+            "volt.txt");
 
     /** Shown in the app's own files but never moved: what players need for a bug report. */
     private static final List<String> LOGS = Arrays.asList("logs", "crash-reports");
@@ -104,8 +110,6 @@ final class GameFolder {
             "datapacks",
             "downloads",
             "game-wardrobe",
-            "horizon-mods",
-            "horizon-native-mods",
             "logs",
             "mod-browser",
             "profiles",
@@ -116,8 +120,6 @@ final class GameFolder {
             "screenshots",
             "shaderpacks",
             "skins",
-            "sunrise-mods",
-            "sunrise-native-mods",
             "volt-mods",
             "volt-native-mods"
     };
@@ -131,6 +133,84 @@ final class GameFolder {
     GameFolder(File root, boolean ownFiles) {
         this.root = root;
         this.ownFiles = ownFiles;
+    }
+
+    /** Consolidates legacy {@code sunrise-*}/{@code horizon-*}/{@code starling-*} player files
+     * into their canonical {@code volt-*} names (newest timestamp wins). When the unmodified stock
+     * Starling v0.9.1 runtime is about to run ({@code keepStockSunrise}), keeps the primary
+     * {@code sunrise-*}/{@code starling-*} mirror synced so stock reads the latest edits; otherwise
+     * removes superseded duplicates once the {@code volt-*} copy is safely written. */
+    static void migrateLegacyNames(File dir, boolean keepStockSunrise) {
+        if (dir == null || !dir.isDirectory()) return;
+        String[][] groups = {
+            {"volt-touch.json", "sunrise-touch.json", "horizon-touch.json"},
+            {"volt-graphics.txt", "sunrise-graphics.txt", "horizon-graphics.txt"},
+            {"volt-extras.txt", "sunrise-extras.txt", "horizon-extras.txt"},
+            {"volt-controller.txt", "sunrise-controller.txt", "horizon-controller.txt"},
+            {"volt-keypad.json", "sunrise-keypad.json", "horizon-keypad.json"},
+            {"volt-mods.txt", "sunrise-mods.txt", "horizon-mods.txt"},
+            {"volt-player.txt", "sunrise-player.txt", "horizon-player.txt"},
+            {"volt-skins.json", "sunrise-skins.json"},
+            {"volt-appearance.json", "sunrise-appearance.json", "horizon-appearance.json"},
+            {"volt-servers.json", "starling-servers.json"},
+            {"volt-bluemap.txt", "sunrise-bluemap.txt"},
+            {"volt.txt", "sunrise.txt"},
+        };
+        for (String[] g : groups) {
+            File canonical = new File(dir, g[0]);
+            File newest = canonical.isFile() ? canonical : null;
+            long newestMtime = newest != null ? newest.lastModified() : Long.MIN_VALUE;
+            for (int i = 1; i < g.length; i++) {
+                File cand = new File(dir, g[i]);
+                if (!cand.isFile() || cand.length() == 0) continue;
+                long mt = cand.lastModified();
+                if (newest == null || mt > newestMtime) {
+                    newest = cand;
+                    newestMtime = mt;
+                }
+            }
+            if (newest == null) continue;
+            if (!newest.equals(canonical)) {
+                if (!copyAtomic(newest, canonical)) continue;
+            }
+            if (!canonical.isFile()) continue;
+            if (keepStockSunrise && g.length > 1) {
+                copyAtomic(canonical, new File(dir, g[1]));
+            } else {
+                for (int i = 1; i < g.length; i++) {
+                    File legacy = new File(dir, g[i]);
+                    if (legacy.isFile()) legacy.delete();
+                }
+            }
+        }
+        // Remove empty legacy mod folders (ignoring .nomedia) so only volt-mods/volt-native-mods remain.
+        for (String oldDir : new String[]{"horizon-mods", "horizon-native-mods", "sunrise-mods", "sunrise-native-mods"}) {
+            if (keepStockSunrise && oldDir.startsWith("sunrise-")) continue;
+            File d = new File(dir, oldDir);
+            if (!d.isDirectory()) continue;
+            String[] children = d.list();
+            if (children == null) continue;
+            boolean empty = children.length == 0
+                    || (children.length == 1 && ".nomedia".equals(children[0]));
+            if (empty) {
+                if (children.length == 1) new File(d, ".nomedia").delete();
+                d.delete();
+            }
+        }
+    }
+
+    private static boolean copyAtomic(File src, File dst) {
+        try {
+            File part = new File(dst.getParentFile(), dst.getName() + ".volt.part");
+            Files.copy(src.toPath(), part.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            if (!part.renameTo(dst)) {
+                Files.copy(part.toPath(), dst.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                part.delete();
+            }
+            return true;
+        } catch (IOException ignored) {
+            return false;
+        }
     }
 
     /** The folder itself (DiagnosticsActivity's graphics API choice writes its settings file). */

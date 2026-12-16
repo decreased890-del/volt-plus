@@ -82,6 +82,7 @@ fn my3_muted() -> u32 {
 /// Automatically respects `motion::reduced_motion()` on low-end Android hardware.
 pub(crate) struct AnimState {
     pub last_tick: std::time::Instant,
+    pub page_changed_at: std::time::Instant,
     pub last_page: Page,
     pub last_category: SettingsCategory,
     pub last_has_modal: bool,
@@ -110,6 +111,7 @@ impl Default for AnimState {
     fn default() -> Self {
         Self {
             last_tick: std::time::Instant::now(),
+            page_changed_at: std::time::Instant::now(),
             last_page: Page::Play,
             last_category: SettingsCategory::Overview,
             last_has_modal: false,
@@ -179,6 +181,7 @@ impl AnimState {
         if page_changed {
             self.last_page = page;
             self.last_category = category;
+            self.page_changed_at = now;
             self.page_fade = 0.0;
             self.page_slide = 18.0;
         }
@@ -205,6 +208,11 @@ impl AnimState {
         );
         self.page_fade = (self.page_fade + dt * 7.5).min(1.0);
         self.page_slide *= (1.0 - speed).max(0.0);
+        // Never leave a slow/low-end device stuck mid-fade if redraws arrive slowly.
+        if now.duration_since(self.page_changed_at).as_millis() >= 280 {
+            self.page_fade = 1.0;
+            self.page_slide = 0.0;
+        }
         self.sub_tab_t = (self.sub_tab_t + dt * 7.0).min(1.0);
         self.toast_anim = (self.toast_anim + dt * 6.5).min(1.0);
         let modal_target = if has_modal { 1.0 } else { 0.0 };
@@ -219,7 +227,9 @@ impl AnimState {
 
     pub fn trigger_page_transition(&mut self) {
         if !horizon_client::ui_theme::motion::reduced_motion() {
-            self.last_tick = std::time::Instant::now();
+            let now = std::time::Instant::now();
+            self.last_tick = now;
+            self.page_changed_at = now;
             self.page_fade = 0.0;
             self.page_slide = 18.0;
         }
@@ -1913,21 +1923,29 @@ impl Launcher {
         ui.text(Face::Medium, 11.0, 49.0, 63.0, my3_text(), &label);
         self.targets.push((account_rect, Action::Account));
         if top_compact {
-            let bg_w = 72.0;
-            let inv_w = 72.0;
-            let mus_w = 62.0;
-            let rx0 = (w - 12.0 - bg_w).max(216.0);
-            let rx1 = (rx0 - 6.0 - inv_w).max(140.0);
-            let rx2 = (rx1 - 6.0 - mus_w).max(74.0);
-            button(&mut ui, &mut self.targets, [rx2, 12.0, mus_w, 34.0],
-                "Music", Action::OpenMusic, false);
-            button(&mut ui, &mut self.targets, [rx1, 12.0, inv_w, 34.0],
+            // Keep the three action pills strictly to the right of the brand pill (or
+            // on a clean second row if the viewport is very narrow / portrait).
+            let avail = w - 24.0;
+            let single_row_avail = w - 12.0 - 216.0;
+            let (row_y, row_w, row_x_end) = if single_row_avail >= 162.0 {
+                (12.0, single_row_avail.min(220.0), w - 12.0)
+            } else {
+                (54.0, (avail - 108.0).max(144.0).min(avail), w - 12.0)
+            };
+            let gap = 5.0;
+            let btn_w = ((row_w - gap * 2.0) / 3.0).max(44.0);
+            let rx0 = row_x_end - btn_w;
+            let rx1 = rx0 - gap - btn_w;
+            let rx2 = (rx1 - gap - btn_w).max(12.0);
+            button(&mut ui, &mut self.targets, [rx2, row_y, btn_w, 34.0],
+                "Music's", Action::OpenMusic, false);
+            button(&mut ui, &mut self.targets, [rx1, row_y, btn_w, 34.0],
                 "Items", Action::Page(Page::Inventory), self.catalog.page == Page::Inventory);
-            button(&mut ui, &mut self.targets, [rx0, 12.0, bg_w, 34.0],
+            button(&mut ui, &mut self.targets, [rx0, row_y, btn_w, 34.0],
                 "Theme", Action::OpenWallpapers, false);
         } else {
             button(&mut ui, &mut self.targets, [w - 378.0, 12.0, 88.0, 34.0],
-                "Musics", Action::OpenMusic, false);
+                "Music's", Action::OpenMusic, false);
             button(&mut ui, &mut self.targets, [w - 282.0, 12.0, 100.0, 34.0],
                 "Inventory", Action::Page(Page::Inventory), self.catalog.page == Page::Inventory);
             button(&mut ui, &mut self.targets, [w - 174.0, 12.0, 162.0, 34.0],
@@ -2205,27 +2223,32 @@ impl Launcher {
                     );
                     self.targets.push((pill_rect, Action::ClearStockRuntime));
                 }
-                let play_w = (w * 0.34).clamp(210.0, 310.0);
+                let left_w = ((w - 300.0) * 0.44).clamp(150.0, 232.0);
+                let play_w = (w * 0.34).clamp(160.0, 310.0).min((w - left_w - 200.0).max(150.0));
                 let play_rect = [(w - play_w) * 0.5, h - 46.0, play_w, 40.0];
                 ui.rounded(play_rect[0], play_rect[1], play_rect[2], play_rect[3], 20.0, my3_surface_high());
                 ui.stroke_rounded(play_rect[0], play_rect[1], play_rect[2], play_rect[3], 20.0, 1.2, my3_border());
                 ui.icon(Icon::Play, play_rect[0] + 16.0, play_rect[1] + 12.0, 16.0, my3_text());
                 ui.centered_fit(Face::SemiBold, 14.0, [play_rect[0] + 28.0, play_rect[1], play_rect[2] - 36.0, play_rect[3]], my3_text(), label);
                 if !is_launching { self.targets.push((play_rect, Action::Play)); }
-                button(&mut ui, &mut self.targets, [12.0, h - 82.0, 118.0, 32.0], "Touch layout", Action::OpenControlEditor, false);
-                button(&mut ui, &mut self.targets, [136.0, h - 82.0, 108.0, 32.0],
+                let tl_w = ((left_w - 6.0) * 0.52).max(72.0);
+                let pr_w = (left_w - 6.0 - tl_w).max(66.0);
+                button(&mut ui, &mut self.targets, [12.0, h - 82.0, tl_w, 32.0], "Touch layout", Action::OpenControlEditor, false);
+                button(&mut ui, &mut self.targets, [12.0 + tl_w + 6.0, h - 82.0, pr_w, 32.0],
                     &format!("Profile {}", self.catalog.config.profile + 1), Action::Profile, false);
-                button(&mut ui, &mut self.targets, [12.0, h - 44.0, 232.0, 32.0],
+                button(&mut ui, &mut self.targets, [12.0, h - 44.0, left_w, 32.0],
                     &format!("Renderer: {}", self.catalog.config.renderer.label()), Action::Renderer, false);
                 // A compact control within the open lower-right portion of the home scene.
                 // The cluster ends 52 dp before the right edge: the Discord and update
-                // icon buttons live in that corner strip.
-                let gyro_w = 218.0_f32.min((w * 0.26).max(150.0));
+                // icon buttons live in that corner strip, and never collides with Play.
+                let max_gyro = (w - (play_rect[0] + play_rect[2] + 8.0) - 52.0).max(116.0);
+                let gyro_w = 218.0_f32.min((w * 0.26).max(132.0)).min(max_gyro);
                 let gx = w - gyro_w - 52.0;
                 // Dark "Skin Online" box beside the Profile button, matching its style;
                 // it shrinks on tiny screens so it never touches the right-hand cluster.
-                let so_w = (gx - 258.0).clamp(60.0, 104.0);
-                button(&mut ui, &mut self.targets, [250.0, h - 82.0, so_w, 32.0],
+                let so_x = 12.0 + left_w + 6.0;
+                let so_w = (gx - so_x - 8.0).clamp(56.0, 104.0);
+                button(&mut ui, &mut self.targets, [so_x, h - 82.0, so_w, 32.0],
                     "Skin Online", Action::OpenSkinOnline, false);
                 let gy = h - 44.0;
                 ui.rounded(gx, gy, gyro_w, 32.0, 10.0, my3_surface());
@@ -5847,7 +5870,7 @@ impl Launcher {
         );
         ui.rounded(pad + 88.0, 18.0, 28.0, 28.0, 8.0, my3_accent_soft());
         ui.icon(Icon::Music, pad + 94.0, 24.0, 16.0, my3_accent());
-        ui.text(Face::SemiBold, 17.5, pad + 124.0, 16.0, my3_text(), "Musics");
+        ui.text(Face::SemiBold, 17.5, pad + 124.0, 16.0, my3_text(), "Music's");
 
         let status_line = if self.catalog.music_status.is_empty() {
             "Stream & download songs"

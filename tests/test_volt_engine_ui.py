@@ -80,7 +80,8 @@ class VoltUiTests(unittest.TestCase):
 
     def test_patch_is_limited_to_reviewed_ui_files(self):
         patch = ui.PATCH.read_text()
-        self.assertEqual(patch.count('--- a/'), 34)
+        self.assertEqual(patch.count('--- a/'), 47)
+        self.assertEqual(patch.count('--- /dev/null'), 3)
         for expected in ['("Volt",', 'Volt Settings...', 'Page::Video | Page::Credits',
                          'cfg!(target_os = "android") || logs.is_empty()',
                          'sunrise.pages.settings', 'CONTROL STUDIO',
@@ -89,7 +90,10 @@ class VoltUiTests(unittest.TestCase):
                          'TRUST CHECK', 'Compile failed', 'draw_satin_bar', 'draw_step_row',
                          'draw_wavey_cape', 'cape_anim_frames', 'controls_range',
                          'pub struct RecordTarget', 'set_record_window', 'catalog_fetch_visible_icons',
-                         'START RECORDING', 'Without Controls (Clean)', 'Select All ON']:
+                         'START RECORDING', 'Without Controls (Clean)', 'Select All ON',
+                         'In game audio', 'Mic + audio', 'MUSIC\'S', '"MODS"',
+                         'pub const MOD_COUNT: usize = 50;', 'volt-client-mods.json',
+                         'volt-mod-logos.rgba', 'init_volt_music', 'volt-touch.json']:
             self.assertIn(expected, patch)
         for unwanted in ['LauncherActivity', 'access_token', 'refresh_token',
                          '--- a/crates/sunrise-client-render/src/options_ui/layout.rs',
@@ -110,12 +114,17 @@ class VoltUiTests(unittest.TestCase):
     def test_overlay_mark_and_control_studio_and_hotbar_gestures(self):
         patch = ui.PATCH.read_text()
         self.assertEqual(len(ui.MARK.read_bytes()), 128 * 128 * 4)
+        self.assertEqual(len(ui.MOD_LOGOS.read_bytes()), 320 * 160 * 4)
         self.assertIn('include_bytes!("../assets/volt/volt-mark.rgba")', patch)
+        self.assertIn('include_bytes!("../assets/volt/volt-mod-logos.rgba")', patch)
         self.assertIn('VOLT_MARK_SIZE: u32 = 128', patch)
         self.assertIn('fn image_raw(', patch)
         self.assertIn('pub fn image_tinted(', patch)
-        # Overlay stays visible in both gameplay and menus per settings.show_control_hub.
-        self.assertNotIn('+            if self.pad_in_menu() {', patch)
+        self.assertIn('pub fn image_subrect_tinted(', patch)
+        # Overlay button stays hidden during active gameplay and visible in menus/pause.
+        self.assertIn('let non_gameplay = self.pad_in_menu() || self.player.is_none() || self.pause;', patch)
+        # Launcher button removed from Control Studio header (done/mode remain).
+        self.assertNotIn('+fn hub_launcher_button(', patch)
         # Control Studio keeps extra toggles in Advanced tab and preserves save-button contrast.
         self.assertIn('struct RecLayout', patch)
         self.assertIn('"In-Game Animations"', patch)

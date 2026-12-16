@@ -342,6 +342,10 @@ public class StarlingActivity extends NativeActivity {
         prepareDirectGameLaunch(this);
         StartupRecovery.begin(this);
         loadGame();
+        String playerDir = playerFolder(this);
+        if (playerDir != null && !playerDir.isEmpty()) {
+            GameFolder.migrateLegacyNames(new File(playerDir), stockRuntimeActive);
+        }
         // Before super.onCreate starts the game's thread, which reads it first thing.
         onStorage(gameFolder());
         super.onCreate(savedInstanceState);
@@ -431,11 +435,13 @@ public class StarlingActivity extends NativeActivity {
         super.onResume();
         displayPreferences.listen(true);
         displayPreferences.layout();
+        VoltMusicPlayer.get().onAppResume();
     }
 
     @Override
     protected void onPause() {
         displayPreferences.listen(false);
+        VoltMusicPlayer.get().onAppPause();
         super.onPause();
     }
 
@@ -642,6 +648,14 @@ public class StarlingActivity extends NativeActivity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == GameRecording.REQUEST_AUDIO && gameRecording != null) {
+            gameRecording.onPermissionResult(grantResults);
+        }
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (intent != null) setIntent(intent);
@@ -649,15 +663,18 @@ public class StarlingActivity extends NativeActivity {
 
     @Override
     protected void onStop() {
-        GameRecording.stopNow();
-        GameRecordingService.finishNow();
-        stopService(new Intent(this, GameRecordingService.class));
+        if (!GameRecording.isPending()) {
+            GameRecording.stopNow();
+            GameRecordingService.finishNow();
+            stopService(new Intent(this, GameRecordingService.class));
+        }
         super.onStop();
     }
 
     @Override
     protected void onDestroy() {
         // The world was saved when the game left the screen (game/saving.rs, save_for_background).
+        VoltMusicPlayer.get().stop();
         GameRecording.stopNow();
         GameRecordingService.finishNow();
         android.os.Process.killProcess(android.os.Process.myPid());
@@ -666,8 +683,36 @@ public class StarlingActivity extends NativeActivity {
 
     /** JNI entry points invoked by the in-game Volt overlay Record tab. */
     public String startRecording(int quality, int fps, boolean withControls) {
-        return GameRecording.start(this, quality, fps, withControls);
+        return GameRecording.start(this, quality, fps, withControls, GameRecording.AUDIO_NONE);
     }
+
+    public String startRecording(int quality, int fps, boolean withControls, int audioMode) {
+        return GameRecording.start(this, quality, fps, withControls, audioMode);
+    }
+
+    /** JNI entry points invoked by the in-game Volt overlay Music's tab. */
+    public void musicPlayQueue(
+            String[] ids,
+            String[] urls,
+            String[] fallbacks,
+            String[] titles,
+            String[] artists,
+            long[] durationsMs,
+            int startIndex,
+            String playlistName) {
+        VoltMusicPlayer.get().setCacheDir(getCacheDir());
+        VoltMusicPlayer.get().playQueue(
+                ids, urls, fallbacks, titles, artists, durationsMs, startIndex, playlistName);
+    }
+    public void musicTogglePause() { VoltMusicPlayer.get().togglePause(); }
+    public void musicNext() { VoltMusicPlayer.get().next(); }
+    public void musicPrev() { VoltMusicPlayer.get().prev(); }
+    public void musicSeekBy(long deltaMs) { VoltMusicPlayer.get().seekByMs(deltaMs); }
+    public void musicSeekTo(long posMs) { VoltMusicPlayer.get().seekToMs(posMs); }
+    public void musicSetVolume(float vol) { VoltMusicPlayer.get().setVolume(vol); }
+    public void musicSetMuted(boolean muted) { VoltMusicPlayer.get().setMuted(muted); }
+    public void musicStop() { VoltMusicPlayer.get().stop(); }
+    public String musicSnapshot() { return VoltMusicPlayer.get().snapshot(); }
 
     public String stopRecording() {
         return GameRecording.stop();
@@ -889,7 +934,7 @@ public class StarlingActivity extends NativeActivity {
                         }
                     }
                 })
-                .setNeutralButton("Use Starling's", new DialogInterface.OnClickListener() {
+                .setNeutralButton("Use Volt's", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         NativeMods.chooseBuildServer(StarlingActivity.this, null);

@@ -176,7 +176,9 @@ fn bool_text(v: bool) -> &'static str {
 }
 impl Extras {
     pub fn load(dir: &Path) -> Self {
-        fs::read_to_string(dir.join(FILE))
+        ["volt-extras.txt", FILE, "sunrise-extras.txt"]
+            .into_iter()
+            .find_map(|name| fs::read_to_string(dir.join(name)).ok())
             .map(|t| Self::parse(&t))
             .unwrap_or_default()
     }
@@ -304,7 +306,7 @@ impl Extras {
     /// Written only once something differs from the defaults, so a vanilla
     /// setup gains no file.
     pub fn save(&self, dir: &Path) {
-        let path = dir.join(FILE);
+        let path = dir.join("volt-extras.txt");
         if *self == Self::default() && !path.exists() {
             return;
         }

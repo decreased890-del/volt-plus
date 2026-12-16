@@ -22,6 +22,7 @@
          or the game files download, which many phones would otherwise cut off the internet. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- A controller's motors (StarlingActivity.vibratePad): hits, explosions, a totem. -->
@@ -130,7 +131,7 @@
             android:theme="@style/Starling.Game" android:hardwareAccelerated="false" />
         <service android:name="io.github.juanluci.starling.GameRecordingService"
             android:exported="false" android:process=":rust"
-            android:foregroundServiceType="mediaProjection" />
+            android:foregroundServiceType="mediaProjection|microphone" />
         <service
             android:name="io.github.juanluci.starling.WorkService"
             android:exported="false"

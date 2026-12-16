@@ -146,12 +146,17 @@ final class NativeMods {
             File playerDir = (resolved != null && !resolved.isEmpty())
                     ? new File(resolved)
                     : context.getFilesDir();
-            if (!hasInstalledNativeModFiles(new File(playerDir, "sunrise-native-mods"))) {
+            if (!hasInstalledNativeModFiles(new File(playerDir, "sunrise-native-mods"))
+                    && !hasInstalledNativeModFiles(new File(playerDir, "volt-native-mods"))) {
                 return false;
             }
             JSONArray mods = about.optJSONArray("mods");
             if (mods != null && mods.length() > 0) {
-                Set<String> disabled = readDisabledMods(new File(playerDir, "sunrise-mods.txt"));
+                File modsFile = new File(playerDir, "volt-mods.txt");
+                if (!modsFile.isFile()) {
+                    modsFile = new File(playerDir, "sunrise-mods.txt");
+                }
+                Set<String> disabled = readDisabledMods(modsFile);
                 boolean anyEnabled = false;
                 for (int i = 0; i < mods.length(); i++) {
                     JSONObject mod = mods.optJSONObject(i);
