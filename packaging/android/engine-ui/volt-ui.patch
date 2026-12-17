@@ -6712,6 +6712,80 @@ index 2e6742c8..cce3a6f9 100644
      }
      /// The settings of `text` from [`Self::read_text`]; `keep` leaves the file as it is.
      pub fn from_text(text: &str, keep: bool) -> Self {
+diff --git a/crates/sunrise-client-render/src/gfx.rs b/crates/sunrise-client-render/src/gfx.rs
+index d1753029..47d9f35a 100644
+--- a/crates/sunrise-client-render/src/gfx.rs
++++ b/crates/sunrise-client-render/src/gfx.rs
+@@ -499,6 +499,15 @@ fn sprite_sampler_descriptor(anisotropy: u16) -> wgpu::SamplerDescriptor<'static
+         ..Default::default()
+     }
+ }
++/// `sprite_sampler_descriptor` with `lod_max_clamp` pinned to `max_lod` so drivers that ignore
++/// `TextureView::mip_level_count` on 2D texture arrays (notably some Android GLES drivers)
++/// never sample past the active mipmap level.
++fn sprite_sampler_for(anisotropy: u16, max_lod: f32) -> wgpu::SamplerDescriptor<'static> {
++    wgpu::SamplerDescriptor {
++        lod_max_clamp: max_lod.max(0.0),
++        ..sprite_sampler_descriptor(anisotropy)
++    }
++}
+ /// `Options.maxAnisotropyValue` for a `maxAnisotropyBit`: `1 << bit`, at most wgpu's 16.
+ fn sampler_anisotropy(bit: i32) -> u16 {
+     1u16 << bit.clamp(0, 4)
+@@ -786,11 +795,12 @@ impl Renderer {
+     /// or sampleRGSS for RGSS.
+     pub fn set_texture_filtering(&mut self, filtering: i32, bit: i32) {
+         let filtering = filtering.clamp(0, 2) as u32;
+-        let anisotropy = if filtering == 2 {
+-            sampler_anisotropy(bit)
+-        } else {
+-            1
+-        };
++        let anisotropy =
++            if filtering == 2 && (!cfg!(target_os = "android") || self.anisotropy_supported) {
++                sampler_anisotropy(bit)
++            } else {
++                1
++            };
+         if filtering == self.texture_filtering && anisotropy == self.max_anisotropy {
+             return;
+         }
+@@ -798,9 +808,24 @@ impl Renderer {
+         self.max_anisotropy = anisotropy;
+         self.sprite_sampler = self
+             .device
+-            .create_sampler(&sprite_sampler_descriptor(anisotropy));
++            .create_sampler(&sprite_sampler_for(anisotropy, self.mipmaps as f32));
+         self.rebuild_terrain_group();
+     }
++    /// Filtering mode sent to `terrain.wgsl` and solid-path selection: on Android adapters that
++    /// lack hardware anisotropic filtering (`DownlevelFlags::ANISOTROPIC_FILTERING`), fall back
++    /// from anisotropic (`2`) to RGSS (`1`) while mipmaps are active so grazing distant chunks
++    /// stay sharp instead of dropping silently to isotropic mipmaps.
++    pub(crate) fn effective_texture_filtering(&self) -> u32 {
++        if cfg!(target_os = "android")
++            && self.texture_filtering == 2
++            && !self.anisotropy_supported
++            && self.mipmaps > 0
++        {
++            1
++        } else {
++            self.texture_filtering
++        }
++    }
+     fn rebuild_terrain_group(&mut self) {
+         let emissive_view = self.emissive_lookup.as_ref().map(|lookup| &lookup.view);
+         self.sprite_views = sprite_views(
+@@ -864,6 +889,9 @@ impl Renderer {
+             return;
+         }
+         self.mipmaps = levels;
++        self.sprite_sampler = self
++            .device
++            .create_sampler(&sprite_sampler_for(self.max_anisotropy, self.mipmaps as f32));
+         self.rebuild_terrain_group();
+     }
+     fn animate(&mut self, encoder: &mut wgpu::CommandEncoder, tick: u64, cull_inactive: bool) {
 diff --git a/crates/sunrise-client-render/src/gfx/adreno.rs b/crates/sunrise-client-render/src/gfx/adreno.rs
 index cdad3d61..1075336c 100644
 --- a/crates/sunrise-client-render/src/gfx/adreno.rs
@@ -6761,7 +6835,7 @@ index a2c3a31b..75a6d2a1 100644
      pub fn indirect_draws(&self) -> bool {
          self.multi_draw
 diff --git a/crates/sunrise-client-render/src/gfx/draw_frame.rs b/crates/sunrise-client-render/src/gfx/draw_frame.rs
-index 683bd984..7068d2fb 100644
+index 683bd984..0aa261c4 100644
 --- a/crates/sunrise-client-render/src/gfx/draw_frame.rs
 +++ b/crates/sunrise-client-render/src/gfx/draw_frame.rs
 @@ -114,6 +114,23 @@ impl Renderer {
@@ -6788,7 +6862,45 @@ index 683bd984..7068d2fb 100644
          let started = Instant::now();
          let Some(AcquiredFrame {
              fg_frames,
-@@ -2481,6 +2498,7 @@ impl Renderer {
+@@ -343,18 +360,25 @@ impl Renderer {
+                 0,
+             ],
+             sunrise_fan: sunrise_fan::normals(frame.sky.sunrise_color[3], sun),
+-            filtering: [
+-                self.texture_filtering as f32,
+-                self.sprite_textures[0].width() as f32,
+-                // The views' last level (`rebuild_terrain_group`), when a sprite is one texel
+-                // there: RGSS takes one tap from it on (terrain.wgsl's `rotated_grid`).
+-                if self.sprite_textures[0].width() >> self.mipmaps == 1 {
+-                    self.mipmaps as f32
+-                } else {
+-                    0.0
+-                },
+-                0.0,
+-            ],
++            filtering: {
++                let effective = self.effective_texture_filtering();
++                [
++                    effective as f32,
++                    self.sprite_textures[0].width() as f32,
++                    // The views' last level (`rebuild_terrain_group`), when a sprite is one texel
++                    // there: RGSS takes one tap from it on (terrain.wgsl's `rotated_grid`).
++                    if self.sprite_textures[0].width() >> self.mipmaps == 1 {
++                        self.mipmaps as f32
++                    } else {
++                        0.0
++                    },
++                    if effective == 2 {
++                        self.max_anisotropy as f32
++                    } else {
++                        1.0
++                    },
++                ]
++            },
+             hdr_windows: self.hdr.as_ref().map_or([[0.0; 4]; 2], hdr::Hdr::windows),
+             hdr_light: [
+                 0.0,
+@@ -2481,6 +2505,7 @@ impl Renderer {
                  let (sorted, lists) = (&self.sorted_indices, &self.world_views.sections);
                  let phase2 = self.cull.as_ref().filter(|_| culling).map(|c| &c.phase2);
                  let cache_quads = self.flat_quad_cache_on
@@ -6796,6 +6908,24 @@ index 683bd984..7068d2fb 100644
                      && adreno::adreno_vulkan(&self.info)
                      && self.native.is_none()
                      && self.pack_post.is_none()
+@@ -2807,7 +2832,7 @@ impl Renderer {
+                 && self.pack_post.is_none()
+                 && cull.is_none()
+                 && phase1_draws > 0
+-                && solid_paths::can_use_settled(&self.origins, self.texture_filtering)
++                && solid_paths::can_use_settled(&self.origins, self.effective_texture_filtering())
+         });
+         self.settled_single_active = settled_single.is_some();
+         let solid_pipeline = material.map_or(
+@@ -2827,7 +2852,7 @@ impl Renderer {
+             .filter(|_| split_solid && self.native.is_none() && self.pack_post.is_none())
+             .filter(|_| cull.is_none())
+             .map_or_else(Default::default, |paths| {
+-                paths.for_frame(&self.origins, self.texture_filtering)
++                paths.for_frame(&self.origins, self.effective_texture_filtering())
+             });
+         let translucent_pipeline = material.map_or(&self.translucent, |(m, _)| &m.translucent);
+         let pack_flat = material.and_then(|(m, _)| m.flat.as_ref());
 diff --git a/crates/sunrise-client-render/src/gfx/frame/acquire.rs b/crates/sunrise-client-render/src/gfx/frame/acquire.rs
 index 9111212a..0702240b 100644
 --- a/crates/sunrise-client-render/src/gfx/frame/acquire.rs
@@ -7220,10 +7350,19 @@ index 48912e25..1a586e85 100644
  mod tests {
      use super::*;
 diff --git a/crates/sunrise-client-render/src/gfx/renderer.rs b/crates/sunrise-client-render/src/gfx/renderer.rs
-index 314e2d33..54bc79d5 100644
+index 314e2d33..29c4adf2 100644
 --- a/crates/sunrise-client-render/src/gfx/renderer.rs
 +++ b/crates/sunrise-client-render/src/gfx/renderer.rs
-@@ -595,6 +595,17 @@ pub struct Renderer {
+@@ -303,6 +303,8 @@ pub struct Renderer {
+     pub(crate) texture_filtering: u32,
+     /// The anisotropic sampler's clamp (`Options.maxAnisotropyValue`); 1 unless anisotropic.
+     pub(crate) max_anisotropy: u16,
++    /// Whether the adapter advertises `DownlevelFlags::ANISOTROPIC_FILTERING`.
++    pub(crate) anisotropy_supported: bool,
+     pub(crate) lightmap_view: wgpu::TextureView,
+     pub(crate) lightmap_sampler: wgpu::Sampler,
+     pub(crate) animations: animate::SpriteAnimator,
+@@ -595,6 +597,17 @@ pub struct Renderer {
      pub(crate) post_effects: Option<crate::post_chain::PostEffects>,
      /// Where a screenshot's frame is drawn when the swapchain cannot be read back.
      pub(crate) readback: readback::Readback,
@@ -7241,7 +7380,7 @@ index 314e2d33..54bc79d5 100644
      pub info: wgpu::AdapterInfo,
      pub suspended: bool,
      /// The caller waits for the GPU itself (`wait_in_flight`) once it has submitted everything.
-@@ -676,6 +687,16 @@ impl Drop for Renderer {
+@@ -676,6 +689,16 @@ impl Drop for Renderer {
      fn drop(&mut self) {
          self.pack_loading = None;
          self.retired_pack_builds.join_all();
@@ -7258,7 +7397,7 @@ index 314e2d33..54bc79d5 100644
          if !self.device_lost() {
              return;
          }
-@@ -688,3 +709,63 @@ impl Drop for Renderer {
+@@ -688,3 +711,63 @@ impl Drop for Renderer {
          );
      }
  }
@@ -7323,10 +7462,39 @@ index 314e2d33..54bc79d5 100644
 +    }
 +}
 diff --git a/crates/sunrise-client-render/src/gfx/renderer_construction.rs b/crates/sunrise-client-render/src/gfx/renderer_construction.rs
-index 31ce55b3..bb12031a 100644
+index 31ce55b3..41b0114b 100644
 --- a/crates/sunrise-client-render/src/gfx/renderer_construction.rs
 +++ b/crates/sunrise-client-render/src/gfx/renderer_construction.rs
-@@ -2831,6 +2831,16 @@ impl Renderer {
+@@ -915,7 +915,8 @@ impl Renderer {
+                 ..Default::default()
+             });
+         let sprite_views = sprite_views(&sprite_textures, &sprite_unused, None);
+-        let sprite_sampler = device.create_sampler(&sprite_sampler_descriptor(1));
++        let sprite_sampler =
++            device.create_sampler(&sprite_sampler_for(1, (mip_levels - 1) as f32));
+         let sprite_nearest = device.create_sampler(&SPRITE_NEAREST);
+         let lightmap = device.create_texture(&wgpu::TextureDescriptor {
+             label: Some("Lightmap"),
+@@ -2388,6 +2389,10 @@ impl Renderer {
+         // the shader as on Metal (A/B checks).
+         let cull_env = std::env::var("SUNRISE_GPU_CULL");
+         let adapter_info = adapter.get_info();
++        let anisotropy_supported = adapter
++            .get_downlevel_capabilities()
++            .flags
++            .contains(wgpu::DownlevelFlags::ANISOTROPIC_FILTERING);
+         let cull = cull::Cull::supported(&adapter, &device)
+             .filter(|_| occlusion_culling_requested(&adapter_info, cull_env.as_deref().ok()))
+             .map(|depth_test| match cull_env.as_deref() {
+@@ -2688,6 +2693,7 @@ impl Renderer {
+             sprite_nearest,
+             texture_filtering: 0,
+             max_anisotropy: 1,
++            anisotropy_supported,
+             lightmap_view,
+             lightmap_sampler,
+             animations,
+@@ -2831,6 +2837,16 @@ impl Renderer {
              menu_blur: None,
              post_effects: None,
              readback: readback::Readback::default(),
@@ -7343,6 +7511,52 @@ index 31ce55b3..bb12031a 100644
              info,
              suspended: waits_for_window || !drawable_size(size.width, size.height, max_side),
              detached: waits_for_window,
+diff --git a/crates/sunrise-client-render/src/gfx/shader_pack.rs b/crates/sunrise-client-render/src/gfx/shader_pack.rs
+index c6631a23..ac847767 100644
+--- a/crates/sunrise-client-render/src/gfx/shader_pack.rs
++++ b/crates/sunrise-client-render/src/gfx/shader_pack.rs
+@@ -740,8 +740,15 @@ impl Renderer {
+                 .sum();
+             let sprite = self.sprite_textures[0].width();
+             // Vanilla's padding counts the anisotropy bit only with anisotropic filtering.
+-            let anisotropy_bit = if self.texture_filtering == 2 {
+-                u32::from(self.max_anisotropy).trailing_zeros()
++            // Cap stitched-atlas padding at 4x (bit 2) on Android so 4-level mipmaps with 8x AF
++            // on the array terrain don't inflate shader-pack atlases past mobile GPU limits.
++            let anisotropy_bit = if self.effective_texture_filtering() == 2 {
++                let bit = u32::from(self.max_anisotropy).trailing_zeros();
++                if cfg!(target_os = "android") {
++                    bit.min(2)
++                } else {
++                    bit
++                }
+             } else {
+                 0
+             };
+diff --git a/crates/sunrise-client-render/src/gfx/world_post.rs b/crates/sunrise-client-render/src/gfx/world_post.rs
+index 7259923d..964b79ee 100644
+--- a/crates/sunrise-client-render/src/gfx/world_post.rs
++++ b/crates/sunrise-client-render/src/gfx/world_post.rs
+@@ -22,6 +22,8 @@ const HISTORY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+ fn reduced_scale(scale: f32) -> Option<f32> {
+     if scale <= MIN_SCALE {
+         None
++    } else if scale > 1.0 && scale * 0.75 < 1.0 {
++        Some(1.0)
+     } else {
+         Some((scale * 0.75).max(MIN_SCALE))
+     }
+@@ -699,7 +701,9 @@ impl Post {
+             index: self.taa_frame,
+         };
+         let shown = res.resolve(queue, encoder, &frame, taa, timing.as_deref_mut());
+-        let pipeline = if self.upscale > 1.0 {
++        let pipeline = if self.upscale > 1.0
++            || (self.sharpness > 0.0 && (self.scale - 1.0).abs() < 1e-3)
++        {
+             &self.sharpen
+         } else {
+             &self.copy
 diff --git a/crates/sunrise-client-render/src/gpu_drivers.rs b/crates/sunrise-client-render/src/gpu_drivers.rs
 index 95b315d2..b46f0a6f 100644
 --- a/crates/sunrise-client-render/src/gpu_drivers.rs
@@ -7406,7 +7620,7 @@ index fc4a627c..4825670f 100644
      /// Paper white, in nits: the player's, or on Auto the desktop's SDR white as the
      /// system `reported` it for the renderer's display, else 203 (BT.2408's reference white).
 diff --git a/crates/sunrise-client-render/src/graphics/starling.rs b/crates/sunrise-client-render/src/graphics/starling.rs
-index 23aa8623..525f4568 100644
+index 23aa8623..5ab9dbe8 100644
 --- a/crates/sunrise-client-render/src/graphics/starling.rs
 +++ b/crates/sunrise-client-render/src/graphics/starling.rs
 @@ -137,9 +137,9 @@ pub fn auto_shader_scale() -> f32 {
@@ -7444,7 +7658,7 @@ index 23aa8623..525f4568 100644
          || DECLARED_LIGHT
              .lock()
              .unwrap_or_else(std::sync::PoisonError::into_inner)
-@@ -231,6 +242,29 @@ pub fn apply_mobile_defaults(tier: crate::system_stats::Tier, s: &mut crate::set
+@@ -231,6 +242,37 @@ pub fn apply_mobile_defaults(tier: crate::system_stats::Tier, s: &mut crate::set
      // A phone's GPU is held back by geometry, which far terrain is most of: on the Snapdragon 8
      // Gen 2 at render distance 8 and LOD distance 128, Full drew the frame in 29 to 31 ms of GPU
      // and Mobile in 19 (render distance 8 alone, 15.5).
@@ -7471,9 +7685,72 @@ index 23aa8623..525f4568 100644
 +        }
 +        g.present_mode = PresentMode::Fifo;
 +    }
++    if s.mipmap_levels > 0 {
++        s.file
++            .set("textureFiltering", crate::options_file::V::Int(2));
++        s.file.set(
++            "maxAnisotropyBit",
++            crate::options_file::V::Int(if high { 3 } else { 2 }),
++        );
++    }
      g.far_detail = FarDetail::Mobile;
      // Starling: the leaves inside a crown draw solid, the outer ones keep their cutout, so a crown
      // looks full from outside. Hidden (faces behind two leaf layers dropped) was the default and
+@@ -251,6 +293,31 @@ pub fn lift_old_mobile_resolution(s: &mut crate::settings::Settings) -> bool {
+     old_default
+ }
+ 
++/// A phone that started when mipmaps defaulted on (2 or 4) with `textureFiltering` left at `0`
++/// (none), which blurs grazing and distant chunks on any render distance. Upgrade once per
++/// installation (game.rs keeps the marker) to anisotropic filtering (4x, or 8x on High tier) so
++/// far chunks stay sharp while respecting any later choice the player makes.
++pub fn lift_old_mobile_filtering(
++    tier: crate::system_stats::Tier,
++    s: &mut crate::settings::Settings,
++) -> bool {
++    if s.mipmap_levels > 0 && s.file.int("textureFiltering") == 0 {
++        s.file
++            .set("textureFiltering", crate::options_file::V::Int(2));
++        let target = if matches!(tier, crate::system_stats::Tier::High) {
++            3
++        } else {
++            2
++        };
++        if s.file.int("maxAnisotropyBit") < target {
++            s.file
++                .set("maxAnisotropyBit", crate::options_file::V::Int(target));
++        }
++        return true;
++    }
++    false
++}
++
+ impl Graphics {
+     /// The shader pack and profile chosen: `SUNRISE_SHADER_PACK`'s, for development, else the
+     /// Shader Packs page's.
+diff --git a/crates/sunrise-client-render/src/graphics_preset.rs b/crates/sunrise-client-render/src/graphics_preset.rs
+index 5cba0292..4132c42e 100644
+--- a/crates/sunrise-client-render/src/graphics_preset.rs
++++ b/crates/sunrise-client-render/src/graphics_preset.rs
+@@ -135,6 +135,18 @@ pub fn apply_preset(preset: Preset, s: &mut Settings) {
+     s.entity_shadows = t.entity_shadows;
+     s.biome_blend = t.biome_blend;
+     s.mipmap_levels = t.mipmap_levels;
++    if cfg!(target_os = "android")
++        && t.mipmap_levels > 0
++        && s.file.int("textureFiltering") == 0
++    {
++        s.file
++            .set("textureFiltering", crate::options_file::V::Int(2));
++        let bit = if t.mipmap_levels >= 4 { 3 } else { 2 };
++        if s.file.int("maxAnisotropyBit") < bit {
++            s.file
++                .set("maxAnisotropyBit", crate::options_file::V::Int(bit));
++        }
++    }
+     s.entity_distance = t.entity_distance;
+     s.cutout_leaves = t.cutout_leaves;
+     s.weather_radius = t.weather_radius;
 diff --git a/crates/sunrise-client-render/src/graphics_style.rs b/crates/sunrise-client-render/src/graphics_style.rs
 index cda9ff99..db02718e 100644
 --- a/crates/sunrise-client-render/src/graphics_style.rs
@@ -8213,6 +8490,37 @@ index e9620467..267a9b5c 100644
  /// What this process holds and what the device has left, for the log at the steps of a start and
  /// when the graphics device is lost: a phone that runs out ends the game with no crash of its own
  /// (the system kills it, or the driver loses the device), and a 32-bit game can also run out of
+diff --git a/crates/sunrise-client-render/src/terrain.wgsl b/crates/sunrise-client-render/src/terrain.wgsl
+index cf7326fc..6c30a9cb 100644
+--- a/crates/sunrise-client-render/src/terrain.wgsl
++++ b/crates/sunrise-client-render/src/terrain.wgsl
+@@ -34,7 +34,7 @@ struct Globals {
+     sunrise_fan: array<vec4<f32>, 32>,
+     // x: Options.textureFiltering (0 none, 1 RGSS, 2 anisotropic), y: the sprite arrays' width
+     // in texels (vanilla's TextureSize), z: the mip level at which a sprite is one texel when
+-    // the views reach it, else 0 (`rotated_grid`).
++    // the views reach it, else 0 (`rotated_grid`), w: active anisotropy clamp (1 when off).
+     filtering: vec4<f32>,
+     // HDR output's tier windows (hdr.rs `Hdr::windows`): x..w low to very bright,
+     // [0] where the lift starts, [1] where it is full.
+@@ -134,8 +134,15 @@ fn sample_nearest(uv: vec2<f32>, layer: u32, pixel: vec2<f32>, du: vec2<f32>, dv
+     if tiled {
+         // An anisotropic sampler lays its taps along those gradients, past the sprite's edge,
+         // where the clamped sampler reads that edge texel again: long streaks on the far tiles.
+-        // Asking for the level the gradients give takes the one tap an anisotropy of 1 would.
+-        let level = max(length(du), length(dv)) / min(pixel.x, pixel.y);
++        // Keep the single `textureSampleLevel` tap, but scale the major axis by the active
++        // anisotropy clamp (capped at 4x for one tap) so grazing LOD tiles don't collapse straight
++        // into the coarsest blurry mip while anisotropic filtering is on.
++        let du_len = length(du);
++        let dv_len = length(dv);
++        let major = max(du_len, dv_len);
++        let minor = min(du_len, dv_len);
++        let aniso = clamp(globals.filtering.w, 1.0, 4.0);
++        let level = max(minor, major / aniso) / min(pixel.x, pixel.y);
+         return sprite_level(at, layer, max(0.0, log2(level)));
+     }
+     return sprite_grad(at, layer, du, dv);
 diff --git a/crates/sunrise-client-render/src/ui.rs b/crates/sunrise-client-render/src/ui.rs
 index 4c5da162..2e8eb3ac 100644
 --- a/crates/sunrise-client-render/src/ui.rs
@@ -11577,6 +11885,33 @@ index 915a0716..ccd16837 100644
  // Starling: the Android hooks, Horizon Android 0.7.8's launcher, the diagnostics ZIP and the
  // performance lab, here below the game (sunrise-client-gameplay), which calls them. The start of
  // the process (`android_main`) stays in sunrise-client, above the game.
+diff --git a/crates/sunrise-client/src/cut_layout/game.rs b/crates/sunrise-client/src/cut_layout/game.rs
+index b793fdae..c3a07976 100644
+--- a/crates/sunrise-client/src/cut_layout/game.rs
++++ b/crates/sunrise-client/src/cut_layout/game.rs
+@@ -660,6 +660,22 @@ pub(crate) fn run_with(
+                 log::warn!("Sunrise: {}: {e}", marker.display());
+             }
+         }
++        let filter_marker = std::path::Path::new(&private).join("texture-filtering-lifted");
++        if !filter_marker.exists() {
++            if !first_start
++                && let Some(tier) = sunrise_client_lib::system_stats::Tier::here()
++                && sunrise_client_lib::graphics::lift_old_mobile_filtering(
++                    tier,
++                    &mut early_settings,
++                )
++            {
++                early_settings.save(&options_txt);
++                log::info!("Sunrise: texture filtering from an old phone default to Anisotropic");
++            }
++            if let Err(e) = std::fs::write(&filter_marker, b"") {
++                log::warn!("Sunrise: {}: {e}", filter_marker.display());
++            }
++        }
+     }
+     options
+         .mods
 diff --git a/crates/sunrise-client/src/import.rs b/crates/sunrise-client/src/import.rs
 index b92080d1..da4bc407 100644
 --- a/crates/sunrise-client/src/import.rs
