@@ -173,3 +173,18 @@ class FollowupContracts(unittest.TestCase):
         self.assertIn('Action::MusicImportSongs', pages)
         self.assertIn('+ Add Songs', pages)
         self.assertIn('self.catalog.page != Page::Music', launcher)
+
+    def test_v123_control_isolation_and_disabled_mods_stay_off(self):
+        patch = (ROOT / 'packaging/android/engine-ui/volt-ui.patch').read_text(errors='ignore')
+        self.assertIn('fn clear_pending_role(&mut self, id: u64, role: Role)', patch)
+        self.assertIn('!started && !passthrough && let (Some(old), Some(next)) = (old, hit)', patch)
+        self.assertIn('if started && let Some(index) = hit {', patch)
+        self.assertIn('Select a button first (or tap All).', patch)
+        self.assertIn('if !matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {', patch)
+        self.assertIn('if i == zoom_idx || i == sw_idx || !self.settings[i].enabled {', patch)
+        self.assertIn('Status::Never', patch)
+        self.assertIn('self.touch_set_toggle(1, false);', patch)
+        self.assertIn('r.forget_menu_blur();', patch)
+        self.assertIn('self.client.settings.save(&Self::options_path());', patch)
+        java_import = (ROOT / 'crates/horizon-client-render/src/touch/java_import.rs').read_text()
+        self.assertIn('let mut picked_primary_event = false;', java_import)

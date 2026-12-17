@@ -114,5 +114,30 @@ fn controls(buttons: Vec<CustomButton>) -> TouchControls {
     t.imported_activate(1,0,[0.,0.]);assert_eq!(t.custom_events.len(),2);
     t.custom_events.clear();t.imported_release(1);assert_eq!(t.custom_events.len(),1);
 }
+#[test] fn passthrough_swipeable_keeps_look_and_does_not_fire_neighbor() {
+    let mut a=button(&["a"],"",false);a.placement.passthrough=true;a.placement.swipeable=true;
+    let mut b=button(&["b"],"",false);b.placement.swipeable=true;
+    let mut t=controls(vec![a,b]);
+    t.imported_activate(1,0,[0.,0.]);t.custom_events.clear();
+    assert!(!t.custom_update(1,[1.,0.],false,false));
+    assert!(matches!(t.fingers.get(&1),Some((Role::Look{..},_))));
+    assert!(t.custom_events.is_empty());
+    assert_eq!(t.imported_pressed_buttons.get(&1),Some(&0));
+}
+#[test] fn non_passthrough_swipeable_switches_to_neighbor() {
+    let mut a=button(&["a"],"",false);a.placement.swipeable=true;
+    let mut b=button(&["b"],"",false);b.placement.swipeable=true;
+    let mut t=controls(vec![a,b]);
+    t.imported_activate(1,0,[0.,0.]);t.custom_events.clear();
+    assert!(t.custom_update(1,[1.,0.],false,false));
+    assert_eq!(t.imported_pressed_buttons.get(&1),Some(&1));
+    assert_eq!(t.custom_events,vec![("a".into(),false),("b".into(),true)]);
+}
+#[test] fn untracked_move_does_not_activate_swipeable_button() {
+    let mut b=button(&["b"],"",false);b.placement.swipeable=true;
+    let mut t=controls(vec![b]);
+    assert!(!t.custom_update(9,[0.,0.],false,false));
+    assert!(t.custom_events.is_empty());assert!(t.custom_fingers.is_empty());
+}
 }
 }

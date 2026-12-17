@@ -51,9 +51,9 @@ class WebsiteTests(unittest.TestCase):
         self.assertTrue(result)
         self.assertEqual(manifest['tag_name'], 'v1.2')
         self.assertEqual(manifest['version'], '1.2')
-        result3, manifest3 = run_with_versions(['1.2.1'] * 3)
+        result3, manifest3 = run_with_versions(['1.2.3'] * 3)
         self.assertTrue(result3)
-        self.assertEqual(manifest3['tag_name'], 'v1.2.1')
+        self.assertEqual(manifest3['tag_name'], 'v1.2.3')
         self.assertFalse(run_with_versions(['1.2', '1.1.4', '1.2'])[0])
         self.assertFalse(run_with_versions(['1.2-dev.1'] * 3)[0])
 

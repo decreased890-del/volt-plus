@@ -1168,7 +1168,7 @@ index fa081974..843b95c5 100644
               Allow. They are copied: Horizon Android keeps its own.",
              "Bring them over",
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
-index 9101805a..8d2f2ab3 100644
+index 9101805a..4ca7cd42 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 @@ -15,6 +15,15 @@ use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
@@ -1876,7 +1876,14 @@ index 9101805a..8d2f2ab3 100644
          // A press an inventory held (below) lets go wherever its release comes: the inventory
          // may have closed under the held button, and in play the button stayed held for good.
          if !down {
-@@ -1600,8 +2050,10 @@ impl crate::game::ClientGame<'_> {
+@@ -1596,12 +2046,16 @@ impl crate::game::ClientGame<'_> {
+         {
+             use sunrise_client::android_control_ui::InGameMenuAction;
+             self.client.mobile.controls.clear();
+-            self.client.mobile.controls.ignore(t.id);
++            if !matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
++                self.client.mobile.controls.ignore(t.id);
++            }
              // The hub answers a finger on an empty part of it with `Close` too, to keep it from the
              // game: only a tap that did something (an action, or a page, tab or dialog changed)
              // clicks and buzzes.
@@ -1889,7 +1896,7 @@ index 9101805a..8d2f2ab3 100644
              if t.phase == TouchPhase::Started && did {
                  self.client.audio.0.play_button_click();
                  self.android_touch_haptic(12);
-@@ -1624,6 +2076,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1624,6 +2078,7 @@ impl crate::game::ClientGame<'_> {
                      self.client.mobile.ui.goy_mode =
                          style == sunrise_client::android_controls::ControlStyle::GoyControl;
                      self.client.mobile.ui.refresh_presets_cache(style);
@@ -1897,7 +1904,7 @@ index 9101805a..8d2f2ab3 100644
                      self.android_sync_pointer();
                  }
                  InGameMenuAction::SelectPreset(preset_id) => {
-@@ -1633,6 +2086,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1633,6 +2088,7 @@ impl crate::game::ClientGame<'_> {
                          cur_style,
                          &preset_id,
                      );
@@ -1905,7 +1912,7 @@ index 9101805a..8d2f2ab3 100644
                      self.client.mobile.ui.refresh_presets_cache(cur_style);
                  }
                  InGameMenuAction::DeletePreset(preset_id) => {
-@@ -1644,6 +2098,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1644,6 +2100,7 @@ impl crate::game::ClientGame<'_> {
                      ) {
                          log::warn!("Sunrise: control preset {preset_id} was not deleted: {e}");
                      }
@@ -1913,7 +1920,7 @@ index 9101805a..8d2f2ab3 100644
                      self.client.mobile.ui.refresh_presets_cache(cur_style);
                  }
                  InGameMenuAction::CopyPreset {
-@@ -1664,6 +2119,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1664,6 +2121,7 @@ impl crate::game::ClientGame<'_> {
                              cur_style,
                              &meta.id,
                          );
@@ -1921,7 +1928,7 @@ index 9101805a..8d2f2ab3 100644
                          self.client.mobile.ui.refresh_presets_cache(cur_style);
                      }
                  }
-@@ -1680,11 +2136,13 @@ impl crate::game::ClientGame<'_> {
+@@ -1680,11 +2138,13 @@ impl crate::game::ClientGame<'_> {
                          &name,
                          &description,
                      );
@@ -1935,7 +1942,7 @@ index 9101805a..8d2f2ab3 100644
                  }
                  InGameMenuAction::LoadSavedProfile(idx) => {
                      let saved = sunrise_client::android_controls::Settings::list_profiles(
-@@ -1696,6 +2154,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1696,6 +2156,7 @@ impl crate::game::ClientGame<'_> {
                                  std::path::Path::new("."),
                                  name,
                              );
@@ -1943,7 +1950,7 @@ index 9101805a..8d2f2ab3 100644
                      }
                  }
                  InGameMenuAction::PresetVisibilityAll => {
-@@ -1705,6 +2164,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1705,6 +2166,7 @@ impl crate::game::ClientGame<'_> {
                          .settings
                          .apply_visibility_preset_all();
                      let _ = self.client.mobile.controls.settings.save();
@@ -1951,7 +1958,7 @@ index 9101805a..8d2f2ab3 100644
                  }
                  InGameMenuAction::CycleMovementMode => {
                      use sunrise_client::android_controls::Mode;
-@@ -1831,7 +2291,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1831,7 +2293,7 @@ impl crate::game::ClientGame<'_> {
                          .mobile
                          .controls
                          .settings
@@ -1960,7 +1967,7 @@ index 9101805a..8d2f2ab3 100644
                      let _ = self.client.mobile.controls.settings.save();
                  }
                  InGameMenuAction::StepVirtualMouseSpeed(dir) => {
-@@ -1846,7 +2306,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1846,7 +2308,7 @@ impl crate::game::ClientGame<'_> {
                          .settings
                          .virtual_mouse_sensitivity
                          + dir as f32 * 0.25)
@@ -1969,7 +1976,7 @@ index 9101805a..8d2f2ab3 100644
                      let _ = self.client.mobile.controls.settings.save();
                  }
                  InGameMenuAction::SetVirtualMousePointerSize(scale) => {
-@@ -1858,23 +2318,23 @@ impl crate::game::ClientGame<'_> {
+@@ -1858,23 +2320,23 @@ impl crate::game::ClientGame<'_> {
                      let _ = self.client.mobile.controls.settings.save();
                  }
                  InGameMenuAction::SetGyroSensitivity(val) => {
@@ -1997,7 +2004,7 @@ index 9101805a..8d2f2ab3 100644
                      let _ = self.client.mobile.controls.settings.save();
                  }
                  InGameMenuAction::SetButtonScale(val) => {
-@@ -1901,21 +2361,22 @@ impl crate::game::ClientGame<'_> {
+@@ -1901,21 +2363,22 @@ impl crate::game::ClientGame<'_> {
                  InGameMenuAction::OpenKeyboard => {
                      self.android_show_keyboard();
                  }
@@ -2031,7 +2038,7 @@ index 9101805a..8d2f2ab3 100644
                  InGameMenuAction::OpenLogs => {
                      // Logs are private to the app; the SAF provider shares the Reports
                      // folder the diagnostics exporter writes into.
-@@ -1988,6 +2449,109 @@ impl crate::game::ClientGame<'_> {
+@@ -1988,6 +2451,109 @@ impl crate::game::ClientGame<'_> {
                      self.client.settings.save(&Self::options_path());
                      self.client.mobile.ui.pause_in_background = next;
                  }
@@ -2141,7 +2148,7 @@ index 9101805a..8d2f2ab3 100644
                  InGameMenuAction::SendCustomInput(token) => {
                      self.android_sync_pointer();
                      self.android_custom_token_tap(&token);
-@@ -2152,6 +2716,10 @@ impl crate::game::ClientGame<'_> {
+@@ -2152,6 +2718,10 @@ impl crate::game::ClientGame<'_> {
          self.debug_key(key, KeyAction::Release);
      }
      pub(super) fn android_release_touch_keys(&mut self, cancelled: bool) {
@@ -2152,7 +2159,7 @@ index 9101805a..8d2f2ab3 100644
          self.client.mobile.ui.clear_modifiers();
          if cancelled && matches!(self.client.screen, Screen::Inventory | Screen::Creative) {
              self.client.inv_clicks = Default::default();
-@@ -2192,7 +2760,10 @@ impl crate::game::ClientGame<'_> {
+@@ -2192,7 +2762,10 @@ impl crate::game::ClientGame<'_> {
          }
      }
      fn android_menu_touch_release(&mut self, phase: TouchPhase) {
@@ -2164,7 +2171,7 @@ index 9101805a..8d2f2ab3 100644
              self.client.chat_ui.options.release_touch_focus();
              self.client.cursor = (-1., -1.);
          }
-@@ -2586,6 +3157,305 @@ impl crate::game::ClientGame<'_> {
+@@ -2586,6 +3159,365 @@ impl crate::game::ClientGame<'_> {
              _ => false,
          })
      }
@@ -2376,6 +2383,9 @@ index 9101805a..8d2f2ab3 100644
 +        let want_particles = (part_cfg.enabled, part_cfg.mode);
 +        let sync_particles = mods.last_sync_particles != Some(want_particles);
 +
++        let mut settings_changed = false;
++        let mut visual_changed = false;
++
 +        if sync_hitboxes {
 +            let had = mods.last_sync_hitboxes.is_some();
 +            mods.last_sync_hitboxes = Some(want_hitboxes);
@@ -2385,9 +2395,10 @@ index 9101805a..8d2f2ab3 100644
 +                    if want_hitboxes {
 +                        Status::AlwaysOn
 +                    } else {
-+                        Status::InOverlay
++                        Status::Never
 +                    },
 +                );
++                visual_changed = true;
 +            }
 +        }
 +        let mods = &mut self.client.mobile.ui.mods;
@@ -2400,9 +2411,10 @@ index 9101805a..8d2f2ab3 100644
 +                    if want_chunks {
 +                        Status::AlwaysOn
 +                    } else {
-+                        Status::InOverlay
++                        Status::Never
 +                    },
 +                );
++                visual_changed = true;
 +            }
 +        }
 +        let mods = &mut self.client.mobile.ui.mods;
@@ -2410,48 +2422,96 @@ index 9101805a..8d2f2ab3 100644
 +            let had = mods.last_sync_sprint.is_some();
 +            mods.last_sync_sprint = Some(want_sprint);
 +            if want_sprint || had {
-+                self.client.settings.toggle_sprint = want_sprint;
++                if self.client.settings.toggle_sprint != want_sprint {
++                    self.client.settings.toggle_sprint = want_sprint;
++                    settings_changed = true;
++                }
++                if !want_sprint {
++                    self.touch_set_toggle(1, false);
++                    if let Some(player) = &mut self.common.player {
++                        player.sprinting = false;
++                    }
++                }
 +            }
 +        }
 +        let mods = &mut self.client.mobile.ui.mods;
 +        if sync_dynlights {
 +            let had = mods.last_sync_dynlights.is_some();
 +            mods.last_sync_dynlights = Some(want_dynlights);
-+            if want_dynlights || had {
++            if (want_dynlights || had)
++                && self.client.settings.extras.dynamic_lights != want_dynlights
++            {
 +                self.client.settings.extras.dynamic_lights = want_dynlights;
++                settings_changed = true;
++                visual_changed = true;
 +            }
 +        }
 +        let mods = &mut self.client.mobile.ui.mods;
 +        if sync_nametag {
 +            let had = mods.last_sync_nametag.is_some();
 +            mods.last_sync_nametag = Some(want_nametag);
-+            if want_nametag || had {
++            if (want_nametag || had) && self.client.settings.extras.own_name_tag != want_nametag {
 +                self.client.settings.extras.own_name_tag = want_nametag;
++                settings_changed = true;
++                visual_changed = true;
 +            }
 +        }
 +        let mods = &mut self.client.mobile.ui.mods;
 +        if sync_particles {
-+            let had = mods.last_sync_particles.is_some();
++            let prev_particles = mods.last_sync_particles;
++            let had = prev_particles.is_some();
 +            mods.last_sync_particles = Some(want_particles);
 +            if want_particles.0 || had {
-+                self.client.settings.extras.hide_block_particles = want_particles.0;
++                if self.client.settings.extras.hide_block_particles != want_particles.0 {
++                    self.client.settings.extras.hide_block_particles = want_particles.0;
++                    settings_changed = true;
++                    visual_changed = true;
++                }
 +                let hide_shadows = want_particles.0 && want_particles.1 >= 1;
 +                let hide_clouds = want_particles.0 && want_particles.1 >= 2;
 +                if hide_shadows {
 +                    if mods.saved_entity_shadows.is_none() {
 +                        mods.saved_entity_shadows = Some(self.client.settings.entity_shadows);
 +                    }
-+                    self.client.settings.entity_shadows = false;
++                    if self.client.settings.entity_shadows {
++                        self.client.settings.entity_shadows = false;
++                        settings_changed = true;
++                        visual_changed = true;
++                    }
 +                } else if let Some(prev) = mods.saved_entity_shadows.take() {
-+                    self.client.settings.entity_shadows = prev;
++                    if self.client.settings.entity_shadows != prev {
++                        self.client.settings.entity_shadows = prev;
++                        settings_changed = true;
++                        visual_changed = true;
++                    }
++                } else if prev_particles.is_some_and(|(on, mode)| on && mode >= 1)
++                    && !self.client.settings.entity_shadows
++                {
++                    self.client.settings.entity_shadows = true;
++                    settings_changed = true;
++                    visual_changed = true;
 +                }
 +                if hide_clouds {
 +                    if mods.saved_clouds.is_none() {
 +                        mods.saved_clouds = Some(self.client.settings.clouds.clone());
 +                    }
-+                    self.client.settings.clouds = "false".to_owned();
++                    if self.client.settings.clouds != "false" {
++                        self.client.settings.clouds = "false".to_owned();
++                        settings_changed = true;
++                        visual_changed = true;
++                    }
 +                } else if let Some(prev) = mods.saved_clouds.take() {
-+                    self.client.settings.clouds = prev;
++                    if self.client.settings.clouds != prev {
++                        self.client.settings.clouds = prev;
++                        settings_changed = true;
++                        visual_changed = true;
++                    }
++                } else if prev_particles.is_some_and(|(on, mode)| on && mode >= 2)
++                    && self.client.settings.clouds == "false"
++                {
++                    self.client.settings.clouds = "true".to_owned();
++                    settings_changed = true;
++                    visual_changed = true;
 +                }
 +            }
 +        }
@@ -2461,7 +2521,14 @@ index 9101805a..8d2f2ab3 100644
 +            );
 +            if (r.gamma - want_gamma).abs() > 0.001 {
 +                r.gamma = want_gamma;
++                visual_changed = true;
 +            }
++            if visual_changed {
++                r.forget_menu_blur();
++            }
++        }
++        if settings_changed {
++            self.client.settings.save(&Self::options_path());
 +        }
 +        if let Some(dir) = Self::options_path().parent() {
 +            self.client.mobile.ui.mods.save_if_dirty(dir);
@@ -2471,7 +2538,7 @@ index 9101805a..8d2f2ab3 100644
  
  #[cfg(test)]
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs b/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
-index 4b396a08..bfcb18c5 100644
+index 4b396a08..16aead17 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
 @@ -11,7 +11,8 @@ use starling_catalog::{
@@ -2664,7 +2731,7 @@ index 4b396a08..bfcb18c5 100644
 +        let agent = ICON_AGENT.get_or_init(|| {
 +            ureq::AgentBuilder::new()
 +                .resolver(PreferIpv4Resolver)
-+                .user_agent("volt-plus/1.2.1")
++                .user_agent("volt-plus/1.2.3")
 +                .timeout_connect(Duration::from_secs(4))
 +                .timeout_read(Duration::from_secs(6))
 +                .build()
@@ -6154,7 +6221,7 @@ index f93375e3..7e7a59a3 100644
              let _ = fs::write(path, self.serialize());
          }
 diff --git a/crates/sunrise-client-render/src/android_controls.rs b/crates/sunrise-client-render/src/android_controls.rs
-index c5b4da84..0240e992 100644
+index c5b4da84..f3de8677 100644
 --- a/crates/sunrise-client-render/src/android_controls.rs
 +++ b/crates/sunrise-client-render/src/android_controls.rs
 @@ -205,7 +205,9 @@ pub struct TouchControls {
@@ -6193,15 +6260,55 @@ index c5b4da84..0240e992 100644
          if c == Control::Shield && !self.shield_available && self.editor.is_none() {
              return false;
          }
-@@ -910,7 +916,82 @@ impl TouchControls {
+@@ -908,9 +914,132 @@ impl TouchControls {
+                     .map(|(p, _)| p)
+             })
      }
++    fn clear_pending_role(&mut self, id: u64, role: Role) {
++        match role {
++            Role::Shield => {
++                if !self.fingers.iter().any(|(&oid, (r, _))| {
++                    oid != id && matches!(r, Role::Shield | Role::Button(Button::LeftTrigger))
++                }) {
++                    self.pending.triggers[0] = 0.0;
++                }
++            }
++            Role::Button(b) => {
++                let held = self.fingers.iter().any(|(&oid, (r, _))| {
++                    oid != id
++                        && match (b, *r) {
++                            (
++                                Button::LeftTrigger,
++                                Role::Shield | Role::Button(Button::LeftTrigger),
++                            ) => true,
++                            (x, Role::Button(y)) => x == y,
++                            _ => false,
++                        }
++                });
++                if !held {
++                    match b {
++                        Button::LeftTrigger => self.pending.triggers[0] = 0.0,
++                        Button::RightTrigger => self.pending.triggers[1] = 0.0,
++                        other => self.pending.set(other, false),
++                    }
++                }
++            }
++            _ => {}
++        }
++    }
      /// Coordinates are fractions of the drawable surface. Returns a look delta.
      pub fn update(&mut self, id: u64, point: [f32; 2], started: bool, ended: bool) -> [f32; 2] {
 -        if self.custom_update(id, point, started, ended) {
 +        // Cross-boundary sliding between custom and built-in swipeable buttons (never hijacks Move).
 +        let skip_custom = if !started && !ended {
 +            if self.custom_fingers.contains_key(&id) {
-+                if self.custom_at(point).is_none()
++                let passthrough = !self.in_menu
++                    && self
++                        .fingers
++                        .get(&id)
++                        .is_some_and(|(r, _)| matches!(r, Role::Look { .. }));
++                if !passthrough
++                    && self.custom_at(point).is_none()
 +                    && let Some(old) = self.imported_pressed_buttons.get(&id).copied()
 +                    && self.custom_placement(old).swipeable
 +                    && !self.settings.custom_buttons[old].active_tokens().iter().any(|t| {
@@ -6229,6 +6336,10 @@ index c5b4da84..0240e992 100644
 +                    };
 +                    if let Some(r) = new_role {
 +                        let _ = self.custom_update(id, point, false, true);
++                        self.passthrough_fingers.remove(&id);
++                        if self.placement(next_builtin).passthrough {
++                            self.passthrough_fingers.insert(id);
++                        }
 +                        self.fingers.insert(id, (r, point));
 +                        self.clicked = true;
 +                        return [0.0; 2];
@@ -6239,27 +6350,33 @@ index c5b4da84..0240e992 100644
 +                match cur {
 +                    Role::Move(_) => true,
 +                    Role::Shield => {
-+                        let ok = self.placement(Control::Shield).swipeable
++                        let ok = !self.passthrough_fingers.contains(&id)
++                            && self.placement(Control::Shield).swipeable
 +                            && self.custom_at(point).is_some_and(|ci| self.custom_placement(ci).swipeable);
 +                        if ok {
++                            self.clear_pending_role(id, cur);
++                            self.passthrough_fingers.remove(&id);
 +                            self.fingers.remove(&id);
-+                            false
-+                        } else {
-+                            true
++                            let _ = self.custom_update(id, point, true, false);
++                            return [0.0; 2];
 +                        }
++                        true
 +                    }
 +                    Role::Button(b) => {
-+                        let prev_ok = Control::ALL.iter().copied().any(|c| {
-+                            c != Control::Move && Self::button(c) == Some(b) && self.placement(c).swipeable
-+                        });
++                        let prev_ok = !self.passthrough_fingers.contains(&id)
++                            && Control::ALL.iter().copied().any(|c| {
++                                c != Control::Move && Self::button(c) == Some(b) && self.placement(c).swipeable
++                            });
 +                        let ok = prev_ok
 +                            && self.custom_at(point).is_some_and(|ci| self.custom_placement(ci).swipeable);
 +                        if ok {
++                            self.clear_pending_role(id, cur);
++                            self.passthrough_fingers.remove(&id);
 +                            self.fingers.remove(&id);
-+                            false
-+                        } else {
-+                            true
++                            let _ = self.custom_update(id, point, true, false);
++                            return [0.0; 2];
 +                        }
++                        true
 +                    }
 +                    Role::Look { .. } | Role::Ignore => {
 +                        !started
@@ -6277,11 +6394,19 @@ index c5b4da84..0240e992 100644
              return [0.0; 2];
          }
          if ended {
-@@ -1085,6 +1166,69 @@ impl TouchControls {
-                 .is_some_and(|c| self.placement(c).passthrough);
+@@ -1079,12 +1208,85 @@ impl TouchControls {
+             return [0.0; 2];
+         }
+         let aspect = self.aspect();
+-        let passthrough_at_point = self.passthrough_fingers.contains(&id)
+-            || self
+-                .control_at(point)
+-                .is_some_and(|c| self.placement(c).passthrough);
++        let passthrough_at_point = self.passthrough_fingers.contains(&id);
          let attack_look =
              self.settings.attack_button_look && self.crosshair() && !self.inventory_mode;
-+        if let Some(cur_role) = self.fingers.get(&id).map(|(r, _)| *r)
++        if !passthrough_at_point
++            && let Some(cur_role) = self.fingers.get(&id).map(|(r, _)| *r)
 +            && matches!(cur_role, Role::Button(_) | Role::Shield)
 +        {
 +            // Slide between swipeable built-in buttons (excluding Move / Look).
@@ -6301,6 +6426,11 @@ index c5b4da84..0240e992 100644
 +                let switched = match (next, cur_role) {
 +                        (Control::Shield, Role::Shield) => false,
 +                        (Control::Shield, _) => {
++                            self.clear_pending_role(id, cur_role);
++                            self.passthrough_fingers.remove(&id);
++                            if self.placement(Control::Shield).passthrough {
++                                self.passthrough_fingers.insert(id);
++                            }
 +                            if let Some((r, prev)) = self.fingers.get_mut(&id) {
 +                                *r = Role::Shield;
 +                                *prev = point;
@@ -6310,6 +6440,8 @@ index c5b4da84..0240e992 100644
 +                            true
 +                        }
 +                        (Control::Offhand, _) => {
++                            self.clear_pending_role(id, cur_role);
++                            self.passthrough_fingers.remove(&id);
 +                            if let Some((r, prev)) = self.fingers.get_mut(&id) {
 +                                *r = Role::Ignore;
 +                                *prev = point;
@@ -6323,6 +6455,11 @@ index c5b4da84..0240e992 100644
 +                            if let Some(nb) = Self::button(c)
 +                                && !matches!(cur, Role::Button(ob) if ob == nb)
 +                            {
++                                self.clear_pending_role(id, cur_role);
++                                self.passthrough_fingers.remove(&id);
++                                if self.placement(c).passthrough {
++                                    self.passthrough_fingers.insert(id);
++                                }
 +                                if let Some((r, prev)) = self.fingers.get_mut(&id) {
 +                                    *r = Role::Button(nb);
 +                                    *prev = point;
@@ -6347,7 +6484,7 @@ index c5b4da84..0240e992 100644
          if let Some((role, previous)) = self.fingers.get_mut(&id) {
              let delta = if let Role::Look {
                  start,
-@@ -1765,7 +1909,7 @@ pub fn draw_goy_static_button(
+@@ -1765,7 +1967,7 @@ pub fn draw_goy_static_button(
          b.fill(a, sx, sy, t, sh, stroke_c);
          b.fill(a, sx + sw - t, sy, t, sh, stroke_c);
      }
@@ -6356,7 +6493,7 @@ index c5b4da84..0240e992 100644
          let width = HudBatch::text_width(a, label);
          let start = b.vertices.len();
          b.text(
-@@ -1773,7 +1917,7 @@ pub fn draw_goy_static_button(
+@@ -1773,7 +1975,7 @@ pub fn draw_goy_static_button(
              label,
              x + (w - width) / 2.0,
              y + (h - 8.0) / 2.0,
@@ -6366,7 +6503,7 @@ index c5b4da84..0240e992 100644
          );
          let scale = ((w - 6.0).max(1.0) / width.max(1.0)).min(((h - 6.0).max(1.0) / 8.0).min(1.0));
 diff --git a/crates/sunrise-client-render/src/android_controls/custom.rs b/crates/sunrise-client-render/src/android_controls/custom.rs
-index c6d8d269..f0ce38f5 100644
+index c6d8d269..243f8838 100644
 --- a/crates/sunrise-client-render/src/android_controls/custom.rs
 +++ b/crates/sunrise-client-render/src/android_controls/custom.rs
 @@ -13,19 +13,38 @@ pub struct CustomButton {
@@ -6852,8 +6989,10 @@ index c6d8d269..f0ce38f5 100644
 -                    }
 +        let hit = self.custom_at(point);
 +        if self.custom_fingers.contains_key(&id) {
++            // A pass-through button's finger turns the view and stays instead of swiping onto neighbors.
++            let passthrough = !self.in_menu && self.fingers.get(&id).is_some_and(|(r, _)| matches!(r, Role::Look { .. }));
 +            let old = self.imported_pressed_buttons.get(&id).copied();
-+            if let (Some(old), Some(next)) = (old, hit) {
++            if !started && !passthrough && let (Some(old), Some(next)) = (old, hit) {
 +                let sneak = self.settings.custom_buttons[old].active_tokens().iter().any(|t|
 +                    matches!(t.as_str(), "action:key.sneak" | "key.keyboard.left.shift" | "key.keyboard.right.shift"));
 +                if old != next && !sneak && self.custom_placement(old).swipeable && self.custom_placement(next).swipeable {
@@ -6868,9 +7007,7 @@ index c6d8d269..f0ce38f5 100644
 -        self.custom_events.push((key, false));
 -        for extra in extra_tokens {
 -            self.custom_events.push((extra, false));
-+        if let Some(index) = hit
-+            && (started || (!self.fingers.contains_key(&id) && self.custom_placement(index).swipeable))
-+        {
++        if started && let Some(index) = hit {
 +            return self.imported_activate(id, index, point);
          }
 +        false
@@ -9989,7 +10126,7 @@ index 73320fb2..213adfad 100644
      }
      let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
 diff --git a/crates/sunrise-client/src/android_control_ui.rs b/crates/sunrise-client/src/android_control_ui.rs
-index 2d7d8d71..290df204 100644
+index 2d7d8d71..0a9d9c32 100644
 --- a/crates/sunrise-client/src/android_control_ui.rs
 +++ b/crates/sunrise-client/src/android_control_ui.rs
 @@ -101,6 +101,39 @@ pub struct TouchUi {
@@ -11398,8 +11535,7 @@ index 2d7d8d71..290df204 100644
 -                    text_c,
 -                    "Real-Time 3D Resolution Scale (Zero-Lag)",
 -                );
-+                let rec = RecLayout::compute(cx, body_y, cw);
-                 let res_pct = settings.resolution_scale_percent.clamp(25, 100);
+-                let res_pct = settings.resolution_scale_percent.clamp(25, 100);
 -                let res_txt = format!("{res_pct}%");
 -                let res_pill_w = 52.0;
 -                ui.rounded(
@@ -11459,20 +11595,7 @@ index 2d7d8d71..290df204 100644
 -                        if on { accent_fg } else { text_c },
 -                        &format!("{pct}%"),
 -                    );
-+                let sens_pct = (settings.sensitivity * 100.0).round() as i32;
-+                let vm_pct = (settings.virtual_mouse_sensitivity * 100.0).round() as i32;
-+
-+                // ---- Left Column: Hero Card ----
-+                let h = rec.hero;
-+                draw_studio_card(&mut ui, h);
-+                let logo_s = (h[2] * 0.305).clamp(78.0, 110.0);
-+                let logo_x = h[0] + h[2] - logo_s - 18.0;
-+                let logo_y = h[1] + 10.0;
-+                let gcx = logo_x + logo_s * 0.5;
-+                let gcy = logo_y + logo_s * 0.52;
-+                for (rad, a) in [(logo_s * 0.62, 7u8), (logo_s * 0.46, 11), (logo_s * 0.31, 15)] {
-+                    ui.rounded(gcx - rad, gcy - rad, rad * 2.0, rad * 2.0, rad, rgba(215, 220, 230, a));
-                 }
+-                }
 -
 -                ui.text(
 -                    Face::SemiBold,
@@ -11492,17 +11615,7 @@ index 2d7d8d71..290df204 100644
 -                    sens_y + 6.0,
 -                    text_c,
 -                    "Touch Look Sensitivity",
-+                ui.image_tinted(
-+                    "volt-mark",
-+                    VOLT_MARK_SIZE,
-+                    VOLT_MARK_SIZE,
-+                    VOLT_MARK_RGBA,
-+                    logo_x,
-+                    logo_y,
-+                    logo_s,
-+                    logo_s,
-+                    u32::MAX,
-                 );
+-                );
 -                let pct_txt = format!("{:.0}%", settings.sensitivity * 100.0);
 -                let pill_w = 48.0;
 -                ui.rounded(
@@ -11548,10 +11661,7 @@ index 2d7d8d71..290df204 100644
 -                );
 -
 -                draw_toggle_row(
-+                let copy_x = h[0] + 16.0;
-+                let copy_w = (logo_x - copy_x - 8.0).max(80.0);
-+                draw_tracked_text(
-                     &mut ui,
+-                    &mut ui,
 -                    body_y + 230.,
 -                    "Keyboard Button",
 -                    "Show Keys beside Back; fields still open the keyboard automatically",
@@ -11568,14 +11678,7 @@ index 2d7d8d71..290df204 100644
 -                    spd_y + 6.0,
 -                    text_c,
 -                    "Virtual Mouse Speed",
-+                    Face::Medium,
-+                    6.6,
-+                    copy_x,
-+                    h[1] + 20.0,
-+                    0.55,
-+                    rgba(148, 152, 160, 255),
-+                    "OPTIMAL PERFORMANCE",
-                 );
+-                );
 -                let spd_pct = format!("{:.0}%", settings.virtual_mouse_sensitivity * 100.0);
 -                ui.rounded(
 -                    cx + cw - pill_w - 12.0,
@@ -11584,13 +11687,32 @@ index 2d7d8d71..290df204 100644
 -                    18.0,
 -                    6.0,
 -                    card_sel,
-+                let head = ui.fit_text(Face::SemiBold, 14.8, "Peak Control. Zero Lag.", copy_w);
-+                ui.text(Face::SemiBold, 14.8, copy_x, h[1] + 34.0, text_c, &head);
-+                let sub1 = ui.fit_text(
-+                    Face::Regular,
-+                    8.0,
-+                    "Volt+ fine-tunes your controls for maximum",
-+                    copy_w,
++                let rec = RecLayout::compute(cx, body_y, cw);
++                let res_pct = settings.resolution_scale_percent.clamp(25, 100);
++                let sens_pct = (settings.sensitivity * 100.0).round() as i32;
++                let vm_pct = (settings.virtual_mouse_sensitivity * 100.0).round() as i32;
++
++                // ---- Left Column: Hero Card ----
++                let h = rec.hero;
++                draw_studio_card(&mut ui, h);
++                let logo_s = (h[2] * 0.305).clamp(78.0, 110.0);
++                let logo_x = h[0] + h[2] - logo_s - 18.0;
++                let logo_y = h[1] + 10.0;
++                let gcx = logo_x + logo_s * 0.5;
++                let gcy = logo_y + logo_s * 0.52;
++                for (rad, a) in [(logo_s * 0.62, 7u8), (logo_s * 0.46, 11), (logo_s * 0.31, 15)] {
++                    ui.rounded(gcx - rad, gcy - rad, rad * 2.0, rad * 2.0, rad, rgba(215, 220, 230, a));
++                }
++                ui.image_tinted(
++                    "volt-mark",
++                    VOLT_MARK_SIZE,
++                    VOLT_MARK_SIZE,
++                    VOLT_MARK_RGBA,
++                    logo_x,
++                    logo_y,
++                    logo_s,
++                    logo_s,
++                    u32::MAX,
                  );
 -                ui.border(
 -                    cx + cw - pill_w - 12.0,
@@ -11599,11 +11721,17 @@ index 2d7d8d71..290df204 100644
 -                    18.0,
 -                    6.0,
 -                    accent,
-+                let sub2 = ui.fit_text(
-+                    Face::Regular,
-+                    8.0,
-+                    "precision, speed, and consistency.",
-+                    copy_w,
++                let copy_x = h[0] + 16.0;
++                let copy_w = (logo_x - copy_x - 8.0).max(80.0);
++                draw_tracked_text(
++                    &mut ui,
++                    Face::Medium,
++                    6.6,
++                    copy_x,
++                    h[1] + 20.0,
++                    0.55,
++                    rgba(148, 152, 160, 255),
++                    "OPTIMAL PERFORMANCE",
                  );
 -                ui.centered_fit(
 -                    Face::SemiBold,
@@ -11611,6 +11739,33 @@ index 2d7d8d71..290df204 100644
 -                    [cx + cw - pill_w - 12.0, spd_y + 6.0, pill_w, 18.0],
 -                    accent_hi,
 -                    &spd_pct,
++                let head = ui.fit_text(Face::SemiBold, 14.8, "Peak Control. Zero Lag.", copy_w);
++                ui.text(Face::SemiBold, 14.8, copy_x, h[1] + 34.0, text_c, &head);
++                let sub1 = ui.fit_text(
++                    Face::Regular,
++                    8.0,
++                    "Volt+ fine-tunes your controls for maximum",
++                    copy_w,
+                 );
+-                let spd_sl_y = spd_y + 33.0;
+-                let spd_frac = ((settings.virtual_mouse_sensitivity - 0.25) / 2.75).clamp(0.0, 1.0);
+-                ui.rounded(sl_x, spd_sl_y, sl_w, 6.0, 3.0, sidebar_bg);
+-                ui.rounded(sl_x, spd_sl_y, (sl_w * spd_frac).max(6.0), 6.0, 3.0, accent);
+-                let spd_thumb_x = sl_x + sl_w * spd_frac;
+-                ui.rounded(
+-                    spd_thumb_x - 7.0,
+-                    spd_sl_y - 4.0,
+-                    14.0,
+-                    14.0,
+-                    7.0,
+-                    accent_hi,
++                let sub2 = ui.fit_text(
++                    Face::Regular,
++                    8.0,
++                    "precision, speed, and consistency.",
++                    copy_w,
+                 );
+-                ui.border(spd_thumb_x - 7.0, spd_sl_y - 4.0, 14.0, 14.0, 7.0, text_c);
 +                ui.text(Face::Regular, 8.0, copy_x, h[1] + 58.0, muted_c, &sub1);
 +                ui.text(Face::Regular, 8.0, copy_x, h[1] + 70.0, muted_c, &sub2);
 +
@@ -11648,63 +11803,6 @@ index 2d7d8d71..290df204 100644
 +                        val,
 +                    );
 +                }
-+
-+                // ---- Left Column: Engine Optimized Card ----
-+                let ec = rec.engine;
-+                draw_studio_card(&mut ui, ec);
-+                ui.icon(Icon::ShieldCheck, ec[0] + 13.0, ec[1] + (ec[3] - 15.0) * 0.5, 15.0, rgba(208, 212, 220, 255));
-+                let pill_w = 88.0;
-+                let pill_h = 22.0;
-+                let pill_r = [ec[0] + ec[2] - pill_w - 10.0, ec[1] + (ec[3] - pill_h) * 0.5, pill_w, pill_h];
-+                let ec_tw = (pill_r[0] - (ec[0] + 36.0) - 8.0).max(40.0);
-+                ui.text(Face::SemiBold, 8.2, ec[0] + 36.0, ec[1] + 10.0, text_c, "ENGINE OPTIMIZED");
-+                let ec_sub = ui.fit_text(
-+                    Face::Regular,
-+                    6.5,
-+                    "All recommended settings are applied for the best in-game experience.",
-+                    ec_tw,
-                 );
--                let spd_sl_y = spd_y + 33.0;
--                let spd_frac = ((settings.virtual_mouse_sensitivity - 0.25) / 2.75).clamp(0.0, 1.0);
--                ui.rounded(sl_x, spd_sl_y, sl_w, 6.0, 3.0, sidebar_bg);
--                ui.rounded(sl_x, spd_sl_y, (sl_w * spd_frac).max(6.0), 6.0, 3.0, accent);
--                let spd_thumb_x = sl_x + sl_w * spd_frac;
--                ui.rounded(
--                    spd_thumb_x - 7.0,
--                    spd_sl_y - 4.0,
--                    14.0,
--                    14.0,
--                    7.0,
--                    accent_hi,
-+                ui.text(Face::Regular, 6.5, ec[0] + 36.0, ec[1] + 23.0, muted_c, &ec_sub);
-+                ui.rounded(pill_r[0], pill_r[1], pill_r[2], pill_r[3], 4.0, rgba(18, 20, 25, 255));
-+                ui.border(pill_r[0], pill_r[1], pill_r[2], pill_r[3], 4.0, rgba(160, 164, 174, 255));
-+                ui.fill(pill_r[0] + 4.0, pill_r[1] + pill_r[3] - 1.5, pill_r[2] - 8.0, 1.0, rgba(226, 230, 238, 190));
-+                ui.centered_fit(Face::SemiBold, 6.4, pill_r, text_c, "FULLY OPTIMIZED");
-+
-+                // ---- Left Column: Switch Control System Card ----
-+                let sc = rec.switch_sys;
-+                draw_studio_card(&mut ui, sc);
-+                ui.icon(Icon::Gamepad, sc[0] + 13.0, sc[1] + (sc[3] - 15.0) * 0.5, 15.0, rgba(208, 212, 220, 255));
-+                ui.text(Face::SemiBold, 8.2, sc[0] + 36.0, sc[1] + 10.0, text_c, "SWITCH CONTROL SYSTEM");
-+                let sc_sub = ui.fit_text(
-+                    Face::Regular,
-+                    6.7,
-+                    "Toggle between touch and mouse control systems",
-+                    (sc[2] - 64.0).max(40.0),
-                 );
--                ui.border(spd_thumb_x - 7.0, spd_sl_y - 4.0, 14.0, 14.0, 7.0, text_c);
-+                ui.text(Face::Regular, 6.7, sc[0] + 36.0, sc[1] + 23.0, muted_c, &sc_sub);
-+                ui.icon(Icon::ChevronRight, sc[0] + sc[2] - 22.0, sc[1] + (sc[3] - 11.0) * 0.5, 11.0, muted_c);
-+
-+                let draw_val_badge = |ui: &mut Ui<'_>, card: [f32; 4], label: &str| {
-+                    let bw = 38.0;
-+                    let bh = 16.0;
-+                    let br = [card[0] + card[2] - bw - 10.0, card[1] + 7.5, bw, bh];
-+                    ui.rounded(br[0], br[1], br[2], br[3], 3.0, rgba(16, 18, 22, 255));
-+                    ui.border(br[0], br[1], br[2], br[3], 3.0, rgba(54, 58, 66, 255));
-+                    ui.centered_fit(Face::SemiBold, 7.2, br, text_c, label);
-+                };
  
 -                let act_y = body_y + 342.0;
 -                let half_w = (cw - 10.0) * 0.5;
@@ -11727,6 +11825,50 @@ index 2d7d8d71..290df204 100644
 -                    ui.icon(ic, rx + 15.0, act_y + 14.0, 16.0, accent_hi);
 -                    ui.text(Face::SemiBold, 10.4, rx + 42.0, act_y + 6.0, text_c, title);
 -                    ui.text(Face::Regular, 8.6, rx + 42.0, act_y + 23.0, muted_c, sub);
++                // ---- Left Column: Engine Optimized Card ----
++                let ec = rec.engine;
++                draw_studio_card(&mut ui, ec);
++                ui.icon(Icon::ShieldCheck, ec[0] + 13.0, ec[1] + (ec[3] - 15.0) * 0.5, 15.0, rgba(208, 212, 220, 255));
++                let pill_w = 88.0;
++                let pill_h = 22.0;
++                let pill_r = [ec[0] + ec[2] - pill_w - 10.0, ec[1] + (ec[3] - pill_h) * 0.5, pill_w, pill_h];
++                let ec_tw = (pill_r[0] - (ec[0] + 36.0) - 8.0).max(40.0);
++                ui.text(Face::SemiBold, 8.2, ec[0] + 36.0, ec[1] + 10.0, text_c, "ENGINE OPTIMIZED");
++                let ec_sub = ui.fit_text(
++                    Face::Regular,
++                    6.5,
++                    "All recommended settings are applied for the best in-game experience.",
++                    ec_tw,
++                );
++                ui.text(Face::Regular, 6.5, ec[0] + 36.0, ec[1] + 23.0, muted_c, &ec_sub);
++                ui.rounded(pill_r[0], pill_r[1], pill_r[2], pill_r[3], 4.0, rgba(18, 20, 25, 255));
++                ui.border(pill_r[0], pill_r[1], pill_r[2], pill_r[3], 4.0, rgba(160, 164, 174, 255));
++                ui.fill(pill_r[0] + 4.0, pill_r[1] + pill_r[3] - 1.5, pill_r[2] - 8.0, 1.0, rgba(226, 230, 238, 190));
++                ui.centered_fit(Face::SemiBold, 6.4, pill_r, text_c, "FULLY OPTIMIZED");
++
++                // ---- Left Column: Switch Control System Card ----
++                let sc = rec.switch_sys;
++                draw_studio_card(&mut ui, sc);
++                ui.icon(Icon::Gamepad, sc[0] + 13.0, sc[1] + (sc[3] - 15.0) * 0.5, 15.0, rgba(208, 212, 220, 255));
++                ui.text(Face::SemiBold, 8.2, sc[0] + 36.0, sc[1] + 10.0, text_c, "SWITCH CONTROL SYSTEM");
++                let sc_sub = ui.fit_text(
++                    Face::Regular,
++                    6.7,
++                    "Toggle between touch and mouse control systems",
++                    (sc[2] - 64.0).max(40.0),
++                );
++                ui.text(Face::Regular, 6.7, sc[0] + 36.0, sc[1] + 23.0, muted_c, &sc_sub);
++                ui.icon(Icon::ChevronRight, sc[0] + sc[2] - 22.0, sc[1] + (sc[3] - 11.0) * 0.5, 11.0, muted_c);
++
++                let draw_val_badge = |ui: &mut Ui<'_>, card: [f32; 4], label: &str| {
++                    let bw = 38.0;
++                    let bh = 16.0;
++                    let br = [card[0] + card[2] - bw - 10.0, card[1] + 7.5, bw, bh];
++                    ui.rounded(br[0], br[1], br[2], br[3], 3.0, rgba(16, 18, 22, 255));
++                    ui.border(br[0], br[1], br[2], br[3], 3.0, rgba(54, 58, 66, 255));
++                    ui.centered_fit(Face::SemiBold, 7.2, br, text_c, label);
++                };
++
 +                // ---- Right Column 1: Real-Time 3D Resolution Scale ----
 +                let rc = rec.res;
 +                draw_studio_card(&mut ui, rc);
@@ -11812,7 +11954,7 @@ index 2d7d8d71..290df204 100644
 +                    6.5,
 +                    "Show keys beside back; fields open automatically",
 +                    (kb[2] - 86.0).max(40.0),
-+                );
+                 );
 +                ui.text(Face::Regular, 6.5, kb[0] + 34.0, kb[1] + 20.5, muted_c, &kb_sub);
 +                draw_studio_switch(&mut ui, kb[0] + kb[2] - 42.0, kb[1] + (kb[3] - 15.0) * 0.5, settings.keyboard_button);
 +
@@ -11834,7 +11976,7 @@ index 2d7d8d71..290df204 100644
 +                    6.7,
 +                    "Advanced layout and button customization",
 +                    (cc[2] - 64.0).max(40.0),
-                 );
++                );
 +                ui.text(Face::Regular, 6.7, cc[0] + 36.0, cc[1] + 23.0, muted_c, &cc_sub);
 +                ui.icon(Icon::ChevronRight, cc[0] + cc[2] - 22.0, cc[1] + (cc[3] - 11.0) * 0.5, 11.0, muted_c);
              }
@@ -12281,7 +12423,7 @@ index 2d7d8d71..290df204 100644
              let mut ix = pod_x + 50.0;
              for (btn_i, iw) in widths.into_iter().enumerate() {
                  if inside([ix, pod_y + 5.0, iw, 38.0]) {
-@@ -8142,11 +8893,88 @@ pub fn touch_hud_editor(
+@@ -8142,11 +8893,95 @@ pub fn touch_hud_editor(
                              }
                          }
                          2 => {
@@ -12294,10 +12436,17 @@ index 2d7d8d71..290df204 100644
 +                            });
 +                        }
 +                        3 => {
-+                            // Slidable toggle (respects Select All, else selected button, else all non-Move)
++                            // Slidable toggle (respects Select All, else selected button only)
++                            if !ed.apply_all
++                                && ed.selected_custom.is_none()
++                                && ed.selected.is_none()
++                            {
++                                ed.status_msg = Some("Select a button first (or tap All).".into());
++                                return false;
++                            }
 +                            push_undo_snapshot(&mut ed, &tc.settings);
 +                            let mode_idx = tc.settings.mode.index();
-+                            if ed.apply_all || (ed.selected_custom.is_none() && ed.selected.is_none()) {
++                            if ed.apply_all {
 +                                let all_on = tc
 +                                    .settings
 +                                    .custom_buttons
@@ -12371,7 +12520,7 @@ index 2d7d8d71..290df204 100644
                              // + Add Button (supported in BOTH MCPE and GoyControl modes!)
                              if tc.settings.custom_buttons.len() < 32 {
                                  push_undo_snapshot(&mut ed, &tc.settings);
-@@ -8394,23 +9222,15 @@ mod tests {
+@@ -8394,23 +9229,15 @@ mod tests {
          );
      }
  
@@ -12860,10 +13009,10 @@ index 90d19876..766540af 100644
      let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
 diff --git a/crates/sunrise-client/src/volt_mods.rs b/crates/sunrise-client/src/volt_mods.rs
 new file mode 100644
-index 00000000..d5820781
+index 00000000..8a24c4de
 --- /dev/null
 +++ b/crates/sunrise-client/src/volt_mods.rs
-@@ -0,0 +1,1746 @@
+@@ -0,0 +1,1770 @@
 +//! Volt+ built-in 50-mod client suite (HUD, Combat, Visual, Camera/QOL).
 +//!
 +//! Every mod in [`MOD_CATALOG`] is backed by live engine state or direct renderer/camera/settings
@@ -13617,6 +13766,9 @@ index 00000000..d5820781
 +            }
 +        }
 +        if let Ok(text) = serde_json::to_vec_pretty(&cfg) {
++            if !dir.as_os_str().is_empty() {
++                let _ = std::fs::create_dir_all(dir);
++            }
 +            let target = dir.join(CONFIG_FILE);
 +            let part = target.with_extension("json.partial");
 +            if std::fs::write(&part, &text).is_ok() {
@@ -13628,6 +13780,20 @@ index 00000000..d5820781
 +    pub fn reset_mod(&mut self, idx: usize) {
 +        if let Some(meta) = MOD_CATALOG.get(idx) {
 +            self.settings[idx] = ModSettings::for_meta(meta);
++            if idx == ModId::Zoom.index() {
++                self.zoom_held = false;
++                self.zoom_toggled = false;
++                self.zoom_pointer = None;
++                self.zoom_blend = 0.0;
++            }
++            if idx == ModId::Fullbright.index() {
++                self.fullbright_blend = 0.0;
++            }
++            if idx == ModId::Stopwatch.index() {
++                self.stopwatch_running = false;
++                self.stopwatch_accum = 0.0;
++                self.stopwatch_started = None;
++            }
 +            self.dirty = true;
 +            self.publish_atomics();
 +        }
@@ -13639,6 +13805,9 @@ index 00000000..d5820781
 +        }
 +        self.zoom_held = false;
 +        self.zoom_toggled = false;
++        self.zoom_pointer = None;
++        self.zoom_blend = 0.0;
++        self.fullbright_blend = 0.0;
 +        self.stopwatch_running = false;
 +        self.stopwatch_accum = 0.0;
 +        self.stopwatch_started = None;
@@ -13656,6 +13825,10 @@ index 00000000..d5820781
 +                self.zoom_held = false;
 +                self.zoom_toggled = false;
 +                self.zoom_pointer = None;
++                self.zoom_blend = 0.0;
++            }
++            if idx == ModId::Fullbright.index() && !on {
++                self.fullbright_blend = 0.0;
 +            }
 +            if idx == ModId::Stopwatch.index() && !on {
 +                self.pause_stopwatch();
@@ -13841,7 +14014,7 @@ index 00000000..d5820781
 +        if pressed {
 +            let mut matched = None;
 +            for i in 0..MOD_COUNT {
-+                if i == zoom_idx {
++                if i == zoom_idx || i == sw_idx || !self.settings[i].enabled {
 +                    continue;
 +                }
 +                if self.settings[i]
@@ -14612,10 +14785,10 @@ index 00000000..d5820781
 +}
 diff --git a/crates/sunrise-client/src/volt_mods_ui.rs b/crates/sunrise-client/src/volt_mods_ui.rs
 new file mode 100644
-index 00000000..f9fcb295
+index 00000000..8b10cf01
 --- /dev/null
 +++ b/crates/sunrise-client/src/volt_mods_ui.rs
-@@ -0,0 +1,2469 @@
+@@ -0,0 +1,2474 @@
 +//! Control Studio `MODS` tab UI (catalog, search, category filters, per-mod configurator, keybind
 +//! capture, live preview) and in-world HUD/visual overlay renderer for all 50 Volt+ mods.
 +use crate::android_control_theme::{Face, Icon, Ui};
@@ -15404,9 +15577,14 @@ index 00000000..f9fcb295
 +                state.settings[idx].mode = mi as u8;
 +                if idx == ModId::Stopwatch.index() {
 +                    match mi {
-+                        1 => state.start_stopwatch(),
++                        1 if state.settings[idx].enabled => state.start_stopwatch(),
 +                        2 => state.reset_stopwatch(),
-+                        _ => state.pause_stopwatch(),
++                        _ => {
++                            state.pause_stopwatch();
++                            if mi == 1 {
++                                state.settings[idx].mode = 0;
++                            }
++                        }
 +                    }
 +                }
 +                state.dirty = true;
