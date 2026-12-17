@@ -655,26 +655,73 @@ def _readelf_dyn_info(readelf, path):
     }
 
 
+_RUST_METADATA_SYMBOL = re.compile(r'rust_metadata_[A-Za-z0-9_]+_[0-9a-f]{16}')
+
+
+def _is_rust_metadata_symbol(name):
+    """Whether `name` is rustc's compile-time-only `.rustc` metadata symbol (its 16-hex SVH stays fixed)."""
+    return bool(_RUST_METADATA_SYMBOL.fullmatch(name))
+
+
+def _parse_android_ident_api_level(note_bytes):
+    """Extract `(api_level, ndk_version)` from a raw `.note.android.ident` section, or `(None, None)`."""
+    if not note_bytes or len(note_bytes) < 16:
+        return None, None
+    off = 0
+    while off + 12 <= len(note_bytes):
+        namesz, descsz, ntype = struct.unpack_from('<III', note_bytes, off)
+        name_start = off + 12
+        desc_start = name_start + ((namesz + 3) & ~3)
+        if desc_start + descsz > len(note_bytes):
+            break
+        name = note_bytes[name_start:name_start + namesz].rstrip(b'\x00')
+        if name == b'Android' and ntype == 1 and descsz >= 4:
+            api = struct.unpack_from('<I', note_bytes, desc_start)[0]
+            ndk_ver = None
+            if descsz >= 68:
+                ndk_ver = note_bytes[desc_start + 4:desc_start + 68].split(b'\x00', 1)[0].decode('ascii', 'replace') or None
+            return api, ndk_ver
+        off = desc_start + ((descsz + 3) & ~3)
+    return None, None
+
+
+def _dump_elf_section(objcopy, path, section):
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / 'sec.bin'
+        res = subprocess.run([objcopy, f'--dump-section={section}={out}', str(path)], capture_output=True)
+        return out.read_bytes() if res.returncode == 0 and out.is_file() else None
+
+
 def _inspect_dylib_diff(ndk, upstream, name, built_path, stock_path):
     """Compare a rebuilt non-host dylib against the untouched stock v0.9.1 copy.
 
-    Returns `(abi_errors, report_text)`. Upstream's v0.9.1 APK and its Compile v2 mod store are
-    not byte-identical (different checkout paths embed `OUT_DIR` in `.rodata`/`.rustc`, and
-    upstream's release workflow linked with the runner's default NDK while pinning NDK 28 in
-    `store_base.sh`), so when bytes differ we enforce strict ELF/Rust ABI equivalence instead of
-    accepting arbitrary mismatches.
+    Returns `(abi_errors, report_text, meta)`. Upstream's v0.9.1 APK and its Compile v2 mod store
+    are not byte-identical: upstream's release workflow left the runner's default NDK 27 active in
+    `ANDROID_NDK_HOME` while pinning NDK 28 in `store_base.sh` and `build_apk.py`, and checkout
+    paths embed `CARGO_MANIFEST_DIR`/`OUT_DIR` in `.rodata` and the compile-time `.rustc` metadata
+    blob (`rust_metadata_<crate>_<svh>`). When bytes differ we enforce strict ELF/Rust ABI
+    equivalence: identical `DT_NEEDED`, `DT_SONAME`, `.note.android.ident` API level, `rustc`
+    `.comment` string, `.gnu.version_r` versions, exported dynamic symbol names (including all
+    Rust 64-bit symbol hashes and `rust_metadata_*` SVHs), types/bindings/visibilities, every
+    runtime `OBJECT`/`TLS` size, and every exported Rust `FUNC` size.
     """
     readelf = str(upstream.ndk_tool(Path(ndk), 'llvm-readelf'))
     objcopy = str(upstream.ndk_tool(Path(ndk), 'llvm-objcopy'))
     b = _readelf_dyn_info(readelf, built_path)
     s = _readelf_dyn_info(readelf, stock_path)
+    b_api, b_ndk = _parse_android_ident_api_level(_dump_elf_section(objcopy, built_path, '.note.android.ident'))
+    s_api, s_ndk = _parse_android_ident_api_level(_dump_elf_section(objcopy, stock_path, '.note.android.ident'))
+    if b_api is None and b['api_level'] is not None:
+        b_api = int(b['api_level'])
+    if s_api is None and s['api_level'] is not None:
+        s_api = int(s['api_level'])
     errors = []
     if b['needed'] != s['needed']:
         errors.append(f"DT_NEEDED differs: built={b['needed']} stock={s['needed']}")
     if b['soname'] != s['soname']:
         errors.append(f"DT_SONAME differs: built={b['soname']} stock={s['soname']}")
-    if b['api_level'] != s['api_level']:
-        errors.append(f"Android API level differs: built={b['api_level']} stock={s['api_level']}")
+    if b_api != s_api or s_api is None:
+        errors.append(f"Android API level differs: built={b_api} stock={s_api}")
     if name != 'libemutls.so':
         if not b['rustc_comments'] or b['rustc_comments'] != s['rustc_comments']:
             errors.append(f"rustc .comment differs: built={b['rustc_comments']} stock={s['rustc_comments']}")
@@ -689,6 +736,7 @@ def _inspect_dylib_diff(ndk, upstream, name, built_path, stock_path):
         errors.append('stock library exposes zero exported symbols (readelf parse failure?)')
     kind_diffs = []
     obj_size_diffs = []
+    meta_size_diffs = []
     func_size_diffs = []
     for sym in sorted(set(b_def) & set(s_def)):
         bt, bb, bv, bsz = b_def[sym]
@@ -698,6 +746,8 @@ def _inspect_dylib_diff(ndk, upstream, name, built_path, stock_path):
         elif bsz != ssz:
             if bt == 'FUNC':
                 func_size_diffs.append((sym, bsz, ssz))
+            elif bt == 'OBJECT' and _is_rust_metadata_symbol(sym):
+                meta_size_diffs.append((sym, bsz, ssz))
             else:
                 obj_size_diffs.append((sym, bt, bsz, ssz))
     if kind_diffs:
@@ -707,47 +757,19 @@ def _inspect_dylib_diff(ndk, upstream, name, built_path, stock_path):
     if name != 'libemutls.so' and func_size_diffs:
         errors.append(f"exported Rust FUNC symbol size differs ({len(func_size_diffs)}): {func_size_diffs[:6]}")
 
-    b_und, s_und = set(b['undefined']), set(s['undefined'])
     lines = [
         f'{name}: built {built_path.stat().st_size}B ({digest(built_path)[:12]}) '
         f'!= stock {stock_path.stat().st_size}B ({digest(stock_path)[:12]}) '
-        f'abi={"OK" if not errors else "FAIL"}',
-        f"  built notes=[{b['notes']}]",
-        f"  stock notes=[{s['notes']}]",
-        f"  built comment=[{b['comments']}]",
-        f"  stock comment=[{s['comments']}]",
+        f'abi={"OK" if not errors else "FAIL"} api={b_api}/{s_api} ndk={b_ndk}/{s_ndk}',
         f"  def={len(b_def)}/{len(s_def)} +{len(added)} -{len(removed)} "
-        f"kind_diff={len(kind_diffs)} obj_sz_diff={len(obj_size_diffs)} func_sz_diff={len(func_size_diffs)}",
-        f"  und +{sorted(b_und - s_und)[:10]} -{sorted(s_und - b_und)[:10]}",
+        f"kind_diff={len(kind_diffs)} obj_sz_diff={len(obj_size_diffs)} "
+        f"func_sz_diff={len(func_size_diffs)} meta_sz_diff={len(meta_size_diffs)}",
     ]
     if errors:
         for err in errors:
             lines.append(f'  ERROR: {err}')
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            td = Path(tmp)
-            def _dump(path, sec, out_name):
-                p = td / out_name
-                r = subprocess.run([objcopy, f'--dump-section={sec}={p}', str(path)], capture_output=True)
-                return p.read_bytes() if r.returncode == 0 else None
-            bd, sd = _dump(built_path, '.dynstr', 'bd'), _dump(stock_path, '.dynstr', 'sd')
-            if bd is not None and sd is not None and bd != sd:
-                bs = {x.decode('utf-8', 'replace') for x in bd.split(b'\x00') if x}
-                ss = {x.decode('utf-8', 'replace') for x in sd.split(b'\x00') if x}
-                lines.append(f'  dynstr({len(bd)}/{len(sd)}): +{sorted(bs - ss)[:10]} -{sorted(ss - bs)[:10]}')
-            br, sr = _dump(built_path, '.rodata', 'br'), _dump(stock_path, '.rodata', 'sr')
-            if br is not None and sr is not None and br != sr:
-                pat = re.compile(rb'[\x20-\x7e]{10,160}')
-                bs = {m.group(0).decode('ascii') for m in pat.finditer(br)}
-                ss = {m.group(0).decode('ascii') for m in pat.finditer(sr)}
-                lines.append(f'  rodata({len(br)}/{len(sr)}): +cnt={len(bs - ss)} -cnt={len(ss - bs)}')
-                for txt in sorted(bs - ss)[:4]:
-                    lines.append(f'    ro+ {txt!r}')
-                for txt in sorted(ss - bs)[:4]:
-                    lines.append(f'    ro- {txt!r}')
-    except Exception as exc:
-        lines.append(f'  section_probe_err: {exc}')
-    return errors, '\n'.join(lines)
+    meta = {'api': b_api, 'built_ndk': b_ndk, 'stock_ndk': s_ndk, 'rustc': b['rustc_comments']}
+    return errors, '\n'.join(lines), meta
 
 
 def _normalize_ver_symbol(name, *, is_def):
@@ -799,40 +821,6 @@ def _verify_unresolved_against_stock(readelf, ndk, upstream, staging, volt_entry
         if missing:
             unresolved[label] = missing
     return unresolved
-
-
-def _probe_installed_ndk_emutls(sdk, upstream, stock_emutls):
-    ndk_dir = Path(sdk) / 'ndk'
-    installed = sorted(p.name for p in ndk_dir.iterdir() if p.is_dir()) if ndk_dir.is_dir() else []
-    probe = {}
-    if Path(stock_emutls).is_file():
-        for ver in installed:
-            cand = ndk_dir / ver
-            try:
-                with tempfile.TemporaryDirectory() as tmp:
-                    td = Path(tmp)
-                    archive = upstream.emutls_runtime(cand, 'arm64-v8a')
-                    ar = upstream.ndk_tool(cand, 'llvm-ar')
-                    members = [m for m in subprocess.check_output([str(ar), 't', str(archive)], text=True).split() if 'emutls' in m]
-                    subprocess.run([str(ar), 'x', str(archive), members[0]], cwd=td, check=True)
-                    raw_so = td / 'libemutls.raw.so'
-                    stripped_so = td / 'libemutls.so'
-                    subprocess.run([
-                        str(upstream.ndk_tool(cand, 'aarch64-linux-android26-clang')),
-                        '-shared', '-o', str(raw_so), str(td / members[0]),
-                        '-Wl,-soname,libemutls.so', '-Wl,-z,max-page-size=16384', '-Wl,--build-id=sha1',
-                    ], check=True, capture_output=True)
-                    subprocess.run([
-                        str(upstream.ndk_tool(cand, 'llvm-strip')),
-                        '--strip-unneeded', '-o', str(stripped_so), str(raw_so),
-                    ], check=True, capture_output=True)
-                    probe[ver] = (
-                        'MATCH' if filecmp.cmp(stripped_so, stock_emutls, shallow=False)
-                        else f'{stripped_so.stat().st_size}B:{digest(stripped_so)[:12]}'
-                    )
-            except Exception as exc:
-                probe[ver] = f'err:{exc}'
-    return installed, probe
 
 
 def build_dynamic_hybrid(target, environment, sdk, ndk, staging):
@@ -891,6 +879,7 @@ def build_dynamic_hybrid(target, environment, sdk, ndk, staging):
     readelf = str(upstream.ndk_tool(ndk, 'llvm-readelf'))
     mismatches = []
     abi_reports = []
+    abi_metas = []
     verified_shared = []
     abi_verified = []
     for name in sorted(dylibs):
@@ -909,44 +898,27 @@ def build_dynamic_hybrid(target, environment, sdk, ndk, staging):
         if filecmp.cmp(built_path, stock_path, shallow=False):
             verified_shared.append(name)
             continue
-        abi_errors, report = _inspect_dylib_diff(ndk, upstream, name, built_path, stock_path)
+        abi_errors, report, meta = _inspect_dylib_diff(ndk, upstream, name, built_path, stock_path)
         abi_reports.append(report)
+        abi_metas.append(meta)
         if abi_errors:
             mismatches.append(report)
         else:
             abi_verified.append(name)
             verified_shared.append(name)
 
-    def _emit_annotations(level, summary_text, items):
-        if os.environ.get('GITHUB_ACTIONS') != 'true':
-            return
-        esc = lambda s: s.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-        print(f'::{level}::{esc(summary_text[:3500])}', flush=True)
-        priority = ('libemutls.so', 'libsunrise_mod_runtime.so', 'libsunrise_core.so', 'libmod_api.so', 'libmod_vocab.so')
-        ordered = sorted(items, key=lambda m: next((i for i, p in enumerate(priority) if m.startswith(p)), 99))
-        for item in ordered[:6]:
-            print(f'::{level}::{esc(item[:3500])}', flush=True)
-
-    if abi_reports:
-        installed_ndks, emutls_probe = _probe_installed_ndk_emutls(sdk, upstream, staging / 'libemutls.so')
-        summary = (
-            f'orig_ndk={os.environ.get("ANDROID_NDK_HOME")} passed_ndk={ndk}\n'
-            f'installed_ndks={installed_ndks}\n'
-            f'emutls_probe={emutls_probe}\n'
-            f'dylibs={sorted(dylibs.keys())} exact={sorted(set(verified_shared) - set(abi_verified))} '
-            f'abi_ok={abi_verified} failed={len(mismatches)}'
-        )
-        print(summary, flush=True)
-        for rep in abi_reports:
-            print(rep, flush=True)
-        if mismatches:
-            _emit_annotations('error', summary, mismatches)
-        else:
-            _emit_annotations('warning', summary, abi_reports)
-    elif mismatches:
-        _emit_annotations('error', f'dylibs={sorted(dylibs.keys())} failed={len(mismatches)}', mismatches)
-
+    for rep in abi_reports:
+        print(rep, flush=True)
     if mismatches:
+        if os.environ.get('GITHUB_ACTIONS') == 'true':
+            esc = lambda s: s.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+            summary = (
+                f'dylibs={sorted(dylibs.keys())} exact={sorted(set(verified_shared) - set(abi_verified))} '
+                f'abi_ok={abi_verified} failed={len(mismatches)}'
+            )
+            print(f'::error::{esc(summary[:3500])}', flush=True)
+            for item in mismatches[:6]:
+                print(f'::error::{esc(item[:3500])}', flush=True)
         raise RuntimeError(
             'Non-host shared Rust dylibs are not ABI-compatible with the staged official v0.9.1 APK:\n'
             + '\n'.join(mismatches)
@@ -1022,6 +994,14 @@ def build_dynamic_hybrid(target, environment, sdk, ndk, staging):
         if os.environ.get('GITHUB_ACTIONS') == 'true':
             print(f'::error::Unresolved GLOBAL symbols against stock v0.9.1: {detail[:3500]}', flush=True)
         raise RuntimeError(f'Unresolved GLOBAL dynamic symbols against stock v0.9.1: {detail}')
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        apis = sorted({m['api'] for m in abi_metas if m['api'] is not None})
+        print(
+            f'::notice::dynamic_hybrid verified {len(verified_shared)} shared dylibs '
+            f'(exact={len(verified_shared) - len(abi_verified)}, abi={len(abi_verified)}, '
+            f'api={apis}, host={renamed_host}, unresolved_global=0)',
+            flush=True,
+        )
     return {
         'trampoline': trampoline,
         'volt_entry_unstripped': built_unstripped,

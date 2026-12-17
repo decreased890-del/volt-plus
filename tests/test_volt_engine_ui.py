@@ -367,3 +367,12 @@ Symbol table '.dynsym' contains 6 entries:
         })
         self.assertEqual(ui._normalize_ver_symbol('shared_data@@LIBC', is_def=True), 'shared_data@LIBC')
         self.assertEqual(ui._normalize_ver_symbol('__cxa_atexit@LIBC', is_def=False), '__cxa_atexit@LIBC')
+        self.assertTrue(ui._is_rust_metadata_symbol('rust_metadata_mod_vocab_39da6efa3408004d'))
+        self.assertFalse(ui._is_rust_metadata_symbol('rust_metadata_mod_vocab'))
+        self.assertFalse(ui._is_rust_metadata_symbol('_ZN4demo3foo17h0123456789abcdefE'))
+
+        import struct
+        desc = struct.pack('<I', 26) + b'28.2.13676358'.ljust(64, b'\x00') + b'13624864'.ljust(64, b'\x00')
+        note = struct.pack('<III', 8, len(desc), 1) + b'Android\x00' + desc
+        self.assertEqual(ui._parse_android_ident_api_level(note), (26, '28.2.13676358'))
+        self.assertEqual(ui._parse_android_ident_api_level(b''), (None, None))
