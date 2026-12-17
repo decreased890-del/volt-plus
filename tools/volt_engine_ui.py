@@ -449,11 +449,11 @@ def dynamic_build_environment(environment, sdk, ndk, staged_root, *, prefer_dyna
         'ANDROID_HOME': str(Path(sdk).resolve()),
         'ANDROID_NDK_HOME': str(Path(ndk).resolve()),
         'GIT_CEILING_DIRECTORIES': str(Path(staged_root).resolve().parent),
-        'LC_ALL': environment.get('LC_ALL', 'C.UTF-8'),
+        'LANG': 'C.UTF-8',
         'SUNRISE_ANDROID_BUILD_COMMIT': SOURCE_COMMIT,
         'SUNRISE_GAME_BUILD_ID': SOURCE_COMMIT,
         'HORIZON_GAME_BUILD_ID': SOURCE_COMMIT,
-        'SUNRISE_ANDROID_BUILD_DIRTY': 'false',
+        'SUNRISE_ANDROID_BUILD_DIRTY': 'true',
     }
     for key in ('USER', 'LOGNAME', 'TMPDIR', 'TEMP', 'TMP', 'CARGO_BUILD_JOBS',
                 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'):
@@ -483,7 +483,7 @@ def prepare_staged_dynamic_source(source, target_dir, environment, sdk, ndk):
     target_dir = Path(target_dir).resolve()
     patch_stamp = (source / '.volt-ui-patch-sha256').read_text(encoding='utf-8').strip()
     stage_key = hashlib.sha256(
-        f'{patch_stamp}:{UPSTREAM_RUST_TOOLCHAIN}:{SOURCE_COMMIT}:v1'.encode('utf-8')
+        f'{patch_stamp}:{UPSTREAM_RUST_TOOLCHAIN}:{SOURCE_COMMIT}:v2'.encode('utf-8')
     ).hexdigest()
     staged_base = ROOT / '.local/android/volt-ui091-staged'
     staged_base.mkdir(parents=True, exist_ok=True)
@@ -521,6 +521,11 @@ def prepare_staged_dynamic_source(source, target_dir, environment, sdk, ndk):
         subprocess.run(
             [str(stage_bin), str(scratch), str(scratch / 'internals.json'), SOURCE_COMMIT],
             cwd=stage_in, env=stage_env, check=True,
+        )
+        # Match upstream store_base.sh: run android_widen once more after sunrise-stage.
+        subprocess.run(
+            [sys.executable, 'tools/android_widen.py', '.'],
+            cwd=scratch, env=stage_env, check=True,
         )
         prep_env = dynamic_build_environment(environment, sdk, ndk, scratch, prefer_dynamic=False)
         subprocess.run(
@@ -569,14 +574,17 @@ def compile_trampoline(ndk, upstream, output_path):
 def _describe_dylib_mismatch(ndk, upstream, name, built_path, stock_path):
     readelf = str(upstream.ndk_tool(Path(ndk), 'llvm-readelf'))
     nm = str(upstream.ndk_tool(Path(ndk), 'llvm-nm'))
+    objcopy = str(upstream.ndk_tool(Path(ndk), 'llvm-objcopy'))
     lines = [
-        f'  - {name}: built {built_path.stat().st_size} B (sha256={digest(built_path)}) '
-        f'!= stock {stock_path.stat().st_size} B (sha256={digest(stock_path)})'
+        f'{name}: built {built_path.stat().st_size}B ({digest(built_path)[:16]}) '
+        f'!= stock {stock_path.stat().st_size}B ({digest(stock_path)[:16]})'
     ]
     for label, path in (('built', built_path), ('stock', stock_path)):
         notes = subprocess.check_output([readelf, '-n', str(path)], text=True, stderr=subprocess.DEVNULL)
         build_id = next((ln.strip() for ln in notes.splitlines() if 'Build ID:' in ln), 'unknown')
-        lines.append(f'    {label} {build_id}')
+        dyn = subprocess.check_output([readelf, '-d', str(path)], text=True, stderr=subprocess.DEVNULL)
+        needed = re.findall(r'\(NEEDED\)\s+Shared library: \[(.+?)\]', dyn)
+        lines.append(f'  {label} {build_id} needed={needed}')
     built_syms = set(subprocess.check_output(
         [nm, '-D', '--defined-only', '--format=just-symbols', str(built_path)], text=True
     ).splitlines())
@@ -585,11 +593,32 @@ def _describe_dylib_mismatch(ndk, upstream, name, built_path, stock_path):
     ).splitlines())
     added = sorted(built_syms - stock_syms)
     removed = sorted(stock_syms - built_syms)
-    lines.append(f'    exported symbols: +{len(added)} / -{len(removed)}')
-    for sym in added[:30]:
-        lines.append(f'      + {sym}')
-    for sym in removed[:30]:
-        lines.append(f'      - {sym}')
+    lines.append(f'  syms: built={len(built_syms)} stock={len(stock_syms)} +{len(added)} -{len(removed)}')
+    for sym in added[:10]:
+        lines.append(f'    + {sym}')
+    for sym in removed[:10]:
+        lines.append(f'    - {sym}')
+    def section_names(path):
+        out = subprocess.check_output([readelf, '-SW', str(path)], text=True, stderr=subprocess.DEVNULL)
+        return re.findall(r'\[\s*\d+\]\s+(\S+)', out)
+    b_secs = section_names(built_path)
+    s_secs = section_names(stock_path)
+    diff_secs = []
+    with tempfile.TemporaryDirectory() as tmp:
+        td = Path(tmp)
+        for sec in sorted(set(b_secs) | set(s_secs)):
+            if sec == 'NULL':
+                continue
+            bp, sp = td / 'b.bin', td / 's.bin'
+            bp.unlink(missing_ok=True)
+            sp.unlink(missing_ok=True)
+            r1 = subprocess.run([objcopy, f'--dump-section={sec}={bp}', str(built_path)], capture_output=True)
+            r2 = subprocess.run([objcopy, f'--dump-section={sec}={sp}', str(stock_path)], capture_output=True)
+            if (r1.returncode == 0) != (r2.returncode == 0):
+                diff_secs.append(f'{sec}(present:{r1.returncode==0}/{r2.returncode==0})')
+            elif r1.returncode == 0 and bp.read_bytes() != sp.read_bytes():
+                diff_secs.append(f'{sec}({bp.stat().st_size}/{sp.stat().st_size})')
+    lines.append(f'  diff_sections: {", ".join(diff_secs[:20]) or "none"}')
     return '\n'.join(lines)
 
 
@@ -665,6 +694,16 @@ def build_dynamic_hybrid(target, environment, sdk, ndk, staging):
             continue
         verified_shared.append(name)
     if mismatches:
+        if os.environ.get('GITHUB_ACTIONS') == 'true':
+            summary = (
+                f'dylibs={sorted(dylibs.keys())}\n'
+                f'verified={verified_shared}\n'
+                f'stock_staging={sorted(p.name for p in staging.glob("*.so"))}'
+            )
+            esc = lambda s: s.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+            print(f'::error::{esc(summary[:3500])}', flush=True)
+            for item in mismatches[:6]:
+                print(f'::error::{esc(item[:3500])}', flush=True)
         raise RuntimeError(
             'Non-host shared Rust dylibs do not match the staged official v0.9.1 APK:\n'
             + '\n'.join(mismatches)

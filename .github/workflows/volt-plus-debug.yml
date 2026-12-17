@@ -143,6 +143,8 @@ jobs:
             ~/.cargo/bin/cargo-ndk
             .local/ci-target
             .local/android/starling-cache
+            .local/android/volt-ui091
+            .local/android/volt-ui091-staged
           key: android-debug-dyn1-${{ runner.os }}-${{ matrix.abi }}-${{ inputs.profile || 'fast' }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-${{ inputs.source_version || 'current' }}-${{ github.sha }}
           restore-keys: |
             android-debug-dyn1-${{ runner.os }}-${{ matrix.abi }}-${{ inputs.profile || 'fast' }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-
@@ -164,6 +166,7 @@ jobs:
           sudo mkswap "$where/release.swap" > /dev/null
           sudo swapon "$where/release.swap"
           free -h
+          echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
       - name: Check public source and packaging boundaries
         run: python3 tools/check_public_tree.py
       - name: Test the selected release source
@@ -278,6 +281,8 @@ jobs:
             ~/.cargo/bin/cargo-ndk
             .local/ci-target
             .local/android/starling-cache
+            .local/android/volt-ui091
+            .local/android/volt-ui091-staged
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Remove signing key
         if: always()

@@ -337,7 +337,8 @@ class VoltUiTests(unittest.TestCase):
             self.assertEqual(env['RUSTFLAGS'], '-C prefer-dynamic')
             self.assertEqual(env['SUNRISE_GAME_BUILD_ID'], ui.SOURCE_COMMIT)
             self.assertEqual(env['SUNRISE_ANDROID_BUILD_COMMIT'], ui.SOURCE_COMMIT)
-            self.assertEqual(env['SUNRISE_ANDROID_BUILD_DIRTY'], 'false')
+            self.assertEqual(env['SUNRISE_ANDROID_BUILD_DIRTY'], 'true')
+            self.assertEqual(env['LANG'], 'C.UTF-8')
             self.assertEqual(env['GIT_CEILING_DIRECTORIES'], str(staged.resolve().parent))
             self.assertEqual(env['CARGO_BUILD_JOBS'], '2')
             for leaked in ('CARGO_ENCODED_RUSTFLAGS', 'CARGO_TARGET_DIR', 'CC_aarch64_linux_android',
