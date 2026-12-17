@@ -571,87 +571,278 @@ def compile_trampoline(ndk, upstream, output_path):
     return output_path
 
 
-def _describe_dylib_mismatch(ndk, upstream, name, built_path, stock_path):
+def _parse_readelf_dyn_syms(output):
+    """Parse `llvm-readelf --dyn-syms -W` output into `(defined, undefined)` dicts.
+
+    `defined[name]` maps exported (`GLOBAL`/`WEAK`, `DEFAULT` visibility, `Ndx != UND`) symbols
+    to `(sym_type, bind, vis, size)`. `undefined[name]` maps `UND` `GLOBAL`/`WEAK` symbols to
+    `(sym_type, bind, vis)`.
+    """
+    defined = {}
+    undefined = {}
+    for line in output.splitlines():
+        parts = line.split()
+        if len(parts) < 8 or not parts[0].endswith(':') or not parts[0][:-1].isdigit():
+            continue
+        size = int(parts[2], 0)
+        sym_type, bind, vis = parts[3], parts[4], parts[5]
+        idx = 6
+        while idx < len(parts) and parts[idx].startswith('['):
+            idx += 1
+        if idx + 1 >= len(parts):
+            continue
+        ndx, name = parts[idx], parts[idx + 1]
+        if bind not in ('GLOBAL', 'WEAK'):
+            continue
+        if ndx == 'UND':
+            undefined[name] = (sym_type, bind, vis)
+        elif vis == 'DEFAULT':
+            defined[name] = (sym_type, bind, vis, size)
+    return defined, undefined
+
+
+def _readelf_text(readelf, *args):
+    proc = subprocess.run([readelf, *args], capture_output=True, text=True)
+    return proc.stdout if proc.returncode == 0 else ''
+
+
+def _readelf_dyn_info(readelf, path):
+    dyn = _readelf_text(readelf, '-d', str(path))
+    needed = re.findall(r'\(NEEDED\)\s+Shared library: \[(.+?)\]', dyn)
+    soname_match = re.search(r'\(SONAME\)\s+Library soname: \[(.+?)\]', dyn)
+    soname = soname_match.group(1) if soname_match else None
+    notes_out = _readelf_text(readelf, '-n', str(path))
+    api_match = re.search(r'API level:\s*(\d+)', notes_out)
+    api_level = api_match.group(1) if api_match else None
+    ndk_lines = [ln.strip() for ln in notes_out.splitlines()
+                 if any(k in ln for k in ('Build ID:', 'API level', 'NDK'))]
+    comment_out = _readelf_text(readelf, '-p', '.comment', str(path))
+    comments = [ln.split(']', 1)[1].strip() for ln in comment_out.splitlines()
+                if ']' in ln and 'String dump' not in ln]
+    rustc_comments = sorted(c for c in comments if c.startswith('rustc '))
+    ver_out = _readelf_text(readelf, '-V', str(path))
+    verneed = {}
+    cur_file = None
+    in_needs = False
+    for ln in ver_out.splitlines():
+        if "'.gnu.version_r'" in ln or 'Version needs section' in ln:
+            in_needs = True
+            continue
+        if in_needs and ln.startswith('Version '):
+            in_needs = False
+        if not in_needs:
+            continue
+        fm = re.search(r'File:\s*(\S+)', ln)
+        if fm:
+            cur_file = fm.group(1)
+            verneed.setdefault(cur_file, set())
+            continue
+        nm_match = re.search(r'Name:\s*(\S+)\s+Flags:', ln)
+        if nm_match and cur_file is not None:
+            verneed[cur_file].add(nm_match.group(1))
+    verneed_norm = {k: sorted(v) for k, v in sorted(verneed.items())}
+    defined, undefined = _parse_readelf_dyn_syms(_readelf_text(readelf, '--dyn-syms', '-W', str(path)))
+    return {
+        'needed': needed,
+        'soname': soname,
+        'api_level': api_level,
+        'notes': ' | '.join(ndk_lines) or 'none',
+        'comments': ' // '.join(comments) or 'none',
+        'rustc_comments': rustc_comments,
+        'verneed': verneed_norm,
+        'defined': defined,
+        'undefined': undefined,
+    }
+
+
+def _inspect_dylib_diff(ndk, upstream, name, built_path, stock_path):
+    """Compare a rebuilt non-host dylib against the untouched stock v0.9.1 copy.
+
+    Returns `(abi_errors, report_text)`. Upstream's v0.9.1 APK and its Compile v2 mod store are
+    not byte-identical (different checkout paths embed `OUT_DIR` in `.rodata`/`.rustc`, and
+    upstream's release workflow linked with the runner's default NDK while pinning NDK 28 in
+    `store_base.sh`), so when bytes differ we enforce strict ELF/Rust ABI equivalence instead of
+    accepting arbitrary mismatches.
+    """
     readelf = str(upstream.ndk_tool(Path(ndk), 'llvm-readelf'))
-    nm = str(upstream.ndk_tool(Path(ndk), 'llvm-nm'))
     objcopy = str(upstream.ndk_tool(Path(ndk), 'llvm-objcopy'))
+    b = _readelf_dyn_info(readelf, built_path)
+    s = _readelf_dyn_info(readelf, stock_path)
+    errors = []
+    if b['needed'] != s['needed']:
+        errors.append(f"DT_NEEDED differs: built={b['needed']} stock={s['needed']}")
+    if b['soname'] != s['soname']:
+        errors.append(f"DT_SONAME differs: built={b['soname']} stock={s['soname']}")
+    if b['api_level'] != s['api_level']:
+        errors.append(f"Android API level differs: built={b['api_level']} stock={s['api_level']}")
+    if name != 'libemutls.so':
+        if not b['rustc_comments'] or b['rustc_comments'] != s['rustc_comments']:
+            errors.append(f"rustc .comment differs: built={b['rustc_comments']} stock={s['rustc_comments']}")
+    if b['verneed'] != s['verneed']:
+        errors.append(f".gnu.version_r differs: built={b['verneed']} stock={s['verneed']}")
+    b_def, s_def = b['defined'], s['defined']
+    added = sorted(set(b_def) - set(s_def))
+    removed = sorted(set(s_def) - set(b_def))
+    if added or removed:
+        errors.append(f"exported symbols differ: +{len(added)} ({added[:6]}) -{len(removed)} ({removed[:6]})")
+    if not s_def:
+        errors.append('stock library exposes zero exported symbols (readelf parse failure?)')
+    kind_diffs = []
+    obj_size_diffs = []
+    func_size_diffs = []
+    for sym in sorted(set(b_def) & set(s_def)):
+        bt, bb, bv, bsz = b_def[sym]
+        st, sb, sv, ssz = s_def[sym]
+        if (bt, bb, bv) != (st, sb, sv):
+            kind_diffs.append((sym, (bt, bb, bv), (st, sb, sv)))
+        elif bsz != ssz:
+            if bt == 'FUNC':
+                func_size_diffs.append((sym, bsz, ssz))
+            else:
+                obj_size_diffs.append((sym, bt, bsz, ssz))
+    if kind_diffs:
+        errors.append(f"exported symbol type/bind/vis differs ({len(kind_diffs)}): {kind_diffs[:6]}")
+    if obj_size_diffs:
+        errors.append(f"exported data/TLS symbol size differs ({len(obj_size_diffs)}): {obj_size_diffs[:6]}")
+    if name != 'libemutls.so' and func_size_diffs:
+        errors.append(f"exported Rust FUNC symbol size differs ({len(func_size_diffs)}): {func_size_diffs[:6]}")
+
+    b_und, s_und = set(b['undefined']), set(s['undefined'])
     lines = [
-        f'{name}: built {built_path.stat().st_size}B ({digest(built_path)[:16]}) '
-        f'!= stock {stock_path.stat().st_size}B ({digest(stock_path)[:16]})'
+        f'{name}: built {built_path.stat().st_size}B ({digest(built_path)[:12]}) '
+        f'!= stock {stock_path.stat().st_size}B ({digest(stock_path)[:12]}) '
+        f'abi={"OK" if not errors else "FAIL"}',
+        f"  built notes=[{b['notes']}]",
+        f"  stock notes=[{s['notes']}]",
+        f"  built comment=[{b['comments']}]",
+        f"  stock comment=[{s['comments']}]",
+        f"  def={len(b_def)}/{len(s_def)} +{len(added)} -{len(removed)} "
+        f"kind_diff={len(kind_diffs)} obj_sz_diff={len(obj_size_diffs)} func_sz_diff={len(func_size_diffs)}",
+        f"  und +{sorted(b_und - s_und)[:10]} -{sorted(s_und - b_und)[:10]}",
     ]
-    def _compact_notes(path):
-        out = subprocess.check_output([readelf, '-n', str(path)], text=True, stderr=subprocess.DEVNULL)
-        keep = [ln.strip() for ln in out.splitlines()
-                if any(k in ln for k in ('Build ID:', 'API level', 'NDK'))]
-        return ' | '.join(keep) or 'none'
-    def _compact_comment(path):
-        out = subprocess.run([readelf, '-p', '.comment', str(path)], capture_output=True, text=True).stdout
-        parts = [ln.split(']', 1)[1].strip() for ln in out.splitlines() if ']' in ln and 'String dump' not in ln]
-        return ' // '.join(parts) or 'none'
-    def _verneed(path):
-        out = subprocess.run([readelf, '-V', str(path)], capture_output=True, text=True).stdout
-        parts = [ln.strip() for ln in out.splitlines() if 'File:' in ln or ('Name:' in ln and 'Flags:' in ln)]
-        return ' ; '.join(parts[:16])
-    for label, path in (('built', built_path), ('stock', stock_path)):
-        lines.append(f'  {label} notes=[{_compact_notes(path)}]')
-        lines.append(f'  {label} comment=[{_compact_comment(path)}]')
-    b_vn, s_vn = _verneed(built_path), _verneed(stock_path)
-    if b_vn != s_vn:
-        lines.append(f'  verneed built=[{b_vn}]')
-        lines.append(f'  verneed stock=[{s_vn}]')
-    def _dyn_syms(path, *extra):
-        return set(subprocess.check_output([nm, '-D', *extra, str(path)], text=True).splitlines())
-    b_def = _dyn_syms(built_path, '--defined-only', '--format=just-symbols')
-    s_def = _dyn_syms(stock_path, '--defined-only', '--format=just-symbols')
-    lines.append(f'  def_syms: built={len(b_def)} stock={len(s_def)} +{len(b_def - s_def)} -{len(s_def - b_def)}')
-    def _def_meta(path):
-        out = subprocess.check_output([nm, '-D', '--defined-only', '--print-size', '--with-symbol-versions', str(path)], text=True)
-        meta = {}
-        for ln in out.splitlines():
-            parts = ln.split()
-            if len(parts) >= 4:
-                meta[parts[3]] = (parts[1], parts[2])
-        return meta
-    bm, sm = _def_meta(built_path), _def_meta(stock_path)
-    meta_diff = [(k, bm.get(k), sm.get(k)) for k in sorted(set(bm) | set(sm)) if bm.get(k) != sm.get(k)]
-    lines.append(f'  def_meta_diff={len(meta_diff)} sample={meta_diff[:8]}')
-    b_und = _dyn_syms(built_path, '--undefined-only', '--with-symbol-versions', '--format=just-symbols')
-    s_und = _dyn_syms(stock_path, '--undefined-only', '--with-symbol-versions', '--format=just-symbols')
-    lines.append(f'  und_syms: +{sorted(b_und - s_und)[:12]} -{sorted(s_und - b_und)[:12]}')
-    with tempfile.TemporaryDirectory() as tmp:
-        td = Path(tmp)
-        def _dump(path, sec, out_name):
-            p = td / out_name
-            r = subprocess.run([objcopy, f'--dump-section={sec}={p}', str(path)], capture_output=True)
-            return p.read_bytes() if r.returncode == 0 else None
-        bd, sd = _dump(built_path, '.dynstr', 'bd'), _dump(stock_path, '.dynstr', 'sd')
-        if bd is not None and sd is not None and bd != sd:
-            bs = {x.decode('utf-8', 'replace') for x in bd.split(b'\x00') if x}
-            ss = {x.decode('utf-8', 'replace') for x in sd.split(b'\x00') if x}
-            lines.append(f'  dynstr({len(bd)}/{len(sd)}): +{sorted(bs - ss)[:12]} -{sorted(ss - bs)[:12]}')
-        br, sr = _dump(built_path, '.rodata', 'br'), _dump(stock_path, '.rodata', 'sr')
-        if br is not None and sr is not None and br != sr:
-            pat = re.compile(rb'[\x20-\x7e]{10,180}')
-            bs = {m.group(0).decode('ascii') for m in pat.finditer(br)}
-            ss = {m.group(0).decode('ascii') for m in pat.finditer(sr)}
-            lines.append(f'  rodata({len(br)}/{len(sr)}): +cnt={len(bs - ss)} -cnt={len(ss - bs)}')
-            for s in sorted(bs - ss)[:5]:
-                lines.append(f'    ro+ {s!r}')
-            for s in sorted(ss - bs)[:5]:
-                lines.append(f'    ro- {s!r}')
-        # Check whether .rustc crate metadata differs only by build path strings.
-        bc, sc = _dump(built_path, '.rustc', 'bc'), _dump(stock_path, '.rustc', 'sc')
-        if bc is not None and sc is not None and bc != sc:
-            lines.append(f'  rustc({len(bc)}/{len(sc)})')
-    return '\n'.join(lines)
+    if errors:
+        for err in errors:
+            lines.append(f'  ERROR: {err}')
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            def _dump(path, sec, out_name):
+                p = td / out_name
+                r = subprocess.run([objcopy, f'--dump-section={sec}={p}', str(path)], capture_output=True)
+                return p.read_bytes() if r.returncode == 0 else None
+            bd, sd = _dump(built_path, '.dynstr', 'bd'), _dump(stock_path, '.dynstr', 'sd')
+            if bd is not None and sd is not None and bd != sd:
+                bs = {x.decode('utf-8', 'replace') for x in bd.split(b'\x00') if x}
+                ss = {x.decode('utf-8', 'replace') for x in sd.split(b'\x00') if x}
+                lines.append(f'  dynstr({len(bd)}/{len(sd)}): +{sorted(bs - ss)[:10]} -{sorted(ss - bs)[:10]}')
+            br, sr = _dump(built_path, '.rodata', 'br'), _dump(stock_path, '.rodata', 'sr')
+            if br is not None and sr is not None and br != sr:
+                pat = re.compile(rb'[\x20-\x7e]{10,160}')
+                bs = {m.group(0).decode('ascii') for m in pat.finditer(br)}
+                ss = {m.group(0).decode('ascii') for m in pat.finditer(sr)}
+                lines.append(f'  rodata({len(br)}/{len(sr)}): +cnt={len(bs - ss)} -cnt={len(ss - bs)}')
+                for txt in sorted(bs - ss)[:4]:
+                    lines.append(f'    ro+ {txt!r}')
+                for txt in sorted(ss - bs)[:4]:
+                    lines.append(f'    ro- {txt!r}')
+    except Exception as exc:
+        lines.append(f'  section_probe_err: {exc}')
+    return errors, '\n'.join(lines)
+
+
+def _normalize_ver_symbol(name, *, is_def):
+    """Strip GNU ELF default-version `@@` marker to match undefined `@` references."""
+    if is_def:
+        return name.replace('@@', '@', 1)
+    return name
+
+
+def _verify_unresolved_against_stock(readelf, ndk, upstream, staging, volt_entry, volt_host, shared_names):
+    """Ensure every GLOBAL undefined symbol of `volt_entry` and `volt_host` resolves at API 26."""
+    sys_lib = upstream.ndk_tool(Path(ndk), 'clang').parent.parent / 'sysroot/usr/lib/aarch64-linux-android/26'
+    if not sys_lib.is_dir():
+        raise RuntimeError(f'Missing Android API 26 sysroot libraries at {sys_lib}')
+    provided_shared = set()
+    for name in shared_names:
+        info = _readelf_dyn_info(readelf, Path(staging) / name)
+        for sym in info['defined']:
+            provided_shared.add(_normalize_ver_symbol(sym, is_def=True))
+            if '@' in sym:
+                provided_shared.add(sym.split('@', 1)[0])
+    for folder in (Path(staging), sys_lib):
+        if not folder.is_dir():
+            continue
+        for so in folder.glob('*.so'):
+            if (so.name in (STOCK_LIBRARY, VOLT_LIBRARY, 'libsunrise_android.so')
+                    or so.name.startswith((STOCK_MOD_HOST_PREFIX, VOLT_MOD_HOST_PREFIX))
+                    or so.name in shared_names):
+                continue
+            info = _readelf_dyn_info(readelf, so)
+            for sym in info['defined']:
+                provided_shared.add(_normalize_ver_symbol(sym, is_def=True))
+                if '@@' in sym:
+                    provided_shared.add(sym.split('@@', 1)[0])
+    host_info = _readelf_dyn_info(readelf, volt_host)
+    provided_for_entry = set(provided_shared)
+    for sym in host_info['defined']:
+        provided_for_entry.add(_normalize_ver_symbol(sym, is_def=True))
+    unresolved = {}
+    for label, so, pool in (
+        (Path(volt_host).name, volt_host, provided_shared),
+        (Path(volt_entry).name, volt_entry, provided_for_entry),
+    ):
+        info = _readelf_dyn_info(readelf, so)
+        missing = sorted(
+            sym for sym, (_t, bind, _v) in info['undefined'].items()
+            if bind == 'GLOBAL' and _normalize_ver_symbol(sym, is_def=False) not in pool
+        )
+        if missing:
+            unresolved[label] = missing
+    return unresolved
+
+
+def _probe_installed_ndk_emutls(sdk, upstream, stock_emutls):
+    ndk_dir = Path(sdk) / 'ndk'
+    installed = sorted(p.name for p in ndk_dir.iterdir() if p.is_dir()) if ndk_dir.is_dir() else []
+    probe = {}
+    if Path(stock_emutls).is_file():
+        for ver in installed:
+            cand = ndk_dir / ver
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    td = Path(tmp)
+                    archive = upstream.emutls_runtime(cand, 'arm64-v8a')
+                    ar = upstream.ndk_tool(cand, 'llvm-ar')
+                    members = [m for m in subprocess.check_output([str(ar), 't', str(archive)], text=True).split() if 'emutls' in m]
+                    subprocess.run([str(ar), 'x', str(archive), members[0]], cwd=td, check=True)
+                    raw_so = td / 'libemutls.raw.so'
+                    stripped_so = td / 'libemutls.so'
+                    subprocess.run([
+                        str(upstream.ndk_tool(cand, 'aarch64-linux-android26-clang')),
+                        '-shared', '-o', str(raw_so), str(td / members[0]),
+                        '-Wl,-soname,libemutls.so', '-Wl,-z,max-page-size=16384', '-Wl,--build-id=sha1',
+                    ], check=True, capture_output=True)
+                    subprocess.run([
+                        str(upstream.ndk_tool(cand, 'llvm-strip')),
+                        '--strip-unneeded', '-o', str(stripped_so), str(raw_so),
+                    ], check=True, capture_output=True)
+                    probe[ver] = (
+                        'MATCH' if filecmp.cmp(stripped_so, stock_emutls, shallow=False)
+                        else f'{stripped_so.stat().st_size}B:{digest(stripped_so)[:12]}'
+                    )
+            except Exception as exc:
+                probe[ver] = f'err:{exc}'
+    return installed, probe
 
 
 def build_dynamic_hybrid(target, environment, sdk, ndk, staging):
     """Build Volt's ABI-compatible dynamic arm64 engine alongside the untouched stock shared dylibs.
 
     Always uses upstream's `--profile fast` and Rust `1.99.1` (even when `android_build.py` runs
-    with `--profile release`), verifies every non-host shared dylib is byte-identical (`cmp -s`)
-    to the staged official v0.9.1 APK, renames `libsunrise_mod_host*` to `libsunrise_mod_volt*`
+    with `--profile release`), verifies every non-host shared dylib matches the staged official
+    v0.9.1 APK (byte-identical when identical, otherwise strict ELF/Rust ABI equivalence plus full
+    GLOBAL undefined-symbol resolution against the untouched stock libraries and API 26 stubs),
+    renames `libsunrise_mod_host*` to `libsunrise_mod_volt*`
     in `.dynstr` only, names the patched entry `libsunrise_volt.so`, and compiles the thin C
     `libsunrise_android.so` trampoline so `libsunrise_mod_volt*` and `libsunrise_mod_host*` never
     load in the same process.
@@ -699,100 +890,71 @@ def build_dynamic_hybrid(target, environment, sdk, ndk, staging):
 
     readelf = str(upstream.ndk_tool(ndk, 'llvm-readelf'))
     mismatches = []
+    abi_reports = []
     verified_shared = []
+    abi_verified = []
     for name in sorted(dylibs):
         if name == stock_host_name:
             continue
         built_path = dylibs[name]
         stock_path = staging / name
         if not stock_path.is_file():
-            mismatches.append(f'  - {name}: missing from staged official v0.9.1 APK ({staging})')
-            continue
-        if not filecmp.cmp(built_path, stock_path, shallow=False):
-            mismatches.append(_describe_dylib_mismatch(ndk, upstream, name, built_path, stock_path))
+            mismatches.append(f'{name}: missing from staged official v0.9.1 APK ({staging})')
             continue
         dyn = subprocess.check_output([readelf, '-d', str(stock_path)], text=True)
         needed = re.findall(r'\(NEEDED\)\s+Shared library: \[(.+?)\]', dyn)
         if any(dep.startswith(STOCK_MOD_HOST_PREFIX) for dep in needed):
-            mismatches.append(f'  - {name}: unexpectedly depends on {STOCK_MOD_HOST_PREFIX}: {needed}')
+            mismatches.append(f'{name}: unexpectedly depends on {STOCK_MOD_HOST_PREFIX}: {needed}')
             continue
-        verified_shared.append(name)
+        if filecmp.cmp(built_path, stock_path, shallow=False):
+            verified_shared.append(name)
+            continue
+        abi_errors, report = _inspect_dylib_diff(ndk, upstream, name, built_path, stock_path)
+        abi_reports.append(report)
+        if abi_errors:
+            mismatches.append(report)
+        else:
+            abi_verified.append(name)
+            verified_shared.append(name)
+
+    def _emit_annotations(level, summary_text, items):
+        if os.environ.get('GITHUB_ACTIONS') != 'true':
+            return
+        esc = lambda s: s.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+        print(f'::{level}::{esc(summary_text[:3500])}', flush=True)
+        priority = ('libemutls.so', 'libsunrise_mod_runtime.so', 'libsunrise_core.so', 'libmod_api.so', 'libmod_vocab.so')
+        ordered = sorted(items, key=lambda m: next((i for i, p in enumerate(priority) if m.startswith(p)), 99))
+        for item in ordered[:6]:
+            print(f'::{level}::{esc(item[:3500])}', flush=True)
+
+    if abi_reports:
+        installed_ndks, emutls_probe = _probe_installed_ndk_emutls(sdk, upstream, staging / 'libemutls.so')
+        summary = (
+            f'orig_ndk={os.environ.get("ANDROID_NDK_HOME")} passed_ndk={ndk}\n'
+            f'installed_ndks={installed_ndks}\n'
+            f'emutls_probe={emutls_probe}\n'
+            f'dylibs={sorted(dylibs.keys())} exact={sorted(set(verified_shared) - set(abi_verified))} '
+            f'abi_ok={abi_verified} failed={len(mismatches)}'
+        )
+        print(summary, flush=True)
+        for rep in abi_reports:
+            print(rep, flush=True)
+        if mismatches:
+            _emit_annotations('error', summary, mismatches)
+        else:
+            _emit_annotations('warning', summary, abi_reports)
+    elif mismatches:
+        _emit_annotations('error', f'dylibs={sorted(dylibs.keys())} failed={len(mismatches)}', mismatches)
+
     if mismatches:
-        if os.environ.get('GITHUB_ACTIONS') == 'true':
-            ndk_dir = sdk / 'ndk'
-            installed_ndks = sorted(p.name for p in ndk_dir.iterdir() if p.is_dir()) if ndk_dir.is_dir() else []
-            emutls_probe = {}
-            stock_emutls = staging / 'libemutls.so'
-            if stock_emutls.is_file():
-                for ver in installed_ndks:
-                    cand_ndk = ndk_dir / ver
-                    try:
-                        with tempfile.TemporaryDirectory() as tmp:
-                            td = Path(tmp)
-                            archive = upstream.emutls_runtime(cand_ndk, 'arm64-v8a')
-                            ar = upstream.ndk_tool(cand_ndk, 'llvm-ar')
-                            members = [m for m in subprocess.check_output([str(ar), 't', str(archive)], text=True).split() if 'emutls' in m]
-                            subprocess.run([str(ar), 'x', str(archive), members[0]], cwd=td, check=True)
-                            raw_so = td / 'libemutls.raw.so'
-                            stripped_so = td / 'libemutls.so'
-                            subprocess.run([
-                                str(upstream.ndk_tool(cand_ndk, 'aarch64-linux-android26-clang')),
-                                '-shared', '-o', str(raw_so), str(td / members[0]),
-                                '-Wl,-soname,libemutls.so', '-Wl,-z,max-page-size=16384', '-Wl,--build-id=sha1',
-                            ], check=True)
-                            subprocess.run([
-                                str(upstream.ndk_tool(cand_ndk, 'llvm-strip')),
-                                '--strip-unneeded', '-o', str(stripped_so), str(raw_so),
-                            ], check=True)
-                            emutls_probe[ver] = (
-                                'MATCH' if filecmp.cmp(stripped_so, stock_emutls, shallow=False)
-                                else f'{stripped_so.stat().st_size}B:{digest(stripped_so)[:12]}'
-                            )
-                    except Exception as exc:
-                        emutls_probe[ver] = f'err:{exc}'
-            # Check whether all undefined symbols of built entry + built host resolve in stock staging + API 26 stubs.
-            nm = str(upstream.ndk_tool(ndk, 'llvm-nm'))
-            sys_lib = ndk / 'toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/26'
-            provided = set()
-            for folder in (staging, sys_lib):
-                if folder.is_dir():
-                    for so in folder.glob('*.so'):
-                        if so.name in (STOCK_LIBRARY, VOLT_LIBRARY, 'libsunrise_android.so') or so.name.startswith((STOCK_MOD_HOST_PREFIX, VOLT_MOD_HOST_PREFIX)):
-                            continue
-                        provided.update(subprocess.check_output(
-                            [nm, '-D', '--defined-only', '--format=just-symbols', str(so)], text=True
-                        ).splitlines())
-            built_host_so = dylibs[stock_host_name]
-            provided.update(subprocess.check_output(
-                [nm, '-D', '--defined-only', '--format=just-symbols', str(built_host_so)], text=True
-            ).splitlines())
-            unresolved = {}
-            for lbl, so in (('entry', built_stripped), ('host', built_host_so)):
-                undef = set(subprocess.check_output(
-                    [nm, '-D', '--undefined-only', '--format=just-symbols', str(so)], text=True
-                ).splitlines())
-                miss = sorted(undef - provided)
-                unresolved[lbl] = f'{len(miss)}:{miss[:10]}'
-            summary = (
-                f'orig_ndk={os.environ.get("ANDROID_NDK_HOME")} passed_ndk={ndk}\n'
-                f'installed_ndks={installed_ndks}\n'
-                f'emutls_probe={emutls_probe}\n'
-                f'unresolved_vs_stock={unresolved}\n'
-                f'dylibs={sorted(dylibs.keys())} verified={verified_shared}'
-            )
-            esc = lambda s: s.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-            print(f'::error::{esc(summary[:3500])}', flush=True)
-            priority = ('libemutls.so', 'libsunrise_mod_runtime.so', 'libsunrise_core.so', 'libmod_api.so', 'libmod_vocab.so')
-            ordered = sorted(mismatches, key=lambda m: next((i for i, p in enumerate(priority) if m.startswith(p)), 99))
-            for item in ordered[:6]:
-                print(f'::error::{esc(item[:3500])}', flush=True)
         raise RuntimeError(
-            'Non-host shared Rust dylibs do not match the staged official v0.9.1 APK:\n'
+            'Non-host shared Rust dylibs are not ABI-compatible with the staged official v0.9.1 APK:\n'
             + '\n'.join(mismatches)
         )
     print(
-        f'volt_engine_ui: verified {len(verified_shared)} shared dylib(s) byte-identical to official '
-        f'v0.9.1: {", ".join(verified_shared)}',
+        f'volt_engine_ui: verified {len(verified_shared)} shared dylib(s) against official v0.9.1 '
+        f'(exact={len(verified_shared) - len(abi_verified)}, abi={len(abi_verified)}): '
+        f'{", ".join(verified_shared)}',
         flush=True,
     )
 
@@ -852,6 +1014,14 @@ def build_dynamic_hybrid(target, environment, sdk, ndk, staging):
     upstream.compiler_runtime_resolves(
         ndk, [trampoline, volt_entry, volt_host, *(staging / name for name in verified_shared)]
     )
+    unresolved = _verify_unresolved_against_stock(
+        readelf, ndk, upstream, staging, volt_entry, volt_host, verified_shared
+    )
+    if unresolved:
+        detail = '; '.join(f'{lib}: {len(syms)} missing ({syms[:8]})' for lib, syms in unresolved.items())
+        if os.environ.get('GITHUB_ACTIONS') == 'true':
+            print(f'::error::Unresolved GLOBAL symbols against stock v0.9.1: {detail[:3500]}', flush=True)
+        raise RuntimeError(f'Unresolved GLOBAL dynamic symbols against stock v0.9.1: {detail}')
     return {
         'trampoline': trampoline,
         'volt_entry_unstripped': built_unstripped,

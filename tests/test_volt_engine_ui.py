@@ -344,3 +344,26 @@ class VoltUiTests(unittest.TestCase):
             for leaked in ('CARGO_ENCODED_RUSTFLAGS', 'CARGO_TARGET_DIR', 'CC_aarch64_linux_android',
                            'STARLING_ONLINE', 'GIT_DIR', 'GIT_WORK_TREE'):
                 self.assertNotIn(leaked, env)
+
+    def test_parse_readelf_dyn_syms(self):
+        sample = """
+Symbol table '.dynsym' contains 6 entries:
+   Num:    Value          Size Type    Bind   Vis      Ndx Name
+     0: 0000000000000000     0 NOTYPE  LOCAL  DEFAULT  UND
+     1: 0000000000000000     0 FUNC    GLOBAL DEFAULT  UND __cxa_atexit@LIBC (2)
+     2: 0000000000001000    64 FUNC    GLOBAL DEFAULT   12 _ZN4demo3foo17h0123456789abcdefE
+     3: 0000000000002000  0x20 OBJECT  WEAK   DEFAULT [VARIANT_PCS] 14 shared_data@@LIBC (3)
+     4: 0000000000003000    16 FUNC    GLOBAL HIDDEN    12 internal_fn
+     5: 0000000000000000     0 NOTYPE  WEAK   DEFAULT  UND __weak_opt
+"""
+        defined, undefined = ui._parse_readelf_dyn_syms(sample)
+        self.assertEqual(defined, {
+            '_ZN4demo3foo17h0123456789abcdefE': ('FUNC', 'GLOBAL', 'DEFAULT', 64),
+            'shared_data@@LIBC': ('OBJECT', 'WEAK', 'DEFAULT', 32),
+        })
+        self.assertEqual(undefined, {
+            '__cxa_atexit@LIBC': ('FUNC', 'GLOBAL', 'DEFAULT'),
+            '__weak_opt': ('NOTYPE', 'WEAK', 'DEFAULT'),
+        })
+        self.assertEqual(ui._normalize_ver_symbol('shared_data@@LIBC', is_def=True), 'shared_data@LIBC')
+        self.assertEqual(ui._normalize_ver_symbol('__cxa_atexit@LIBC', is_def=False), '__cxa_atexit@LIBC')
