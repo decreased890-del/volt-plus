@@ -565,6 +565,14 @@ pub fn show(text: &str) {
 pub fn show_multiline(text: &str) {
     show_editor(text, true);
 }
+pub fn show_key_capture() {
+    MULTILINE.with(|mode| mode.set(false));
+    if crate::native_ime::show_key_capture() {
+        EDIT.with(|e| *e.borrow_mut() = Some(String::new()));
+    } else {
+        log::warn!("Android system keyboard is unavailable");
+    }
+}
 fn show_editor(text: &str, multiline: bool) {
     MULTILINE.with(|mode| mode.set(multiline));
     if crate::native_ime::show(text) {

@@ -1772,9 +1772,24 @@ impl Launcher {
         Ok(())
     }
 
+    fn editor_picking_key(&self) -> bool {
+        self.control_editor
+            .as_ref()
+            .and_then(|tc| tc.editor.as_ref())
+            .is_some_and(|ed| {
+                ed.picker_step != horizon_client::touch::PickerStep::None || ed.key_picker
+            })
+    }
     fn request_back(&mut self) {
         if crate::platform::active() && self.control_editor.is_some() {
             crate::platform::hide();
+            if let Some(tc) = &mut self.control_editor
+                && let Some(ed) = &mut tc.editor
+                && (ed.picker_step != horizon_client::touch::PickerStep::None || ed.key_picker)
+            {
+                ed.picker_step = horizon_client::touch::PickerStep::None;
+                ed.key_picker = false;
+            }
             return;
         }
         crate::platform::hide();
@@ -2594,6 +2609,14 @@ impl ApplicationHandler for Launcher {
                 self.focus = None;
                 self.pending_focus = None;
                 self.cursor = (position.x, position.y);
+                if self.control_editor.is_some() && self.mouse_down {
+                    self.control_editor_pointer(
+                        u64::MAX,
+                        position.x,
+                        position.y,
+                        TouchPhase::Moved,
+                    );
+                }
                 self.request_immediate_redraw();
                 Ok(())
             }
@@ -2633,7 +2656,25 @@ impl ApplicationHandler for Launcher {
             } => {
                 crate::touch_input(false);
                 self.request_immediate_redraw();
-                if state == ElementState::Pressed {
+                if self.control_editor.is_some() {
+                    if state == ElementState::Pressed {
+                        self.mouse_down = true;
+                        self.control_editor_pointer(
+                            u64::MAX,
+                            self.cursor.0,
+                            self.cursor.1,
+                            TouchPhase::Started,
+                        );
+                    } else if std::mem::take(&mut self.mouse_down) {
+                        self.control_editor_pointer(
+                            u64::MAX,
+                            self.cursor.0,
+                            self.cursor.1,
+                            TouchPhase::Ended,
+                        );
+                    }
+                    Ok(())
+                } else if state == ElementState::Pressed {
                     self.mouse_down = true;
                     Ok(())
                 } else if std::mem::take(&mut self.mouse_down) {
@@ -2666,7 +2707,12 @@ impl ApplicationHandler for Launcher {
             WindowEvent::RedrawRequested => self.handle_redraw_requested(events),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 self.request_immediate_redraw();
-                if event.physical_key
+                if self.editor_picking_key() {
+                    if !event.repeat {
+                        self.type_key(event);
+                    }
+                    Ok(())
+                } else if event.physical_key
                     == winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape)
                     || event.logical_key
                         == winit::keyboard::Key::Named(winit::keyboard::NamedKey::BrowserBack)
@@ -2865,17 +2911,18 @@ impl Launcher {
             && let Some(ed) = &mut tc.editor
             && std::mem::take(&mut ed.keyboard_request)
         {
-            let text = if ed.picker_step != horizon_client::touch::PickerStep::None || ed.key_picker
-            {
-                String::new()
-            } else if ed.editing_button_label {
-                ed.button_label_input.clone()
-            } else if ed.editing_save_desc {
-                ed.save_desc_input.clone()
+            if ed.picker_step != horizon_client::touch::PickerStep::None || ed.key_picker {
+                crate::platform::show_key_capture();
             } else {
-                ed.save_name_input.clone()
-            };
-            crate::platform::show(&text);
+                let text = if ed.editing_button_label {
+                    ed.button_label_input.clone()
+                } else if ed.editing_save_desc {
+                    ed.save_desc_input.clone()
+                } else {
+                    ed.save_name_input.clone()
+                };
+                crate::platform::show(&text);
+            }
         }
         for out in crate::platform::poll() {
             if matches!(out, horizon_client::osk::Output::Enter) {

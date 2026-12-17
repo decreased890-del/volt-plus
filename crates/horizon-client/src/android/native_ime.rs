@@ -875,14 +875,19 @@ fn callback_inner(ui: &Ui) -> i32 {
     1
 }
 pub fn show(text: &str) -> bool {
-    show_mode(text, false)
+    show_mode(text, false, true)
 }
 pub fn show_secret(text: &str) -> bool {
-    show_mode(text, true)
+    show_mode(text, true, true)
 }
-fn show_mode(text: &str, secret: bool) -> bool {
+pub fn show_key_capture() -> bool {
+    // Keep native text input inactive in winit so physical keyboard KeyEvents
+    // are still emitted as WindowEvent::KeyboardInput instead of being dropped.
+    show_mode("", false, false)
+}
+fn show_mode(text: &str, secret: bool, block_winit_keys: bool) -> bool {
     if let Some(ui) = UI.get().filter(|ui| !ui.failed.load(Ordering::Acquire)) {
-        winit::platform::android::set_native_text_input_active(true);
+        winit::platform::android::set_native_text_input_active(block_winit_keys);
         // Do not diff an earlier editor buffer while Show is queued on the UI thread.
         ui.ready.store(false, Ordering::Release);
         ui.active.store(true, Ordering::Release);

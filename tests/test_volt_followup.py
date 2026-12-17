@@ -226,3 +226,42 @@ class FollowupContracts(unittest.TestCase):
         self.assertIn('launcher_opengl_fallback', launcher)
         self.assertIn('if current_cutout != 1 {', ime)
         self.assertIn('if (attrsChanged) {', activity)
+
+    def test_v123_physical_keyboard_keybinds_and_control_studio_add(self):
+        patch = (ROOT / 'packaging/android/engine-ui/volt-ui.patch').read_text(errors='ignore')
+        mirror = (ROOT / 'packaging/android/starling-runtime/java/io/github/juanluci/starling/TextMirror.java').read_text()
+        ime = (ROOT / 'crates/horizon-client/src/android/native_ime.rs').read_text()
+        platform = (ROOT / 'crates/horizon-client/src/android/platform.rs').read_text()
+        launcher = (ROOT / 'crates/horizon-client/src/android/launcher.rs').read_text()
+        pages = (ROOT / 'crates/horizon-client/src/android/launcher_pages.rs').read_text()
+        touch_ui = (ROOT / 'crates/horizon-client/src/touch_ui.rs').read_text()
+
+        # In-game keybind capture: TextMirror CAPTURE flag, mobile_platform mapping, mobile_back_key, F2 guard, volt_mods labels.
+        self.assertIn('static final int CAPTURE = 8;', mirror)
+        self.assertIn('public boolean dispatchKeyEvent(KeyEvent event)', mirror)
+        self.assertIn('pub fn show_capture()', patch)
+        self.assertIn('fn android_capture_key(code: i32)', patch)
+        self.assertIn('&& !self.options_waiting_for_key()', patch)
+        self.assertIn('if self.client.mobile.ui.mods.capturing_key.is_some()', patch)
+        self.assertIn('if raw == " " {', patch)
+        self.assertIn('KeyCode::Backspace => "BACKSPACE"', patch)
+
+        # Launcher keybind capture: keep winit hardware KeyEvents active, bypass navigate/Enter while picking.
+        self.assertIn('pub fn show_key_capture() -> bool', ime)
+        self.assertIn('winit::platform::android::set_native_text_input_active(block_winit_keys);', ime)
+        self.assertIn('pub fn show_key_capture()', platform)
+        self.assertIn('if self.editor_picking_key() {', launcher)
+        self.assertIn('crate::platform::show_key_capture();', launcher)
+        self.assertIn('crate::platform::show_key_capture();', pages)
+        self.assertIn('horizon_client::keypad::resolve_key(key.physical_key, &key.logical_key)', pages)
+
+        # Control Studio Add button: 256 cap parity, status message, mouse routing, responsive pod layout.
+        self.assertIn('self.custom_buttons.truncate(256);', patch)
+        self.assertIn('if tc.settings.custom_buttons.len() < 256 {', patch)
+        self.assertIn('Button limit reached (256 max).', patch)
+        self.assertIn('pub(in crate::game) fn mobile_editor_mouse', patch)
+        self.assertIn('fn editor_pod_layout(w: f32, expanded: bool) -> (f32, f32, [f32; 7])', patch)
+        self.assertIn('pub(super) fn control_editor_pointer(', pages)
+        self.assertIn('self.control_editor_pointer(', launcher)
+        self.assertIn('fn editor_pod_layout(w: f32, expanded: bool) -> (f32, f32, [f32; 9])', touch_ui)
+        self.assertIn('Button limit reached (256 max).', touch_ui)

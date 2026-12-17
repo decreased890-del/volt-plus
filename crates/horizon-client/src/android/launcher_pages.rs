@@ -13718,74 +13718,8 @@ impl Launcher {
         // Route all touches in the MCPE + GoyControl Editor through touch_hud_editor
         // and persist changes directly to the active profile's game_home.
         if self.control_editor.is_some() {
-            let (rw, rh) = self.renderer.as_ref().map_or((1920, 1080), |r| {
-                (r.config.width.max(1), r.config.height.max(1))
-            });
-            let game_home = self.catalog.config.game_home(&self.home);
-            let prev_cwd = std::env::current_dir().ok();
-            let _ = std::env::set_current_dir(&game_home);
-            if let (Some(tc), Some(gui)) = (&mut self.control_editor, &self.gui) {
-                tc.viewport(rw, rh);
-                let mut b = HudBatch::new([rw, rh]);
-                let norm = [
-                    (t.location.x as f32 / rw as f32).clamp(0.0, 1.0),
-                    (t.location.y as f32 / rh as f32).clamp(0.0, 1.0),
-                ];
-                let ended = matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled);
-                let closed = horizon_client::touch_ui::touch_hud_editor(
-                    tc,
-                    &mut b,
-                    &gui.atlas,
-                    t.id,
-                    norm,
-                    t.phase == TouchPhase::Started,
-                    ended,
-                );
-                if let Some(ed) = &mut tc.editor
-                    && std::mem::take(&mut ed.keyboard_request)
-                {
-                    let text = if ed.picker_step != horizon_client::touch::PickerStep::None
-                        || ed.key_picker
-                    {
-                        String::new()
-                    } else if ed.editing_button_label {
-                        ed.button_label_input.clone()
-                    } else if ed.editing_save_desc {
-                        ed.save_desc_input.clone()
-                    } else {
-                        ed.save_name_input.clone()
-                    };
-                    crate::platform::show(&text);
-                }
-                if ended && !closed && tc.editor.is_some() {
-                    tc.settings.save_async();
-                }
-                if closed || tc.editor.is_none() {
-                    horizon_client::touch::Settings::flush_async_saves();
-                    let saved = if !tc.settings.is_default_preset() {
-                        tc.settings.save_replace_preset(&game_home).is_ok()
-                    } else {
-                        tc.settings.save_to(&game_home.join("volt-touch.json")).is_ok()
-                    };
-                    if saved {
-                        crate::rust_handoff::mirror_launcher_touch(&game_home);
-                    }
-                    self.mouse_touch = tc.settings.clone();
-                    self.pending_touch_settings_save = false;
-                    self.catalog.status = format!(
-                        "Saved {} preset '{}' (controls/{}/{}.json).",
-                        tc.settings.control_style.label(),
-                        tc.settings.preset_name,
-                        tc.settings.control_style.storage_subdir(),
-                        tc.settings.preset_id
-                    );
-                    self.control_editor = None;
-                    self.invalidate_settings_cache();
-                }
-            }
-            if let Some(prev) = prev_cwd {
-                let _ = std::env::set_current_dir(prev);
-            }
+            self.mouse_down = false;
+            self.control_editor_pointer(t.id, t.location.x, t.location.y, t.phase);
             return Ok(());
         }
 
@@ -13859,6 +13793,87 @@ impl Launcher {
         }
         Ok(())
     }
+    pub(super) fn control_editor_pointer(
+        &mut self,
+        id: u64,
+        x: f64,
+        y: f64,
+        phase: TouchPhase,
+    ) {
+        let (rw, rh) = self.renderer.as_ref().map_or((1920, 1080), |r| {
+            (r.config.width.max(1), r.config.height.max(1))
+        });
+        let (ww, wh) = self.window.as_ref().map_or((rw, rh), |w| {
+            let s = w.inner_size();
+            (s.width.max(1), s.height.max(1))
+        });
+        let game_home = self.catalog.config.game_home(&self.home);
+        let prev_cwd = std::env::current_dir().ok();
+        let _ = std::env::set_current_dir(&game_home);
+        if let (Some(tc), Some(gui)) = (&mut self.control_editor, &self.gui) {
+            tc.viewport(rw, rh);
+            let mut b = HudBatch::new([rw, rh]);
+            let norm = [
+                (x as f32 / ww as f32).clamp(0.0, 1.0),
+                (y as f32 / wh as f32).clamp(0.0, 1.0),
+            ];
+            let ended = matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled);
+            let closed = horizon_client::touch_ui::touch_hud_editor(
+                tc,
+                &mut b,
+                &gui.atlas,
+                id,
+                norm,
+                phase == TouchPhase::Started,
+                ended,
+            );
+            if let Some(ed) = &mut tc.editor
+                && std::mem::take(&mut ed.keyboard_request)
+            {
+                if ed.picker_step != horizon_client::touch::PickerStep::None || ed.key_picker {
+                    crate::platform::show_key_capture();
+                } else {
+                    let text = if ed.editing_button_label {
+                        ed.button_label_input.clone()
+                    } else if ed.editing_save_desc {
+                        ed.save_desc_input.clone()
+                    } else {
+                        ed.save_name_input.clone()
+                    };
+                    crate::platform::show(&text);
+                }
+            }
+            if ended && !closed && tc.editor.is_some() {
+                tc.settings.save_async();
+            }
+            if closed || tc.editor.is_none() {
+                horizon_client::touch::Settings::flush_async_saves();
+                let saved = if !tc.settings.is_default_preset() {
+                    tc.settings.save_replace_preset(&game_home).is_ok()
+                } else {
+                    tc.settings.save_to(&game_home.join("volt-touch.json")).is_ok()
+                };
+                if saved {
+                    crate::rust_handoff::mirror_launcher_touch(&game_home);
+                }
+                self.mouse_touch = tc.settings.clone();
+                self.pending_touch_settings_save = false;
+                self.catalog.status = format!(
+                    "Saved {} preset '{}' (controls/{}/{}.json).",
+                    tc.settings.control_style.label(),
+                    tc.settings.preset_name,
+                    tc.settings.control_style.storage_subdir(),
+                    tc.settings.preset_id
+                );
+                self.control_editor = None;
+                self.invalidate_settings_cache();
+            }
+        }
+        if let Some(prev) = prev_cwd {
+            let _ = std::env::set_current_dir(prev);
+        }
+    }
+
     pub(super) fn type_key(&mut self, key: KeyEvent) {
         if key.physical_key == PhysicalKey::Code(KeyCode::Escape)
             || key.logical_key
@@ -13884,10 +13899,9 @@ impl Launcher {
             return;
         }
         let out = if editor_picking {
-            match key.physical_key {
-                PhysicalKey::Code(code) => Some(Output::Key(code)),
-                _ => key.text.map(|s| Output::Text(s.into())),
-            }
+            horizon_client::keypad::resolve_key(key.physical_key, &key.logical_key)
+                .map(Output::Key)
+                .or_else(|| key.text.map(|s| Output::Text(s.into())))
         } else {
             match key.physical_key {
                 PhysicalKey::Code(KeyCode::Backspace) => Some(Output::Backspace),

@@ -532,7 +532,7 @@ index 04e1690b..734f9d85 100644
              .map(|hit| (hit.distance, hit.pickable.then_some(hit.id)))
      }
 diff --git a/crates/sunrise-client-gameplay/src/game/game_client.rs b/crates/sunrise-client-gameplay/src/game/game_client.rs
-index 9947579f..dda01814 100644
+index 9947579f..b68502c3 100644
 --- a/crates/sunrise-client-gameplay/src/game/game_client.rs
 +++ b/crates/sunrise-client-gameplay/src/game/game_client.rs
 @@ -2583,6 +2583,7 @@ impl crate::game::ClientGame<'_> {
@@ -543,7 +543,15 @@ index 9947579f..dda01814 100644
                      && (g.client.screen != Screen::Creative || CREATIVE_SHIFT.get() == 0.0)
                  {
                      let full = crosshair_attack.is_some_and(|(strength, delay)| {
-@@ -4482,7 +4483,10 @@ impl crate::game::ClientGame<'_> {
+@@ -3231,6 +3232,7 @@ impl crate::game::ClientGame<'_> {
+         // it works with chat, a sign or a book open.
+         if let WindowEvent::KeyboardInput { event, .. } = event
+             && event.state == ElementState::Pressed
++            && !self.options_waiting_for_key()
+             && let PhysicalKey::Code(key) = event.physical_key
+         {
+             self.client.last_input = Instant::now();
+@@ -4482,7 +4484,10 @@ impl crate::game::ClientGame<'_> {
              biome_name.clone_from(&info.name);
              (*temperature, *downfall) = (info.temperature, info.downfall);
              (*frame_rain, *frame_thunder) = (rain, thunder);
@@ -555,7 +563,7 @@ index 9947579f..dda01814 100644
              *render_distance = effective_render_distance;
              *sky_type = match self.dimension_type().skybox {
                  sunrise_world::dimension_type::Skybox::Overworld => 1,
-@@ -4521,7 +4525,7 @@ impl crate::game::ClientGame<'_> {
+@@ -4521,7 +4526,7 @@ impl crate::game::ClientGame<'_> {
          };
          let mut sky = environment.sample_with_clock(
              &sunrise_level::environment::Sample {
@@ -564,7 +572,7 @@ index 9947579f..dda01814 100644
                  rain,
                  thunder,
                  blend: Some(&blend),
-@@ -4759,7 +4763,10 @@ impl crate::game::ClientGame<'_> {
+@@ -4759,7 +4764,10 @@ impl crate::game::ClientGame<'_> {
          // renderer keeps the bytes in each reading core pipeline's blocks, which write them to
          // the GPU when that pipeline uploads its blocks for its draw; a post pass writes them
          // when it draws.
@@ -576,7 +584,7 @@ index 9947579f..dda01814 100644
          let player = (self.common.player.as_ref()).map_or(camera.to_array(), |p| {
              [p.position.x, p.position.y, p.position.z]
          });
-@@ -5162,7 +5169,7 @@ impl crate::game::ClientGame<'_> {
+@@ -5162,7 +5170,7 @@ impl crate::game::ClientGame<'_> {
                  .client
                  .boss_overlay
                  .darken_amount(self.common.clock.fraction() as f32),
@@ -1167,8 +1175,163 @@ index fa081974..843b95c5 100644
               Close Horizon Android first, then, in the folder that opens, tap Use this folder and \
               Allow. They are copied: Horizon Android keeps its own.",
              "Bring them over",
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mobile_platform.rs b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mobile_platform.rs
+index 4fe8e8b8..23a0234f 100644
+--- a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mobile_platform.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mobile_platform.rs
+@@ -15,13 +15,21 @@ static MIRROR: Mutex<Mirror> = Mutex::new(Mirror {
+ pub fn active() -> bool {
+     MIRROR.lock().unwrap_or_else(|e| e.into_inner()).active
+ }
++const CAPTURE_FLAG: i32 = 8;
++
+ pub fn show(text: &str) {
++    show_with_flags(text, 6 << 8);
++}
++pub fn show_capture() {
++    show_with_flags("", (6 << 8) | CAPTURE_FLAG);
++}
++fn show_with_flags(text: &str, flags: i32) {
+     let mut m = MIRROR.lock().unwrap_or_else(|e| e.into_inner());
+     m.active = true;
+     m.generation += 1;
+     m.text = text.to_owned();
+     let len = text.chars().count() as i32;
+-    crate::android::text_mirror(true, text, len, len, 256, 6 << 8, m.generation);
++    crate::android::text_mirror(true, text, len, len, 256, flags, m.generation);
+ }
+ pub fn hide() {
+     let mut m = MIRROR.lock().unwrap_or_else(|e| e.into_inner());
+@@ -29,6 +37,113 @@ pub fn hide() {
+     m.generation += 1;
+     crate::android::hide_text_mirror();
+ }
++fn android_capture_key(code: i32) -> Option<winit::keyboard::KeyCode> {
++    use winit::keyboard::KeyCode as K;
++    Some(match code {
++        7 => K::Digit0,
++        8 => K::Digit1,
++        9 => K::Digit2,
++        10 => K::Digit3,
++        11 => K::Digit4,
++        12 => K::Digit5,
++        13 => K::Digit6,
++        14 => K::Digit7,
++        15 => K::Digit8,
++        16 => K::Digit9,
++        19 => K::ArrowUp,
++        20 => K::ArrowDown,
++        21 => K::ArrowLeft,
++        22 => K::ArrowRight,
++        29 => K::KeyA,
++        30 => K::KeyB,
++        31 => K::KeyC,
++        32 => K::KeyD,
++        33 => K::KeyE,
++        34 => K::KeyF,
++        35 => K::KeyG,
++        36 => K::KeyH,
++        37 => K::KeyI,
++        38 => K::KeyJ,
++        39 => K::KeyK,
++        40 => K::KeyL,
++        41 => K::KeyM,
++        42 => K::KeyN,
++        43 => K::KeyO,
++        44 => K::KeyP,
++        45 => K::KeyQ,
++        46 => K::KeyR,
++        47 => K::KeyS,
++        48 => K::KeyT,
++        49 => K::KeyU,
++        50 => K::KeyV,
++        51 => K::KeyW,
++        52 => K::KeyX,
++        53 => K::KeyY,
++        54 => K::KeyZ,
++        55 => K::Comma,
++        56 => K::Period,
++        57 => K::AltLeft,
++        58 => K::AltRight,
++        59 => K::ShiftLeft,
++        60 => K::ShiftRight,
++        61 => K::Tab,
++        62 => K::Space,
++        68 => K::Backquote,
++        69 => K::Minus,
++        70 => K::Equal,
++        71 => K::BracketLeft,
++        72 => K::BracketRight,
++        73 => K::Backslash,
++        74 => K::Semicolon,
++        75 => K::Quote,
++        76 => K::Slash,
++        92 => K::PageUp,
++        93 => K::PageDown,
++        112 => K::Delete,
++        113 => K::ControlLeft,
++        114 => K::ControlRight,
++        115 => K::CapsLock,
++        116 => K::ScrollLock,
++        117 => K::SuperLeft,
++        118 => K::SuperRight,
++        120 => K::PrintScreen,
++        121 => K::Pause,
++        122 => K::Home,
++        123 => K::End,
++        124 => K::Insert,
++        131 => K::F1,
++        132 => K::F2,
++        133 => K::F3,
++        134 => K::F4,
++        135 => K::F5,
++        136 => K::F6,
++        137 => K::F7,
++        138 => K::F8,
++        139 => K::F9,
++        140 => K::F10,
++        141 => K::F11,
++        142 => K::F12,
++        143 => K::NumLock,
++        144 => K::Numpad0,
++        145 => K::Numpad1,
++        146 => K::Numpad2,
++        147 => K::Numpad3,
++        148 => K::Numpad4,
++        149 => K::Numpad5,
++        150 => K::Numpad6,
++        151 => K::Numpad7,
++        152 => K::Numpad8,
++        153 => K::Numpad9,
++        154 => K::NumpadDivide,
++        155 => K::NumpadMultiply,
++        156 => K::NumpadSubtract,
++        157 => K::NumpadAdd,
++        158 => K::NumpadDecimal,
++        160 => K::NumpadEnter,
++        _ => return None,
++    })
++}
++
+ pub fn poll() -> Vec<Output> {
+     if !active() {
+         return Vec::new();
+@@ -60,7 +175,12 @@ pub fn poll() -> Vec<Output> {
+             E::Action => out.push(Output::Enter),
+             E::Key(111) => out.push(Output::Close),
+             E::Key(67) => out.push(Output::Backspace),
+-            _ => {}
++            E::Key(66 | 23) => out.push(Output::Enter),
++            E::Key(code) => {
++                if let Some(key) = android_capture_key(code) {
++                    out.push(Output::Key(key));
++                }
++            }
+         }
+     }
+     out
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
-index 9101805a..4ca7cd42 100644
+index 9101805a..df70aa3c 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
 @@ -15,6 +15,15 @@ use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
@@ -1187,7 +1350,7 @@ index 9101805a..4ca7cd42 100644
  #[derive(Default)]
  pub(super) struct MobileControls {
      pub controls: sunrise_client::android_controls::TouchControls,
-@@ -23,6 +32,10 @@ pub(super) struct MobileControls {
+@@ -23,14 +32,24 @@ pub(super) struct MobileControls {
      custom_keys: std::collections::HashSet<KeyCode>,
      custom_pressed_at: std::collections::HashMap<String, u64>,
      late_custom_releases: Vec<String>,
@@ -1196,9 +1359,11 @@ index 9101805a..4ca7cd42 100644
 +    hotbar_fingers: std::collections::HashMap<u64, MobileHotbarTouch>,
 +    last_hotbar_tap: Option<(usize, Instant)>,
      hardware_keys: std::collections::HashSet<KeyCode>,
++    editor_mouse_pos: Option<[f64; 2]>,
++    editor_mouse_down: bool,
      pub touch_shield: bool,
      pub touch_aim: Option<[f32; 2]>,
-@@ -30,7 +43,11 @@ pub(super) struct MobileControls {
+     pub loaded: bool,
      frame_at: Option<Instant>,
      was_in_menu: Option<bool>,
      /// The options changed the touch settings since they were last written (`mobile_options_apply`).
@@ -1211,7 +1376,7 @@ index 9101805a..4ca7cd42 100644
  }
  
  /// Whether the touch controls draw: their menu state `drawn` is this frame's `now` (not one
-@@ -56,10 +73,33 @@ impl crate::game::ClientGame<'_> {
+@@ -56,10 +75,33 @@ impl crate::game::ClientGame<'_> {
          events: &dyn super::event_loop::EventLoopCtl,
          event: &winit::event::KeyEvent,
      ) -> bool {
@@ -1246,7 +1411,48 @@ index 9101805a..4ca7cd42 100644
          else {
              return false;
          };
-@@ -157,6 +197,12 @@ impl crate::game::ClientGame<'_> {
+@@ -135,16 +177,37 @@ impl crate::game::ClientGame<'_> {
+         }
+     }
+     pub(in crate::game) fn mobile_back_key(&mut self, event: &winit::event::KeyEvent) -> bool {
++        use sunrise_client::android_controls::PickerStep;
+         use winit::keyboard::{KeyCode, PhysicalKey};
+         if event.state != ElementState::Pressed {
+             return false;
+         }
+-        if event.physical_key == PhysicalKey::Code(KeyCode::Escape)
++        let is_back = event.physical_key == PhysicalKey::Code(KeyCode::Escape)
+             || event.logical_key
+-                == winit::keyboard::Key::Named(winit::keyboard::NamedKey::BrowserBack)
+-        {
++                == winit::keyboard::Key::Named(winit::keyboard::NamedKey::BrowserBack);
++        if is_back {
+             if mobile_platform::active() {
+                 mobile_platform::hide();
++                self.client.mobile.ui.mods.capturing_key = None;
++                self.client.mobile.ui.custom_input_picker = PickerStep::None;
++                if let Some(ed) = &mut self.client.mobile.controls.editor
++                    && (ed.picker_step != PickerStep::None || ed.key_picker)
++                {
++                    ed.picker_step = PickerStep::None;
++                    ed.key_picker = false;
++                }
++                // Let Options -> Key Binds receive Escape to unbind the active row.
++                if self.options_waiting_for_key() {
++                    return false;
++                }
++                return true;
++            }
++            if self.client.mobile.ui.mods.capturing_key.is_some() {
++                self.client.mobile.ui.mods.capturing_key = None;
++                return true;
++            }
++            if self.client.mobile.ui.custom_input_picker != PickerStep::None {
++                self.client.mobile.ui.custom_input_picker = PickerStep::None;
+                 return true;
+             }
+             if self.dialog_open() {
+@@ -157,19 +220,69 @@ impl crate::game::ClientGame<'_> {
                  self.client.mobile.controls.request_editor_back();
                  return true;
              }
@@ -1259,7 +1465,69 @@ index 9101805a..4ca7cd42 100644
              if self.client.mobile.ui.floating_menu {
                  self.client.mobile.ui.floating_menu = false;
                  return true;
-@@ -256,6 +302,12 @@ impl crate::game::ClientGame<'_> {
+             }
+         }
+-        if let PhysicalKey::Code(key) = event.physical_key {
+-            if self.client.mobile.controls.editor.is_some()
+-                && self.client.mobile.controls.capture_custom_key_code(key)
+-            {
++        let resolved = sunrise_client::keypad::resolve_key(event.physical_key, &event.logical_key);
++        if self.client.mobile.ui.mods.capturing_key.is_some() {
++            if !event.repeat {
++                let lbl = resolved
++                    .and_then(sunrise_client::volt_mods::key_code_label)
++                    .or_else(|| event.text.as_deref());
++                if let Some(lbl) = lbl
++                    && self.client.mobile.ui.mods.handle_key(lbl, true, false)
++                {
++                    mobile_platform::hide();
++                }
++            }
++            return true;
++        }
++        if self
++            .client
++            .mobile
++            .controls
++            .editor
++            .as_ref()
++            .is_some_and(|e| e.picker_step != PickerStep::None || e.key_picker)
++        {
++            if event.repeat {
+                 return true;
+             }
+-            if let Some(token) = self.client.mobile.ui.capture_custom_input_key(key) {
++            let captured = resolved
++                .is_some_and(|key| self.client.mobile.controls.capture_custom_key_code(key))
++                || event
++                    .text
++                    .as_deref()
++                    .is_some_and(|text| self.client.mobile.controls.capture_custom_text(text));
++            if captured {
++                self.client.settings.touch = self.client.mobile.controls.settings.clone();
++                mobile_platform::hide();
++                return true;
++            }
++        }
++        if self.client.mobile.ui.custom_input_picker != PickerStep::None {
++            if event.repeat {
++                return true;
++            }
++            let token = resolved
++                .and_then(|key| self.client.mobile.ui.capture_custom_input_key(key))
++                .or_else(|| {
++                    event
++                        .text
++                        .as_deref()
++                        .and_then(|text| self.client.mobile.ui.capture_custom_input_text(text))
++                });
++            if let Some(token) = token {
+                 self.android_custom_token_tap(&token);
++                mobile_platform::hide();
+                 return true;
+             }
+         }
+@@ -256,6 +369,12 @@ impl crate::game::ClientGame<'_> {
          self.client.mobile.controls.settings.virtual_mouse_hidden = true;
          self.client.mobile.ui.menu_direct_pointer = true;
          self.client.mobile.ui.goy_in_game_mouse = false;
@@ -1272,7 +1540,7 @@ index 9101805a..4ca7cd42 100644
          self.client
              .mobile
              .ui
-@@ -270,24 +322,137 @@ impl crate::game::ClientGame<'_> {
+@@ -270,24 +389,137 @@ impl crate::game::ClientGame<'_> {
          self.client.mobile.controls.open_editor();
          self.capture(false);
      }
@@ -1424,7 +1692,7 @@ index 9101805a..4ca7cd42 100644
          self.android_poll_keyboard();
          let now = Instant::now();
          let dt = self
-@@ -310,6 +475,27 @@ impl crate::game::ClientGame<'_> {
+@@ -310,6 +542,27 @@ impl crate::game::ClientGame<'_> {
              self.android_release_touch_keys(true);
              self.client.pad.set_touch_state(Default::default());
          }
@@ -1452,7 +1720,7 @@ index 9101805a..4ca7cd42 100644
          let shown = self.touch_shown() || self.client.settings.keypad.enabled;
          let context_use = self.touch_context_use();
          let rocket_boost = self.mobile_rocket_boost();
-@@ -400,6 +586,7 @@ impl crate::game::ClientGame<'_> {
+@@ -400,6 +653,7 @@ impl crate::game::ClientGame<'_> {
                  && self.client.screen == Screen::Playing
              {
                  self.remote_start_attack();
@@ -1460,7 +1728,7 @@ index 9101805a..4ca7cd42 100644
              } else if !held_use && !rocket_boost {
                  state.triggers[0] = 1.;
              }
-@@ -438,6 +625,7 @@ impl crate::game::ClientGame<'_> {
+@@ -438,6 +692,7 @@ impl crate::game::ClientGame<'_> {
              }
          }
          self.touch_gyro();
@@ -1468,7 +1736,7 @@ index 9101805a..4ca7cd42 100644
      }
      pub(in crate::game) fn mobile_draw(&self, b: &mut HudBatch) {
          use sunrise_client::android_control_ui as ui;
-@@ -445,20 +633,64 @@ impl crate::game::ClientGame<'_> {
+@@ -445,20 +700,64 @@ impl crate::game::ClientGame<'_> {
              && !self.client.settings.keypad.enabled
              && self.client.mobile.controls.editor.is_none()
              && !self.client.mobile.ui.floating_menu
@@ -1534,29 +1802,125 @@ index 9101805a..4ca7cd42 100644
              // Not before `mobile_frame` has set the controls' menu state for this screen, and
              // not off a world: the handoff from the loading screen to the title has no screen
              // and no player for a few frames, and drew the in-world controls over it.
-@@ -542,6 +774,21 @@ impl crate::game::ClientGame<'_> {
-             self.mobile_click_feedback();
-             return;
+@@ -510,6 +809,83 @@ impl crate::game::ClientGame<'_> {
+             );
          }
-+        if !self.client.mobile.ui.floating_menu
-+            && self.client.mobile.ui.touch_mods_overlay(
-+                &mut b,
-+                &self.client.gui.atlas,
+     }
++    pub(in crate::game) fn mobile_editor_mouse(&mut self, event: &WindowEvent) -> bool {
++        if self.client.mobile.controls.editor.is_none() {
++            self.client.mobile.editor_mouse_down = false;
++            return false;
++        }
++        match event {
++            WindowEvent::CursorMoved { position, .. } => {
++                self.client.mobile.editor_mouse_pos = Some([position.x, position.y]);
++                if self.client.mobile.editor_mouse_down {
++                    self.mobile_editor_pointer(
++                        u64::MAX,
++                        [position.x as f32, position.y as f32],
++                        TouchPhase::Moved,
++                    );
++                    return true;
++                }
++                false
++            }
++            WindowEvent::MouseInput {
++                state,
++                button: MouseButton::Left,
++                ..
++            } => {
++                let pressed = *state == ElementState::Pressed;
++                if pressed {
++                    self.client.mobile.editor_mouse_down = true;
++                } else if !std::mem::take(&mut self.client.mobile.editor_mouse_down) {
++                    return true;
++                }
++                let loc = self
++                    .client
++                    .mobile
++                    .editor_mouse_pos
++                    .map(|[x, y]| [x as f32, y as f32])
++                    .unwrap_or_else(|| {
++                        let [w, h] = self.touch_size();
++                        let scale = HudBatch::new([w, h], self.client.settings.gui_scale_inputs())
++                            .scale;
++                        [self.client.cursor.0 * scale, self.client.cursor.1 * scale]
++                    });
++                self.mobile_editor_pointer(
++                    u64::MAX,
++                    loc,
++                    if pressed {
++                        TouchPhase::Started
++                    } else {
++                        TouchPhase::Ended
++                    },
++                );
++                true
++            }
++            _ => false,
++        }
++    }
++    fn mobile_editor_pointer(&mut self, id: u64, loc: [f32; 2], phase: TouchPhase) {
++        let [w, h] = self.touch_size();
++        // Match draw_hud_editor's framebuffer dimensions so Ui::mobile produces identical dp bounds.
++        let [bw, bh] = self.client.renderer.0.as_ref().map_or([w, h], |r| {
++            [r.config.width.max(1), r.config.height.max(1)]
++        });
++        let mut eb = HudBatch::new([bw, bh], self.client.settings.gui_scale_inputs());
++        let n = [
++            (loc[0] / w.max(1) as f32).clamp(0.0, 1.0),
++            (loc[1] / h.max(1) as f32).clamp(0.0, 1.0),
++        ];
++        sunrise_client::android_control_ui::touch_hud_editor(
++            &mut self.client.mobile.controls,
++            &mut eb,
++            &self.client.gui.atlas,
++            id,
++            n,
++            phase == TouchPhase::Started,
++            matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled),
++        );
++        self.client.settings.touch = self.client.mobile.controls.settings.clone();
++        self.mobile_click_feedback();
++    }
+     pub(in crate::game) fn mobile_touch(
+         &mut self,
+         t: &Touch,
+@@ -529,17 +905,27 @@ impl crate::game::ClientGame<'_> {
+             t.location.y as f32 / h.max(1) as f32,
+         ];
+         if self.client.mobile.controls.editor.is_some() {
+-            sunrise_client::android_control_ui::touch_hud_editor(
+-                &mut self.client.mobile.controls,
++            self.client.mobile.editor_mouse_down = false;
++            self.mobile_editor_pointer(
 +                t.id,
 +                [t.location.x as f32, t.location.y as f32],
-+                t.phase == TouchPhase::Started,
-+                matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled),
++                t.phase,
++            );
++            return;
++        }
++        if !self.client.mobile.ui.floating_menu
++            && self.client.mobile.ui.touch_mods_overlay(
+                 &mut b,
+                 &self.client.gui.atlas,
+                 t.id,
+-                n,
++                [t.location.x as f32, t.location.y as f32],
+                 t.phase == TouchPhase::Started,
+                 matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled),
+-            );
+-            self.client.settings.touch = self.client.mobile.controls.settings.clone();
+-            self.mobile_click_feedback();
 +            )
 +        {
 +            if t.phase == TouchPhase::Started {
 +                self.mobile_click_feedback();
 +            }
-+            return;
-+        }
+             return;
+         }
          if t.phase == TouchPhase::Started
-             && let Some(out) =
-                 self.client
-@@ -625,6 +872,59 @@ impl crate::game::ClientGame<'_> {
+@@ -625,6 +1011,59 @@ impl crate::game::ClientGame<'_> {
                  return;
              }
          }
@@ -1616,7 +1980,7 @@ index 9101805a..4ca7cd42 100644
          if self.client.mobile.controls.consume_ignored(
              t.id,
              matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled),
-@@ -654,7 +954,16 @@ impl crate::game::ClientGame<'_> {
+@@ -654,7 +1093,16 @@ impl crate::game::ClientGame<'_> {
              )
          {
              self.selected = slot;
@@ -1634,7 +1998,7 @@ index 9101805a..4ca7cd42 100644
              return;
          }
          if !self.client.captured && self.client.focused {
-@@ -682,7 +991,7 @@ impl crate::game::ClientGame<'_> {
+@@ -682,7 +1130,7 @@ impl crate::game::ClientGame<'_> {
              self.client.settings.invert_y,
              // Sunrise retired its mods' zoom (`native_zoom`): mods scale turning through
              // `CalculatePlayerTurn` now, which a touch's turn doesn't go through.
@@ -1643,7 +2007,7 @@ index 9101805a..4ca7cd42 100644
          );
          if self.client.mobile.ui.virtual_mouse {
              let speed = self
-@@ -691,13 +1000,12 @@ impl crate::game::ClientGame<'_> {
+@@ -691,13 +1139,12 @@ impl crate::game::ClientGame<'_> {
                  .controls
                  .settings
                  .virtual_mouse_sensitivity
@@ -1659,20 +2023,56 @@ index 9101805a..4ca7cd42 100644
              self.client.tutorial.mouse(turn[0] as f64, turn[1] as f64);
              self.turn_player(turn[0] as f64 / 0.15, turn[1] as f64 / 0.15);
          }
-@@ -794,6 +1102,12 @@ impl crate::game::ClientGame<'_> {
+@@ -772,28 +1219,33 @@ impl crate::game::ClientGame<'_> {
+         true
+     }
+     fn android_show_keyboard(&mut self) {
+-        if self
+-            .client
+-            .mobile
+-            .controls
+-            .editor
+-            .as_ref()
+-            .is_some_and(|e| e.editing_label)
+-        {
+-            let empty = String::new();
+-            mobile_platform::show(&empty);
+-        } else if let Some(ed) = &self.client.mobile.controls.editor {
+-            mobile_platform::show(if ed.editing_save_desc {
+-                &ed.save_desc_input
++        use sunrise_client::android_controls::PickerStep;
++        if let Some(ed) = &self.client.mobile.controls.editor {
++            if ed.picker_step != PickerStep::None || ed.key_picker {
++                mobile_platform::show_capture();
++            } else if ed.editing_label {
++                mobile_platform::show("");
+             } else {
+-                &ed.save_name_input
+-            });
++                mobile_platform::show(if ed.editing_save_desc {
++                    &ed.save_desc_input
++                } else {
++                    &ed.save_name_input
++                });
++            }
+         } else if let Some(dlg) = &self.client.mobile.ui.preset_dialog {
+             mobile_platform::show(if dlg.editing_desc {
+                 &dlg.desc_input
              } else {
                  &dlg.name_input
              });
 +        } else if let Some(txt) = self.client.mobile.ui.music.active_text() {
 +            mobile_platform::show(txt);
-+        } else if self.client.mobile.ui.mods.capturing_key.is_some() {
-+            mobile_platform::show("");
++        } else if self.client.mobile.ui.mods.capturing_key.is_some()
++            || self.client.mobile.ui.custom_input_picker != PickerStep::None
++        {
++            mobile_platform::show_capture();
 +        } else if self.client.mobile.ui.mods.search_focused {
 +            mobile_platform::show(&self.client.mobile.ui.mods.search);
          } else {
              self.touch_request_keyboard();
          }
-@@ -817,6 +1131,15 @@ impl crate::game::ClientGame<'_> {
+@@ -817,6 +1269,15 @@ impl crate::game::ClientGame<'_> {
      }
      fn android_poll_keyboard(&mut self) {
          self.android_custom_events();
@@ -1688,7 +2088,55 @@ index 9101805a..4ca7cd42 100644
          self.android_sync_pointer();
          if let Some(ed) = &mut self.client.mobile.controls.editor
              && std::mem::take(&mut ed.keyboard_request)
-@@ -860,6 +1183,78 @@ impl crate::game::ClientGame<'_> {
+@@ -824,6 +1285,16 @@ impl crate::game::ClientGame<'_> {
+             self.android_show_keyboard();
+         }
+         for out in mobile_platform::poll() {
++            if let Some(ed) = &mut self.client.mobile.controls.editor
++                && matches!(out, Output::Close)
++                && (ed.picker_step != sunrise_client::android_controls::PickerStep::None
++                    || ed.key_picker)
++            {
++                ed.picker_step = sunrise_client::android_controls::PickerStep::None;
++                ed.key_picker = false;
++                mobile_platform::hide();
++                continue;
++            }
+             let captured = if self.client.mobile.controls.editor.is_some() {
+                 match &out {
+                     Output::Text(t) => self.client.mobile.controls.capture_custom_text(t),
+@@ -844,13 +1315,29 @@ impl crate::game::ClientGame<'_> {
+                 false
+             };
+             if captured {
++                self.client.settings.touch = self.client.mobile.controls.settings.clone();
++                mobile_platform::hide();
++                continue;
++            }
++            if self.client.mobile.ui.custom_input_picker
++                != sunrise_client::android_controls::PickerStep::None
++                && matches!(out, Output::Close)
++            {
++                self.client.mobile.ui.custom_input_picker =
++                    sunrise_client::android_controls::PickerStep::None;
+                 mobile_platform::hide();
+                 continue;
+             }
+             let token = match &out {
+                 Output::Text(t) => self.client.mobile.ui.capture_custom_input_text(t),
+                 Output::Key(k) => self.client.mobile.ui.capture_custom_input_key(*k),
+-                _ => None,
++                Output::Backspace => self
++                    .client
++                    .mobile
++                    .ui
++                    .capture_custom_input_key(KeyCode::Backspace),
++                Output::Enter => self.client.mobile.ui.capture_custom_input_key(KeyCode::Enter),
++                Output::Close => None,
+             };
+             if let Some(token) = token {
+                 self.android_custom_token_tap(&token);
+@@ -860,6 +1347,82 @@ impl crate::game::ClientGame<'_> {
              if self.android_preset_typing(&out) {
                  continue;
              }
@@ -1730,7 +2178,11 @@ index 9101805a..4ca7cd42 100644
 +                    Output::Text(t) => self.client.mobile.ui.mods.handle_key(t, true, false),
 +                    Output::Key(k) => sunrise_client::volt_mods::key_code_label(*k)
 +                        .is_some_and(|l| self.client.mobile.ui.mods.handle_key(l, true, false)),
-+                    Output::Close | Output::Backspace | Output::Enter => {
++                    Output::Backspace => {
++                        self.client.mobile.ui.mods.handle_key("BACKSPACE", true, false)
++                    }
++                    Output::Enter => self.client.mobile.ui.mods.handle_key("ENTER", true, false),
++                    Output::Close => {
 +                        self.client.mobile.ui.mods.capturing_key = None;
 +                        true
 +                    }
@@ -1767,7 +2219,7 @@ index 9101805a..4ca7cd42 100644
              self.mobile_osk_output(out);
          }
      }
-@@ -982,6 +1377,23 @@ impl crate::game::ClientGame<'_> {
+@@ -982,6 +1545,23 @@ impl crate::game::ClientGame<'_> {
      pub(super) fn android_dispatch_custom_token(&mut self, name: &str, down: bool) {
          self.client.last_input = Instant::now();
          self.client.pad.in_use = true;
@@ -1791,7 +2243,7 @@ index 9101805a..4ca7cd42 100644
          if down && !self.pad_in_menu() && !self.client.captured && self.client.focused {
              self.capture(true);
          }
-@@ -1074,6 +1486,18 @@ impl crate::game::ClientGame<'_> {
+@@ -1074,6 +1654,18 @@ impl crate::game::ClientGame<'_> {
              }
              return;
          }
@@ -1810,7 +2262,7 @@ index 9101805a..4ca7cd42 100644
          if name == "mouse.scroll.up" || name == "mouse.scroll.down" {
              if down {
                  // The wheel's direction, as MouseHandler.onScroll gives it: only its sign counts
-@@ -1122,18 +1546,22 @@ impl crate::game::ClientGame<'_> {
+@@ -1122,18 +1714,22 @@ impl crate::game::ClientGame<'_> {
          if name == "mouse.virtual.toggle" {
              if down {
                  if !self.client.mobile.controls.settings.virtual_mouse_enabled {
@@ -1840,7 +2292,7 @@ index 9101805a..4ca7cd42 100644
                  }
                  self.android_sync_pointer();
                  self.android_touch_haptic(14);
-@@ -1143,6 +1571,21 @@ impl crate::game::ClientGame<'_> {
+@@ -1143,6 +1739,21 @@ impl crate::game::ClientGame<'_> {
          let Some(key) = sunrise_client::keybinds::key_code(name) else {
              return;
          };
@@ -1862,7 +2314,7 @@ index 9101805a..4ca7cd42 100644
          if down {
              self.client.mobile.custom_keys.insert(key);
              self.client.physical_keys.insert(key);
-@@ -1367,6 +1810,13 @@ impl crate::game::ClientGame<'_> {
+@@ -1367,6 +1978,13 @@ impl crate::game::ClientGame<'_> {
      }
  
      fn android_custom_mouse(&mut self, button: MouseButton, down: bool) -> Result<()> {
@@ -1876,7 +2328,7 @@ index 9101805a..4ca7cd42 100644
          // A press an inventory held (below) lets go wherever its release comes: the inventory
          // may have closed under the held button, and in play the button stayed held for good.
          if !down {
-@@ -1596,12 +2046,16 @@ impl crate::game::ClientGame<'_> {
+@@ -1596,12 +2214,16 @@ impl crate::game::ClientGame<'_> {
          {
              use sunrise_client::android_control_ui::InGameMenuAction;
              self.client.mobile.controls.clear();
@@ -1896,7 +2348,7 @@ index 9101805a..4ca7cd42 100644
              if t.phase == TouchPhase::Started && did {
                  self.client.audio.0.play_button_click();
                  self.android_touch_haptic(12);
-@@ -1624,6 +2078,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1624,6 +2246,7 @@ impl crate::game::ClientGame<'_> {
                      self.client.mobile.ui.goy_mode =
                          style == sunrise_client::android_controls::ControlStyle::GoyControl;
                      self.client.mobile.ui.refresh_presets_cache(style);
@@ -1904,7 +2356,7 @@ index 9101805a..4ca7cd42 100644
                      self.android_sync_pointer();
                  }
                  InGameMenuAction::SelectPreset(preset_id) => {
-@@ -1633,6 +2088,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1633,6 +2256,7 @@ impl crate::game::ClientGame<'_> {
                          cur_style,
                          &preset_id,
                      );
@@ -1912,7 +2364,7 @@ index 9101805a..4ca7cd42 100644
                      self.client.mobile.ui.refresh_presets_cache(cur_style);
                  }
                  InGameMenuAction::DeletePreset(preset_id) => {
-@@ -1644,6 +2100,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1644,6 +2268,7 @@ impl crate::game::ClientGame<'_> {
                      ) {
                          log::warn!("Sunrise: control preset {preset_id} was not deleted: {e}");
                      }
@@ -1920,7 +2372,7 @@ index 9101805a..4ca7cd42 100644
                      self.client.mobile.ui.refresh_presets_cache(cur_style);
                  }
                  InGameMenuAction::CopyPreset {
-@@ -1664,6 +2121,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1664,6 +2289,7 @@ impl crate::game::ClientGame<'_> {
                              cur_style,
                              &meta.id,
                          );
@@ -1928,7 +2380,7 @@ index 9101805a..4ca7cd42 100644
                          self.client.mobile.ui.refresh_presets_cache(cur_style);
                      }
                  }
-@@ -1680,11 +2138,13 @@ impl crate::game::ClientGame<'_> {
+@@ -1680,11 +2306,13 @@ impl crate::game::ClientGame<'_> {
                          &name,
                          &description,
                      );
@@ -1942,7 +2394,7 @@ index 9101805a..4ca7cd42 100644
                  }
                  InGameMenuAction::LoadSavedProfile(idx) => {
                      let saved = sunrise_client::android_controls::Settings::list_profiles(
-@@ -1696,6 +2156,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1696,6 +2324,7 @@ impl crate::game::ClientGame<'_> {
                                  std::path::Path::new("."),
                                  name,
                              );
@@ -1950,7 +2402,7 @@ index 9101805a..4ca7cd42 100644
                      }
                  }
                  InGameMenuAction::PresetVisibilityAll => {
-@@ -1705,6 +2166,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1705,6 +2334,7 @@ impl crate::game::ClientGame<'_> {
                          .settings
                          .apply_visibility_preset_all();
                      let _ = self.client.mobile.controls.settings.save();
@@ -1958,7 +2410,7 @@ index 9101805a..4ca7cd42 100644
                  }
                  InGameMenuAction::CycleMovementMode => {
                      use sunrise_client::android_controls::Mode;
-@@ -1831,7 +2293,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1831,7 +2461,7 @@ impl crate::game::ClientGame<'_> {
                          .mobile
                          .controls
                          .settings
@@ -1967,7 +2419,7 @@ index 9101805a..4ca7cd42 100644
                      let _ = self.client.mobile.controls.settings.save();
                  }
                  InGameMenuAction::StepVirtualMouseSpeed(dir) => {
-@@ -1846,7 +2308,7 @@ impl crate::game::ClientGame<'_> {
+@@ -1846,7 +2476,7 @@ impl crate::game::ClientGame<'_> {
                          .settings
                          .virtual_mouse_sensitivity
                          + dir as f32 * 0.25)
@@ -1976,7 +2428,7 @@ index 9101805a..4ca7cd42 100644
                      let _ = self.client.mobile.controls.settings.save();
                  }
                  InGameMenuAction::SetVirtualMousePointerSize(scale) => {
-@@ -1858,23 +2320,23 @@ impl crate::game::ClientGame<'_> {
+@@ -1858,23 +2488,23 @@ impl crate::game::ClientGame<'_> {
                      let _ = self.client.mobile.controls.settings.save();
                  }
                  InGameMenuAction::SetGyroSensitivity(val) => {
@@ -2004,7 +2456,7 @@ index 9101805a..4ca7cd42 100644
                      let _ = self.client.mobile.controls.settings.save();
                  }
                  InGameMenuAction::SetButtonScale(val) => {
-@@ -1901,21 +2363,22 @@ impl crate::game::ClientGame<'_> {
+@@ -1901,21 +2531,22 @@ impl crate::game::ClientGame<'_> {
                  InGameMenuAction::OpenKeyboard => {
                      self.android_show_keyboard();
                  }
@@ -2038,7 +2490,7 @@ index 9101805a..4ca7cd42 100644
                  InGameMenuAction::OpenLogs => {
                      // Logs are private to the app; the SAF provider shares the Reports
                      // folder the diagnostics exporter writes into.
-@@ -1988,6 +2451,109 @@ impl crate::game::ClientGame<'_> {
+@@ -1988,6 +2619,109 @@ impl crate::game::ClientGame<'_> {
                      self.client.settings.save(&Self::options_path());
                      self.client.mobile.ui.pause_in_background = next;
                  }
@@ -2148,7 +2600,7 @@ index 9101805a..4ca7cd42 100644
                  InGameMenuAction::SendCustomInput(token) => {
                      self.android_sync_pointer();
                      self.android_custom_token_tap(&token);
-@@ -2152,6 +2718,10 @@ impl crate::game::ClientGame<'_> {
+@@ -2152,6 +2886,10 @@ impl crate::game::ClientGame<'_> {
          self.debug_key(key, KeyAction::Release);
      }
      pub(super) fn android_release_touch_keys(&mut self, cancelled: bool) {
@@ -2159,7 +2611,7 @@ index 9101805a..4ca7cd42 100644
          self.client.mobile.ui.clear_modifiers();
          if cancelled && matches!(self.client.screen, Screen::Inventory | Screen::Creative) {
              self.client.inv_clicks = Default::default();
-@@ -2192,7 +2762,10 @@ impl crate::game::ClientGame<'_> {
+@@ -2192,7 +2930,10 @@ impl crate::game::ClientGame<'_> {
          }
      }
      fn android_menu_touch_release(&mut self, phase: TouchPhase) {
@@ -2171,7 +2623,7 @@ index 9101805a..4ca7cd42 100644
              self.client.chat_ui.options.release_touch_focus();
              self.client.cursor = (-1., -1.);
          }
-@@ -2586,6 +3159,365 @@ impl crate::game::ClientGame<'_> {
+@@ -2586,6 +3327,365 @@ impl crate::game::ClientGame<'_> {
              _ => false,
          })
      }
@@ -6090,7 +6542,7 @@ index a882536d..59ed997a 100644
              None,
          ),
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
-index 530d3d0b..146f7441 100644
+index 530d3d0b..4323d513 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
 @@ -140,7 +140,7 @@ pub(super) fn save_custom_buttons(buttons: Vec<sunrise_client::settings::CustomB
@@ -6102,7 +6554,18 @@ index 530d3d0b..146f7441 100644
      /// The finger on a slot and the stack it picked (slots.rs).
      slots: slots::SlotTouch,
      /// A touch was seen (`has_touch`). The controls show while the input mode is the touch
-@@ -960,7 +960,7 @@ impl crate::game::ClientGame<'_> {
+@@ -800,6 +800,10 @@ impl crate::game::ClientGame<'_> {
+         id: WindowId,
+         event: &WindowEvent,
+     ) -> bool {
++        #[cfg(target_os = "android")]
++        if self.mobile_controls_enabled() && self.mobile_editor_mouse(event) {
++            return true;
++        }
+         let WindowEvent::Touch(t) = event else {
+             return false;
+         };
+@@ -960,7 +964,7 @@ impl crate::game::ClientGame<'_> {
              } else if self.on_options_button(p) {
                  self.client.touch.pointer.prefer_scroll();
              } else if self.on_options_slider(p) {
@@ -7079,8 +7542,21 @@ index c6d8d269..243f8838 100644
              let toggled = self.latched_custom.contains(&button.key);
              let pressed = held || toggled;
              let base_opacity = if self.editor.is_some() {
+diff --git a/crates/sunrise-client-render/src/android_controls/editor.rs b/crates/sunrise-client-render/src/android_controls/editor.rs
+index 28b5c4a4..b1662294 100644
+--- a/crates/sunrise-client-render/src/android_controls/editor.rs
++++ b/crates/sunrise-client-render/src/android_controls/editor.rs
+@@ -636,7 +636,7 @@ impl TouchControls {
+             return true;
+         }
+         if e.palette && started && layout::contains([0.22, 0.84, 0.56, 0.07], p) {
+-            if self.settings.custom_buttons.len() < 32 {
++            if self.settings.custom_buttons.len() < 256 {
+                 let index = self.settings.custom_buttons.len();
+                 self.settings
+                     .custom_buttons
 diff --git a/crates/sunrise-client-render/src/android_controls/layout.rs b/crates/sunrise-client-render/src/android_controls/layout.rs
-index 6e298e34..3f4f1bfd 100644
+index 6e298e34..4ac30ab6 100644
 --- a/crates/sunrise-client-render/src/android_controls/layout.rs
 +++ b/crates/sunrise-client-render/src/android_controls/layout.rs
 @@ -767,12 +767,26 @@ impl Settings {
@@ -7145,6 +7621,15 @@ index 6e298e34..3f4f1bfd 100644
              } else {
                  1.0
              };
+@@ -918,7 +932,7 @@ impl Settings {
+         } else {
+             32.0
+         };
+-        self.custom_buttons.truncate(32);
++        self.custom_buttons.truncate(256);
+         for button in &mut self.custom_buttons {
+             if button.key.is_empty() {
+                 button.key = "key.keyboard.unknown".into();
 @@ -932,6 +946,7 @@ impl Settings {
                  // Enforce strict single-binding exclusivity in MCPE mode (Keyboard OR Mouse)
                  button.second_key.clear();
@@ -10126,7 +10611,7 @@ index 73320fb2..213adfad 100644
      }
      let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
 diff --git a/crates/sunrise-client/src/android_control_ui.rs b/crates/sunrise-client/src/android_control_ui.rs
-index 2d7d8d71..0a9d9c32 100644
+index 2d7d8d71..31f47694 100644
 --- a/crates/sunrise-client/src/android_control_ui.rs
 +++ b/crates/sunrise-client/src/android_control_ui.rs
 @@ -101,6 +101,39 @@ pub struct TouchUi {
@@ -11535,7 +12020,8 @@ index 2d7d8d71..0a9d9c32 100644
 -                    text_c,
 -                    "Real-Time 3D Resolution Scale (Zero-Lag)",
 -                );
--                let res_pct = settings.resolution_scale_percent.clamp(25, 100);
++                let rec = RecLayout::compute(cx, body_y, cw);
+                 let res_pct = settings.resolution_scale_percent.clamp(25, 100);
 -                let res_txt = format!("{res_pct}%");
 -                let res_pill_w = 52.0;
 -                ui.rounded(
@@ -11595,7 +12081,20 @@ index 2d7d8d71..0a9d9c32 100644
 -                        if on { accent_fg } else { text_c },
 -                        &format!("{pct}%"),
 -                    );
--                }
++                let sens_pct = (settings.sensitivity * 100.0).round() as i32;
++                let vm_pct = (settings.virtual_mouse_sensitivity * 100.0).round() as i32;
++
++                // ---- Left Column: Hero Card ----
++                let h = rec.hero;
++                draw_studio_card(&mut ui, h);
++                let logo_s = (h[2] * 0.305).clamp(78.0, 110.0);
++                let logo_x = h[0] + h[2] - logo_s - 18.0;
++                let logo_y = h[1] + 10.0;
++                let gcx = logo_x + logo_s * 0.5;
++                let gcy = logo_y + logo_s * 0.52;
++                for (rad, a) in [(logo_s * 0.62, 7u8), (logo_s * 0.46, 11), (logo_s * 0.31, 15)] {
++                    ui.rounded(gcx - rad, gcy - rad, rad * 2.0, rad * 2.0, rad, rgba(215, 220, 230, a));
+                 }
 -
 -                ui.text(
 -                    Face::SemiBold,
@@ -11640,7 +12139,17 @@ index 2d7d8d71..0a9d9c32 100644
 -                    [cx + cw - pill_w - 12.0, sens_y + 6.0, pill_w, 18.0],
 -                    accent_hi,
 -                    &pct_txt,
--                );
++                ui.image_tinted(
++                    "volt-mark",
++                    VOLT_MARK_SIZE,
++                    VOLT_MARK_SIZE,
++                    VOLT_MARK_RGBA,
++                    logo_x,
++                    logo_y,
++                    logo_s,
++                    logo_s,
++                    u32::MAX,
+                 );
 -                let sl_x = cx + 14.0;
 -                let sl_w = (cw - 28.0).max(40.0);
 -                let sl_y = sens_y + 33.0;
@@ -11661,7 +12170,10 @@ index 2d7d8d71..0a9d9c32 100644
 -                );
 -
 -                draw_toggle_row(
--                    &mut ui,
++                let copy_x = h[0] + 16.0;
++                let copy_w = (logo_x - copy_x - 8.0).max(80.0);
++                draw_tracked_text(
+                     &mut ui,
 -                    body_y + 230.,
 -                    "Keyboard Button",
 -                    "Show Keys beside Back; fields still open the keyboard automatically",
@@ -11687,44 +12199,6 @@ index 2d7d8d71..0a9d9c32 100644
 -                    18.0,
 -                    6.0,
 -                    card_sel,
-+                let rec = RecLayout::compute(cx, body_y, cw);
-+                let res_pct = settings.resolution_scale_percent.clamp(25, 100);
-+                let sens_pct = (settings.sensitivity * 100.0).round() as i32;
-+                let vm_pct = (settings.virtual_mouse_sensitivity * 100.0).round() as i32;
-+
-+                // ---- Left Column: Hero Card ----
-+                let h = rec.hero;
-+                draw_studio_card(&mut ui, h);
-+                let logo_s = (h[2] * 0.305).clamp(78.0, 110.0);
-+                let logo_x = h[0] + h[2] - logo_s - 18.0;
-+                let logo_y = h[1] + 10.0;
-+                let gcx = logo_x + logo_s * 0.5;
-+                let gcy = logo_y + logo_s * 0.52;
-+                for (rad, a) in [(logo_s * 0.62, 7u8), (logo_s * 0.46, 11), (logo_s * 0.31, 15)] {
-+                    ui.rounded(gcx - rad, gcy - rad, rad * 2.0, rad * 2.0, rad, rgba(215, 220, 230, a));
-+                }
-+                ui.image_tinted(
-+                    "volt-mark",
-+                    VOLT_MARK_SIZE,
-+                    VOLT_MARK_SIZE,
-+                    VOLT_MARK_RGBA,
-+                    logo_x,
-+                    logo_y,
-+                    logo_s,
-+                    logo_s,
-+                    u32::MAX,
-                 );
--                ui.border(
--                    cx + cw - pill_w - 12.0,
--                    spd_y + 6.0,
--                    pill_w,
--                    18.0,
--                    6.0,
--                    accent,
-+                let copy_x = h[0] + 16.0;
-+                let copy_w = (logo_x - copy_x - 8.0).max(80.0);
-+                draw_tracked_text(
-+                    &mut ui,
 +                    Face::Medium,
 +                    6.6,
 +                    copy_x,
@@ -11733,18 +12207,31 @@ index 2d7d8d71..0a9d9c32 100644
 +                    rgba(148, 152, 160, 255),
 +                    "OPTIMAL PERFORMANCE",
                  );
--                ui.centered_fit(
--                    Face::SemiBold,
--                    9.4,
--                    [cx + cw - pill_w - 12.0, spd_y + 6.0, pill_w, 18.0],
--                    accent_hi,
--                    &spd_pct,
+-                ui.border(
+-                    cx + cw - pill_w - 12.0,
+-                    spd_y + 6.0,
+-                    pill_w,
+-                    18.0,
+-                    6.0,
+-                    accent,
 +                let head = ui.fit_text(Face::SemiBold, 14.8, "Peak Control. Zero Lag.", copy_w);
 +                ui.text(Face::SemiBold, 14.8, copy_x, h[1] + 34.0, text_c, &head);
 +                let sub1 = ui.fit_text(
 +                    Face::Regular,
 +                    8.0,
 +                    "Volt+ fine-tunes your controls for maximum",
++                    copy_w,
+                 );
+-                ui.centered_fit(
+-                    Face::SemiBold,
+-                    9.4,
+-                    [cx + cw - pill_w - 12.0, spd_y + 6.0, pill_w, 18.0],
+-                    accent_hi,
+-                    &spd_pct,
++                let sub2 = ui.fit_text(
++                    Face::Regular,
++                    8.0,
++                    "precision, speed, and consistency.",
 +                    copy_w,
                  );
 -                let spd_sl_y = spd_y + 33.0;
@@ -11759,13 +12246,6 @@ index 2d7d8d71..0a9d9c32 100644
 -                    14.0,
 -                    7.0,
 -                    accent_hi,
-+                let sub2 = ui.fit_text(
-+                    Face::Regular,
-+                    8.0,
-+                    "precision, speed, and consistency.",
-+                    copy_w,
-                 );
--                ui.border(spd_thumb_x - 7.0, spd_sl_y - 4.0, 14.0, 14.0, 7.0, text_c);
 +                ui.text(Face::Regular, 8.0, copy_x, h[1] + 58.0, muted_c, &sub1);
 +                ui.text(Face::Regular, 8.0, copy_x, h[1] + 70.0, muted_c, &sub2);
 +
@@ -11803,28 +12283,7 @@ index 2d7d8d71..0a9d9c32 100644
 +                        val,
 +                    );
 +                }
- 
--                let act_y = body_y + 342.0;
--                let half_w = (cw - 10.0) * 0.5;
--                let sys_sub = format!("Active: {}", settings.control_style.label());
--                for (i, (ic, title, sub)) in [
--                    (Icon::Gamepad, "Switch Control System", sys_sub.as_str()),
--                    (
--                        Icon::MicrosoftGrid,
--                        "Customize Controls",
--                        "Open layout & property studio",
--                    ),
--                ]
--                .into_iter()
--                .enumerate()
--                {
--                    let rx = cx + i as f32 * (half_w + 10.0);
--                    ui.rounded(rx, act_y, half_w, 44.0, 11.0, card_bg);
--                    ui.border(rx, act_y, half_w, 44.0, 11.0, border_c);
--                    ui.rounded(rx + 10.0, act_y + 9.0, 26.0, 26.0, 8.0, card_sel);
--                    ui.icon(ic, rx + 15.0, act_y + 14.0, 16.0, accent_hi);
--                    ui.text(Face::SemiBold, 10.4, rx + 42.0, act_y + 6.0, text_c, title);
--                    ui.text(Face::Regular, 8.6, rx + 42.0, act_y + 23.0, muted_c, sub);
++
 +                // ---- Left Column: Engine Optimized Card ----
 +                let ec = rec.engine;
 +                draw_studio_card(&mut ui, ec);
@@ -11839,7 +12298,8 @@ index 2d7d8d71..0a9d9c32 100644
 +                    6.5,
 +                    "All recommended settings are applied for the best in-game experience.",
 +                    ec_tw,
-+                );
+                 );
+-                ui.border(spd_thumb_x - 7.0, spd_sl_y - 4.0, 14.0, 14.0, 7.0, text_c);
 +                ui.text(Face::Regular, 6.5, ec[0] + 36.0, ec[1] + 23.0, muted_c, &ec_sub);
 +                ui.rounded(pill_r[0], pill_r[1], pill_r[2], pill_r[3], 4.0, rgba(18, 20, 25, 255));
 +                ui.border(pill_r[0], pill_r[1], pill_r[2], pill_r[3], 4.0, rgba(160, 164, 174, 255));
@@ -11868,7 +12328,28 @@ index 2d7d8d71..0a9d9c32 100644
 +                    ui.border(br[0], br[1], br[2], br[3], 3.0, rgba(54, 58, 66, 255));
 +                    ui.centered_fit(Face::SemiBold, 7.2, br, text_c, label);
 +                };
-+
+ 
+-                let act_y = body_y + 342.0;
+-                let half_w = (cw - 10.0) * 0.5;
+-                let sys_sub = format!("Active: {}", settings.control_style.label());
+-                for (i, (ic, title, sub)) in [
+-                    (Icon::Gamepad, "Switch Control System", sys_sub.as_str()),
+-                    (
+-                        Icon::MicrosoftGrid,
+-                        "Customize Controls",
+-                        "Open layout & property studio",
+-                    ),
+-                ]
+-                .into_iter()
+-                .enumerate()
+-                {
+-                    let rx = cx + i as f32 * (half_w + 10.0);
+-                    ui.rounded(rx, act_y, half_w, 44.0, 11.0, card_bg);
+-                    ui.border(rx, act_y, half_w, 44.0, 11.0, border_c);
+-                    ui.rounded(rx + 10.0, act_y + 9.0, 26.0, 26.0, 8.0, card_sel);
+-                    ui.icon(ic, rx + 15.0, act_y + 14.0, 16.0, accent_hi);
+-                    ui.text(Face::SemiBold, 10.4, rx + 42.0, act_y + 6.0, text_c, title);
+-                    ui.text(Face::Regular, 8.6, rx + 42.0, act_y + 23.0, muted_c, sub);
 +                // ---- Right Column 1: Real-Time 3D Resolution Scale ----
 +                let rc = rec.res;
 +                draw_studio_card(&mut ui, rc);
@@ -11954,7 +12435,7 @@ index 2d7d8d71..0a9d9c32 100644
 +                    6.5,
 +                    "Show keys beside back; fields open automatically",
 +                    (kb[2] - 86.0).max(40.0),
-                 );
++                );
 +                ui.text(Face::Regular, 6.5, kb[0] + 34.0, kb[1] + 20.5, muted_c, &kb_sub);
 +                draw_studio_switch(&mut ui, kb[0] + kb[2] - 42.0, kb[1] + (kb[3] - 15.0) * 0.5, settings.keyboard_button);
 +
@@ -11976,7 +12457,7 @@ index 2d7d8d71..0a9d9c32 100644
 +                    6.7,
 +                    "Advanced layout and button customization",
 +                    (cc[2] - 64.0).max(40.0),
-+                );
+                 );
 +                ui.text(Face::Regular, 6.7, cc[0] + 36.0, cc[1] + 23.0, muted_c, &cc_sub);
 +                ui.icon(Icon::ChevronRight, cc[0] + cc[2] - 22.0, cc[1] + (cc[3] - 11.0) * 0.5, 11.0, muted_c);
              }
@@ -12302,7 +12783,29 @@ index 2d7d8d71..0a9d9c32 100644
                  if dlg.is_copy {
                      "Create Independent Preset Copy"
                  } else {
-@@ -4872,7 +5579,7 @@ pub fn draw_hud_editor(
+@@ -4341,6 +5048,21 @@ fn push_undo_snapshot(
+     ed.redo_stack.clear();
+ }
+ 
++fn editor_pod_layout(w: f32, expanded: bool) -> (f32, f32, [f32; 7]) {
++    let base = [38.0, 38.0, 54.0, 64.0, 68.0, 58.0, 64.0];
++    if !expanded {
++        return (52.0, 4.0, base);
++    }
++    let max_w = (w - 16.0).max(240.0);
++    if max_w >= 464.0 {
++        return (464.0, 4.0, base);
++    }
++    let gap = 2.0_f32;
++    let avail = (max_w - 50.0 - 4.0 - gap * 6.0).max(70.0);
++    let scale = avail / 384.0;
++    (max_w, gap, base.map(|v| (v * scale).max(10.0)))
++}
++
+ fn clamp_editor_custom_selection(
+     ed: &mut crate::android_controls::Editor,
+     settings: &crate::android_controls::Settings,
+@@ -4872,7 +5594,7 @@ pub fn draw_hud_editor(
              );
              let fg_col = crate::android_control_theme::color::with_alpha(
                  text_c,
@@ -12311,18 +12814,18 @@ index 2d7d8d71..0a9d9c32 100644
              );
              draw_button_icon_and_label(&mut ui, [rx, ry, rw, rh], p.icon_id, &label, fg_col);
          } else {
-@@ -4930,8 +5637,8 @@ pub fn draw_hud_editor(
+@@ -4930,8 +5652,8 @@ pub fn draw_hud_editor(
          );
      }
  
 -    // 6. Larger Material You 3 Moveable Floating Menu Pod (`356x48dp`)
 -    let pod_w = if ed.pod_expanded { 356.0 } else { 52.0 };
-+    // 6. Larger Material You 3 Moveable Floating Menu Pod (`464x48dp`)
-+    let pod_w = if ed.pod_expanded { 464.0 } else { 52.0 };
++    // 6. Larger Material You 3 Moveable Floating Menu Pod (`464x48dp`, scaled on narrow viewports)
++    let (pod_w, pod_gap, pod_widths) = editor_pod_layout(w, ed.pod_expanded);
      let pod_h = 48.0;
      let pod_x = (tc.settings.floating_menu_pos[0] * w).clamp(8.0, (w - pod_w - 8.0).max(8.0));
      let pod_y = (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - pod_h - 6.0).max(6.0));
-@@ -4969,12 +5676,41 @@ pub fn draw_hud_editor(
+@@ -4969,15 +5691,45 @@ pub fn draw_hud_editor(
      );
  
      if ed.pod_expanded {
@@ -12369,17 +12872,53 @@ index 2d7d8d71..0a9d9c32 100644
 +            (Some(Icon::Check), "Save", 64.0, true, true),
          ];
          let mut ix = pod_x + 50.0;
-         for (ic, lbl, iw, enabled, hi) in items {
-@@ -6908,7 +7644,7 @@ pub fn touch_hud_editor(
+-        for (ic, lbl, iw, enabled, hi) in items {
++        for (idx, (ic, lbl, base_iw, enabled, hi)) in items.into_iter().enumerate() {
++            let iw = pod_widths[idx];
+             let r = [ix, pod_y + 5.0, iw, 38.0];
+             let bg = if lbl == "Save" {
+                 accent
+@@ -5010,13 +5762,28 @@ pub fn draw_hud_editor(
+             };
+             if let Some(icon) = ic {
+                 if lbl.is_empty() {
+-                    ui.icon(icon, r[0] + (iw - 18.0) * 0.5, r[1] + 10.0, 18.0, fg);
++                    let isz = if iw < 30.0 { 15.0 } else { 18.0 };
++                    ui.icon(
++                        icon,
++                        r[0] + (iw - isz) * 0.5,
++                        r[1] + (38.0 - isz) * 0.5,
++                        isz,
++                        fg,
++                    );
++                } else if iw < base_iw * 0.88 {
++                    ui.centered_fit(
++                        Face::SemiBold,
++                        10.0,
++                        [r[0] + 2.0, r[1], iw - 4.0, 38.0],
++                        fg,
++                        lbl,
++                    );
+                 } else {
+                     ui.icon(icon, r[0] + 10.0, r[1] + 11.0, 16.0, fg);
+                     ui.text(Face::SemiBold, 11.5, r[0] + 29.0, r[1] + 10.0, fg, lbl);
+                 }
+             }
+-            ix += iw + 4.0;
++            ix += iw + pod_gap;
+         }
+     }
+ 
+@@ -6908,7 +7675,7 @@ pub fn touch_hud_editor(
              {
                  match kind {
                      EditorDragKind::FloatingPod { offset, mut moved } => {
 -                        let pod_w = if ed.pod_expanded { 356.0 } else { 52.0 };
-+                        let pod_w = if ed.pod_expanded { 464.0 } else { 52.0 };
++                        let (pod_w, _, _) = editor_pod_layout(w, ed.pod_expanded);
                          let cur_x = (tc.settings.floating_menu_pos[0] * w)
                              .clamp(8.0, (w - pod_w - 8.0).max(8.0));
                          let cur_y =
-@@ -7651,7 +8387,22 @@ pub fn touch_hud_editor(
+@@ -7651,7 +8418,22 @@ pub fn touch_hud_editor(
                  |tc: &mut crate::android_controls::TouchControls,
                   ed: &crate::android_controls::Editor,
                   f: &dyn Fn(&mut crate::android_controls::Placement)| {
@@ -12403,27 +12942,62 @@ index 2d7d8d71..0a9d9c32 100644
                          if let Some(btn) = tc.settings.custom_buttons.get_mut(idx) {
                              for m in 0..3 {
                                  f(&mut btn.layouts[m]);
-@@ -8099,8 +8850,8 @@ pub fn touch_hud_editor(
+@@ -7898,18 +8680,24 @@ pub fn touch_hud_editor(
+                             let ex = wx + 12.0 + slot as f32 * (ew + 4.0);
+                             if inside([ex, body_y, ew, 42.0]) {
+                                 if ed.selected_custom.is_none() {
+-                                    push_undo_snapshot(&mut ed, &tc.settings);
+-                                    let idx = tc.settings.custom_buttons.len();
+-                                    let is_goy =
+-                                        tc.settings.control_style == ControlStyle::GoyControl;
+-                                    let mut nb = CustomButton::new("key.mouse.left".into(), idx);
+-                                    nb.custom_label = format!("BTN {}", idx + 1);
+-                                    for m in 0..3 {
+-                                        nb.layouts[m].use_goy_style = is_goy;
++                                    if tc.settings.custom_buttons.len() < 256 {
++                                        push_undo_snapshot(&mut ed, &tc.settings);
++                                        let idx = tc.settings.custom_buttons.len();
++                                        let is_goy =
++                                            tc.settings.control_style == ControlStyle::GoyControl;
++                                        let mut nb =
++                                            CustomButton::new("key.mouse.left".into(), idx);
++                                        nb.custom_label = format!("BTN {}", idx + 1);
++                                        for m in 0..3 {
++                                            nb.layouts[m].use_goy_style = is_goy;
++                                        }
++                                        tc.settings.custom_buttons.push(nb);
++                                        ed.selected_custom = Some(idx);
++                                        ed.selected = None;
++                                    } else {
++                                        ed.status_msg =
++                                            Some("Button limit reached (256 max).".into());
+                                     }
+-                                    tc.settings.custom_buttons.push(nb);
+-                                    ed.selected_custom = Some(idx);
+-                                    ed.selected = None;
+                                 }
+                                 if ed.selected_custom.is_some() {
+                                     ed.picker_step = PickerStep::AskInputType {
+@@ -8099,8 +8887,8 @@ pub fn touch_hud_editor(
              return false;
          }
  
 -        // 5. Check Larger Material You 3 Moveable Floating Menu Pod (356x48dp)
 -        let pod_w = if ed.pod_expanded { 356.0 } else { 52.0 };
 +        // 5. Check Larger Material You 3 Moveable Floating Menu Pod (464x48dp)
-+        let pod_w = if ed.pod_expanded { 464.0 } else { 52.0 };
++        let (pod_w, pod_gap, widths) = editor_pod_layout(w, ed.pod_expanded);
          let pod_h = 48.0;
          let pod_x = (tc.settings.floating_menu_pos[0] * w).clamp(8.0, (w - pod_w - 8.0).max(8.0));
          let pod_y = (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - pod_h - 6.0).max(6.0));
-@@ -8116,7 +8867,7 @@ pub fn touch_hud_editor(
+@@ -8116,7 +8904,6 @@ pub fn touch_hud_editor(
              return false;
          }
          if ed.pod_expanded && inside([pod_x, pod_y, pod_w, pod_h]) {
 -            let widths = [42.0, 42.0, 72.0, 64.0, 68.0];
-+            let widths = [38.0, 38.0, 54.0, 64.0, 68.0, 58.0, 64.0];
              let mut ix = pod_x + 50.0;
              for (btn_i, iw) in widths.into_iter().enumerate() {
                  if inside([ix, pod_y + 5.0, iw, 38.0]) {
-@@ -8142,11 +8893,95 @@ pub fn touch_hud_editor(
+@@ -8142,13 +8929,97 @@ pub fn touch_hud_editor(
                              }
                          }
                          2 => {
@@ -12518,9 +13092,30 @@ index 2d7d8d71..0a9d9c32 100644
 -                        3 => {
 +                        5 => {
                              // + Add Button (supported in BOTH MCPE and GoyControl modes!)
-                             if tc.settings.custom_buttons.len() < 32 {
+-                            if tc.settings.custom_buttons.len() < 32 {
++                            if tc.settings.custom_buttons.len() < 256 {
                                  push_undo_snapshot(&mut ed, &tc.settings);
-@@ -8394,23 +9229,15 @@ mod tests {
+                                 let idx = tc.settings.custom_buttons.len();
+                                 let is_goy = tc.settings.control_style == ControlStyle::GoyControl;
+@@ -8166,6 +9037,8 @@ pub fn touch_hud_editor(
+                                     ed.picker_step = PickerStep::AskInputType { event_slot: 0 };
+                                 }
+                                 let _ = tc.settings.save();
++                            } else {
++                                ed.status_msg = Some("Button limit reached (256 max).".into());
+                             }
+                         }
+                         _ => {
+@@ -8185,7 +9058,7 @@ pub fn touch_hud_editor(
+                     tc.clicked = true;
+                     return false;
+                 }
+-                ix += iw + 4.0;
++                ix += iw + pod_gap;
+             }
+         }
+ 
+@@ -8394,23 +9267,15 @@ mod tests {
          );
      }
  
@@ -13009,10 +13604,10 @@ index 90d19876..766540af 100644
      let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
 diff --git a/crates/sunrise-client/src/volt_mods.rs b/crates/sunrise-client/src/volt_mods.rs
 new file mode 100644
-index 00000000..8a24c4de
+index 00000000..aa98814e
 --- /dev/null
 +++ b/crates/sunrise-client/src/volt_mods.rs
-@@ -0,0 +1,1770 @@
+@@ -0,0 +1,1787 @@
 +//! Volt+ built-in 50-mod client suite (HUD, Combat, Visual, Camera/QOL).
 +//!
 +//! Every mod in [`MOD_CATALOG`] is backed by live engine state or direct renderer/camera/settings
@@ -14405,6 +15000,9 @@ index 00000000..8a24c4de
 +}
 +
 +pub fn normalize_key_label(raw: &str) -> String {
++    if raw == " " {
++        return "SPACE".into();
++    }
 +    let trimmed = raw.trim();
 +    if trimmed.is_empty() {
 +        return String::new();
@@ -14443,15 +15041,29 @@ index 00000000..8a24c4de
 +        KeyCode::F5 => "F5", KeyCode::F6 => "F6", KeyCode::F7 => "F7", KeyCode::F8 => "F8",
 +        KeyCode::F9 => "F9", KeyCode::F10 => "F10", KeyCode::F11 => "F11", KeyCode::F12 => "F12",
 +        KeyCode::Space => "SPACE", KeyCode::Tab => "TAB", KeyCode::Escape => "ESC",
++        KeyCode::Backspace => "BACKSPACE", KeyCode::Enter => "ENTER",
++        KeyCode::Delete => "DELETE", KeyCode::Insert => "INSERT",
++        KeyCode::Home => "HOME", KeyCode::End => "END",
++        KeyCode::PageUp => "PGUP", KeyCode::PageDown => "PGDN",
++        KeyCode::CapsLock => "CAPSLOCK",
 +        KeyCode::ShiftLeft => "LSHIFT", KeyCode::ShiftRight => "RSHIFT",
 +        KeyCode::ControlLeft => "LCTRL", KeyCode::ControlRight => "RCTRL",
 +        KeyCode::AltLeft => "LALT", KeyCode::AltRight => "RALT",
++        KeyCode::SuperLeft => "LSUPER", KeyCode::SuperRight => "RSUPER",
 +        KeyCode::BracketLeft => "[", KeyCode::BracketRight => "]",
++        KeyCode::Backslash => "\\",
 +        KeyCode::Semicolon => ";", KeyCode::Quote => "'", KeyCode::Comma => ",",
 +        KeyCode::Period => ".", KeyCode::Slash => "/", KeyCode::Backquote => "`",
 +        KeyCode::Minus => "-", KeyCode::Equal => "=",
 +        KeyCode::ArrowUp => "UP", KeyCode::ArrowDown => "DOWN",
 +        KeyCode::ArrowLeft => "LEFT", KeyCode::ArrowRight => "RIGHT",
++        KeyCode::Numpad0 => "NUM0", KeyCode::Numpad1 => "NUM1", KeyCode::Numpad2 => "NUM2",
++        KeyCode::Numpad3 => "NUM3", KeyCode::Numpad4 => "NUM4", KeyCode::Numpad5 => "NUM5",
++        KeyCode::Numpad6 => "NUM6", KeyCode::Numpad7 => "NUM7", KeyCode::Numpad8 => "NUM8",
++        KeyCode::Numpad9 => "NUM9", KeyCode::NumpadEnter => "NUMENTER",
++        KeyCode::NumpadAdd => "NUM+", KeyCode::NumpadSubtract => "NUM-",
++        KeyCode::NumpadMultiply => "NUM*", KeyCode::NumpadDivide => "NUM/",
++        KeyCode::NumpadDecimal => "NUM.",
 +        _ => return None,
 +    })
 +}
