@@ -2177,11 +2177,11 @@ impl Renderer {
                 .filter(|mode| caps.present_modes.contains(mode))
                 .unwrap_or_else(|| {
                     if cfg!(target_os = "android") {
-                        if caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
-                            wgpu::PresentMode::Immediate
-                        } else {
-                            wgpu::PresentMode::Fifo
-                        }
+                        // Start with FIFO on Android: it is universally supported by
+                        // Vulkan/EGL and avoids an Immediate -> FIFO double swapchain
+                        // configure before frame 1 when the launcher enforces FIFO
+                        // (the game applies its configured present mode afterwards).
+                        wgpu::PresentMode::Fifo
                     } else if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
                         wgpu::PresentMode::Mailbox
                     } else {
@@ -6496,9 +6496,11 @@ impl Renderer {
             Some(size) => self.draw_scaled_frame(frame, size),
             None => self.draw_frame(frame, None),
         };
-        // A frame that was not drawn still submits the section copies and
+        // A skipped frame on a healthy device still submits the section copies and
         // atlas patches (glyphs, skins, maps), which the caller already took.
-        if !matches!(rendered, Ok(true)) && !frame.hud.patches.is_empty() {
+        // Never submit extra work after an error or when the device is already lost.
+        let device_ok = !self.device_lost.load(std::sync::atomic::Ordering::Relaxed);
+        if matches!(rendered, Ok(false)) && device_ok && !frame.hud.patches.is_empty() {
             let section_copies = self.section_copies.take();
             let has_section_copies = section_copies.is_some();
             let mut encoder = section_copies.unwrap_or_else(|| {
@@ -6515,7 +6517,9 @@ impl Renderer {
                 self.section_uploads.finish(&encoder);
             }
             self.queue.submit([encoder.finish()]);
-        } else if let Some(copies) = self.take_section_copies() {
+        } else if device_ok
+            && let Some(copies) = self.take_section_copies()
+        {
             self.queue.submit([copies]);
         }
         // A scaled screenshot's frame never reached the window.
@@ -6642,13 +6646,10 @@ impl Renderer {
                 let Some(index) = self.in_flight.front().cloned() else {
                     break;
                 };
-                if self
-                    .poll_checked(wgpu::PollType::Wait {
-                        submission_index: Some(index),
-                        timeout: Some(std::time::Duration::from_millis(16)),
-                    })
-                    .unwrap_or(false)
-                {
+                if self.poll_checked(wgpu::PollType::Wait {
+                    submission_index: Some(index),
+                    timeout: Some(std::time::Duration::from_millis(16)),
+                })? {
                     self.in_flight.pop_front();
                     self.android_in_flight_timeouts = 0;
                 } else {

@@ -12,6 +12,8 @@ public final class HorizonActivity extends android.app.NativeActivity {
     private static volatile int sCopyFilesTotal = 0;
     private static volatile String sCopyCurrentFile = "";
     private static volatile boolean sKeepScreenOn = false;
+    private static int sLastSurfaceId = 0;
+    private static float sLastSurfaceFrameRate = -1.0f;
 
     private native void nativeDocumentResult(int request, int result, String uri);
     // Native methods are registered against the actual loaded game library.
@@ -466,6 +468,9 @@ public final class HorizonActivity extends android.app.NativeActivity {
                         }
                     }
                     android.view.WindowManager.LayoutParams lp = window.getAttributes();
+                    int oldModeId = lp.preferredDisplayModeId;
+                    float oldRefreshRate = lp.preferredRefreshRate;
+                    int oldFlags = lp.flags;
                     float targetRate = 0.0f;
                     if (best != null) {
                         lp.preferredDisplayModeId = best.getModeId();
@@ -480,10 +485,17 @@ public final class HorizonActivity extends android.app.NativeActivity {
                     } else {
                         lp.flags &= ~android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
                     }
-                    window.setAttributes(lp);
-                    applyKeepScreenOn(window);
+                    boolean attrsChanged = lp.preferredDisplayModeId != oldModeId
+                            || Math.abs(lp.preferredRefreshRate - oldRefreshRate) > 0.01f
+                            || lp.flags != oldFlags;
+                    if (attrsChanged) {
+                        window.setAttributes(lp);
+                    }
+                    if (lp.flags != oldFlags) {
+                        applyKeepScreenOn(window);
+                    }
 
-                    if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    if (android.os.Build.VERSION.SDK_INT >= 30 && targetRate > 0.0f) {
                         try {
                             android.view.View decor = window.getDecorView();
                             if (decor instanceof android.view.ViewGroup) {
@@ -493,7 +505,13 @@ public final class HorizonActivity extends android.app.NativeActivity {
                                     if (child instanceof android.view.SurfaceView) {
                                         android.view.Surface s = ((android.view.SurfaceView) child).getHolder().getSurface();
                                         if (s != null && s.isValid()) {
-                                            s.setFrameRate(targetRate, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+                                            int surfaceId = System.identityHashCode(s);
+                                            if (surfaceId != sLastSurfaceId
+                                                    || Math.abs(targetRate - sLastSurfaceFrameRate) > 0.01f) {
+                                                s.setFrameRate(targetRate, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+                                                sLastSurfaceId = surfaceId;
+                                                sLastSurfaceFrameRate = targetRate;
+                                            }
                                         }
                                     }
                                 }

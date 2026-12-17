@@ -387,13 +387,18 @@ impl Ui {
                     &[],
                 )?
                 .l()?;
-            env.set_field(&attrs, "layoutInDisplayCutoutMode", "I", JValue::Int(1))?;
-            env.call_method(
-                &window,
-                "setAttributes",
-                "(Landroid/view/WindowManager$LayoutParams;)V",
-                &[JValue::Object(&attrs)],
-            )?;
+            let current_cutout = env
+                .get_field(&attrs, "layoutInDisplayCutoutMode", "I")?
+                .i()?;
+            if current_cutout != 1 {
+                env.set_field(&attrs, "layoutInDisplayCutoutMode", "I", JValue::Int(1))?;
+                env.call_method(
+                    &window,
+                    "setAttributes",
+                    "(Landroid/view/WindowManager$LayoutParams;)V",
+                    &[JValue::Object(&attrs)],
+                )?;
+            }
         }
         if sdk >= 30 {
             // Keep DecorView edge-to-edge in both modes so toggling immersive

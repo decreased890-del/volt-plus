@@ -188,3 +188,41 @@ class FollowupContracts(unittest.TestCase):
         self.assertIn('self.client.settings.save(&Self::options_path());', patch)
         java_import = (ROOT / 'crates/horizon-client-render/src/touch/java_import.rs').read_text()
         self.assertIn('let mut picked_primary_event = false;', java_import)
+
+    def test_v123_launcher_freeze_pacing_atlas_and_vulkan_recovery(self):
+        gfx = (ROOT / 'crates/horizon-client-render/src/gfx.rs').read_text()
+        startup = (ROOT / 'crates/horizon-client-render/src/graphics_startup.rs').read_text()
+        launcher = (ROOT / 'crates/horizon-client/src/android/launcher.rs').read_text()
+        pages = (ROOT / 'crates/horizon-client/src/android/launcher_pages.rs').read_text()
+        ime = (ROOT / 'crates/horizon-client/src/android/native_ime.rs').read_text()
+        activity = (ROOT / 'packaging/android/java/dev/horizon/android/HorizonActivity.java').read_text()
+
+        # Android starts in FIFO directly to avoid Immediate -> FIFO double configure in Launcher::open.
+        self.assertIn('avoids an Immediate -> FIFO double swapchain', gfx)
+        self.assertNotIn(
+            'if caps.present_modes.contains(&wgpu::PresentMode::Immediate) {\n'
+            '                            wgpu::PresentMode::Immediate',
+            gfx,
+        )
+        # Deferred patch submission runs only on Ok(false) when the device is not lost; device loss propagates.
+        self.assertIn('if matches!(rendered, Ok(false)) && device_ok && !frame.hud.patches.is_empty()', gfx)
+        self.assertIn('timeout: Some(std::time::Duration::from_millis(16)),\n                })? {', gfx)
+        self.assertIn('pub fn clear(home: &Path)', startup)
+
+        # Launcher pages return Result<bool> and never wipe the atlas on Ok(false) skipped frames.
+        self.assertIn('pub(super) fn draw_pages(&mut self) -> Result<bool>', pages)
+        self.assertNotIn('if !rendered && !b.patches.is_empty()', pages)
+        self.assertNotIn('if !rendered? && !b.patches.is_empty()', pages)
+        self.assertNotIn('if !r.render(&game::loading_frame(&b))? && !b.patches.is_empty()', pages)
+        self.assertIn('graphics_startup::clear(&self.home);', pages)
+
+        # about_to_wait gates request_redraw() on elapsed >= interval; runtime recovery + guard + focus restore exist.
+        self.assertIn('let elapsed = now.saturating_duration_since(self.last_redraw_at);', launcher)
+        self.assertIn('if elapsed >= interval {', launcher)
+        self.assertIn('fn recover_renderer(&mut self, events: &ActiveEventLoop, reason: &str) -> bool', launcher)
+        self.assertIn('fn sync_vulkan_guard(&mut self)', launcher)
+        self.assertIn('fn launcher_wallpaper_size(size: [u32; 2], viewport: [u32; 2]) -> [u32; 2]', launcher)
+        self.assertIn('frame_size([item.width, item.height], viewport)', launcher)
+        self.assertIn('launcher_opengl_fallback', launcher)
+        self.assertIn('if current_cutout != 1 {', ime)
+        self.assertIn('if (attrsChanged) {', activity)

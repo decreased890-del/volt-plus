@@ -154,6 +154,17 @@ pub(super) struct Launcher {
     pub(super) last_save_flush: Instant,
     save_tx: mpsc::Sender<LauncherSaveJob>,
     launcher_explicit_opengl: bool,
+    last_redraw_at: Instant,
+    last_rendered_at: Instant,
+    consecutive_skipped_frames: u32,
+    consecutive_render_errors: u32,
+    rendered_frames_since_open: u32,
+    vulkan_opened_at: Instant,
+    vulkan_guard: Option<horizon_client::android_runtime::graphics_startup::Startup>,
+    launcher_vulkan_verified: bool,
+    render_fallback_attempted: bool,
+    opengl_reopen_attempted: bool,
+    wallpaper_fallback_disabled: bool,
 }
 
 enum LauncherSaveJob {
@@ -282,6 +293,31 @@ impl Launcher {
         true
     }
 
+    fn live_wallpaper_disabled(&self) -> bool {
+        let ram_mib = horizon_client::android_runtime::total_ram_mib();
+        self.wallpaper_fallback_disabled
+            || cfg!(target_pointer_width = "32")
+            || (ram_mib > 0 && ram_mib <= 4_200)
+    }
+    fn launcher_wallpaper_size(size: [u32; 2], viewport: [u32; 2]) -> [u32; 2] {
+        // 720p-class phones with 8 GB RAM (e.g. Unisoc T606 / Mali-G57 MP1)
+        // bypass is_low_ram_android() yet still stall when reading back full
+        // 1080p RGBA (8.3 MiB/frame) via glReadPixels; cap to 960x540 (2 MiB).
+        let short_edge = viewport[0].min(viewport[1]);
+        if cfg!(target_os = "android")
+            && short_edge > 0
+            && short_edge <= 720
+            && (size[0] > 960 || size[1] > 540)
+        {
+            let cap = (960.0 / size[0] as f64).min(540.0 / size[1] as f64);
+            [
+                ((size[0] as f64 * cap).floor() as u32 & !1).max(2),
+                ((size[1] as f64 * cap).floor() as u32 & !1).max(2),
+            ]
+        } else {
+            size
+        }
+    }
     fn start_wallpaper(&mut self) {
         if !self.catalog.config.use_wallpaper_background {
             crate::native_ime::wallpaper_stop();
@@ -293,9 +329,7 @@ impl Launcher {
         if let Some(rel) = self.catalog.config.custom_wallpaper_path.clone() {
             let path = self.home.join(&rel);
             if path.is_file() {
-                let ram_mib = horizon_client::android_runtime::total_ram_mib();
-                let disable_live_video =
-                    cfg!(target_pointer_width = "32") || (ram_mib > 0 && ram_mib <= 4_200);
+                let disable_live_video = self.live_wallpaper_disabled();
                 if self.catalog.config.custom_wallpaper_is_video && !disable_live_video {
                     self.custom_photo_rgba = None;
                     self.custom_photo_loaded_path = None;
@@ -307,7 +341,10 @@ impl Launcher {
                         .as_ref()
                         .map(|r| [r.config.width, r.config.height])
                         .unwrap_or(src);
-                    self.wallpaper_frame_size = crate::wallpapers::frame_size(src, viewport);
+                    self.wallpaper_frame_size = Self::launcher_wallpaper_size(
+                        crate::wallpapers::frame_size(src, viewport),
+                        viewport,
+                    );
                     if let Err(e) =
                         crate::native_ime::wallpaper_start(&path, src, self.wallpaper_frame_size)
                     {
@@ -368,11 +405,10 @@ impl Launcher {
             }
         }
         let i = crate::wallpapers::effective_index(self.catalog.config.wallpaper_index);
-        let ram_mib = horizon_client::android_runtime::total_ram_mib();
-        if cfg!(target_pointer_width = "32") || (ram_mib > 0 && ram_mib <= 4_200) {
-            // On 2-4 GB RAM phones, continuous MediaPlayer + EGL glReadPixels decoding saturates
-            // GPU/memory bandwidth and freezes the dashboard after ~15 seconds. Keep the crisp
-            // static poster background instead.
+        if self.live_wallpaper_disabled() {
+            // On 2-4 GB RAM phones (or after a Vulkan stall fallback), continuous
+            // MediaPlayer + EGL glReadPixels decoding saturates GPU/memory bandwidth
+            // and freezes the dashboard. Keep the crisp static poster background instead.
             crate::native_ime::wallpaper_stop();
             self.wallpaper_has_frame = false;
             return;
@@ -389,7 +425,10 @@ impl Launcher {
             if std::fs::metadata(&path).is_ok_and(|m| m.len() == item.size) {
                 let viewport = self.renderer.as_ref().map(|r| [r.config.width, r.config.height])
                     .unwrap_or([item.width, item.height]);
-                self.wallpaper_frame_size = crate::wallpapers::frame_size([item.width, item.height], viewport);
+                self.wallpaper_frame_size = Self::launcher_wallpaper_size(
+                    crate::wallpapers::frame_size([item.width, item.height], viewport),
+                    viewport,
+                );
                 if let Err(e) = crate::native_ime::wallpaper_start(&path, [item.width, item.height], self.wallpaper_frame_size) {
                     self.wallpaper_status = format!("Video unavailable: {e}");
                 }
@@ -1130,6 +1169,17 @@ impl Launcher {
             last_save_flush: Instant::now(),
             save_tx: spawn_launcher_save_worker(),
             launcher_explicit_opengl: false,
+            last_redraw_at: Instant::now() - Duration::from_secs(1),
+            last_rendered_at: Instant::now(),
+            consecutive_skipped_frames: 0,
+            consecutive_render_errors: 0,
+            rendered_frames_since_open: 0,
+            vulkan_opened_at: Instant::now(),
+            vulkan_guard: None,
+            launcher_vulkan_verified: false,
+            render_fallback_attempted: false,
+            opengl_reopen_attempted: false,
+            wallpaper_fallback_disabled: false,
         }
     }
 
@@ -1442,6 +1492,174 @@ impl Launcher {
         let _ = std::fs::write(self.home.join("android-error.txt"), error.to_string());
     }
 
+    fn request_immediate_redraw(&self) {
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+    fn reset_render_health(&mut self) {
+        self.last_rendered_at = Instant::now();
+        self.consecutive_skipped_frames = 0;
+        self.consecutive_render_errors = 0;
+        self.rendered_frames_since_open = 0;
+    }
+    fn clear_vulkan_guard(&mut self) {
+        if let Some(guard) = self.vulkan_guard.take() {
+            guard.complete();
+        }
+    }
+    fn sync_vulkan_guard(&mut self) {
+        let is_vulkan = self
+            .renderer
+            .as_ref()
+            .is_some_and(|r| r.info.backend == wgpu::Backend::Vulkan);
+        if is_vulkan {
+            if !self.launcher_vulkan_verified {
+                // Supersedes the renderer's frame-1 marker so a post-frame-1 Vulkan
+                // deadlock still triggers the 2-strike OpenGL ES fallback after relaunch.
+                self.vulkan_opened_at = Instant::now();
+                self.vulkan_guard = horizon_client::android_runtime::graphics_startup::begin();
+            }
+        } else {
+            self.clear_vulkan_guard();
+        }
+    }
+    fn recover_renderer(&mut self, events: &ActiveEventLoop, reason: &str) -> bool {
+        let was_vulkan = self
+            .renderer
+            .as_ref()
+            .is_some_and(|r| r.info.backend == wgpu::Backend::Vulkan);
+        let should_fallback_to_gl = was_vulkan && !self.render_fallback_attempted;
+        let should_reopen_gl = !was_vulkan
+            && !self.opengl_reopen_attempted
+            && (self.renderer.is_none()
+                || self.renderer.as_ref().is_some_and(|r| r.device_lost())
+                || self.consecutive_render_errors >= 2);
+        if !should_fallback_to_gl && !should_reopen_gl {
+            return false;
+        }
+        if should_fallback_to_gl {
+            self.render_fallback_attempted = true;
+            self.wallpaper_fallback_disabled = true;
+            self.clear_vulkan_guard();
+            log::warn!("Launcher Vulkan renderer failed/stalled ({reason}); switching to OpenGL ES");
+            crate::diagnostics::heartbeat("launcher_opengl_fallback", || {
+                serde_json::json!({ "reason": reason })
+            });
+            self.catalog.config.renderer = crate::catalog::RendererMode::OpenGl;
+            if let Err(error) = self.catalog.config.save(&self.home) {
+                log::warn!("Could not save OpenGL ES fallback setting: {error}");
+            }
+            self.catalog.status = "Vulkan stalled on this device; switched to OpenGL ES for stability. You can change Rendering mode in Settings.".into();
+        } else {
+            self.opengl_reopen_attempted = true;
+            log::warn!("Launcher renderer failed ({reason}); reopening OpenGL ES window");
+            crate::diagnostics::heartbeat("launcher_renderer_reopen", || {
+                serde_json::json!({ "reason": reason })
+            });
+        }
+        crate::native_ime::wallpaper_stop();
+        self.wallpaper_has_frame = false;
+        if let Some(mut renderer) = self.renderer.take() {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                renderer.suspend_surface();
+                let _ = renderer.device.poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(Duration::from_millis(250)),
+                });
+                drop(renderer);
+            }));
+        }
+        self.gui = None;
+        self.window = None;
+        horizon_client::ui_theme::reset_atlas();
+        self.reset_render_health();
+        self.last_redraw_at = Instant::now() - Duration::from_secs(1);
+        match self.open_guarded(events) {
+            Ok(()) => {
+                self.error = None;
+                self.request_immediate_redraw();
+            }
+            Err(error) => {
+                self.fail(error);
+            }
+        }
+        true
+    }
+    fn handle_redraw_requested(&mut self, events: &ActiveEventLoop) -> Result<()> {
+        let frame_start = Instant::now();
+        let (res, panicked) =
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.draw_pages())) {
+                Ok(res) => (res, false),
+                Err(_) => {
+                    horizon_client::ui_theme::reset_atlas();
+                    (
+                        Err("Recovered from an unexpected launcher UI draw error".into()),
+                        true,
+                    )
+                }
+            };
+        let now = Instant::now();
+        let presented = matches!(res, Ok(true));
+        self.last_redraw_at =
+            if !presented || now.saturating_duration_since(frame_start) >= Duration::from_millis(8)
+            {
+                now
+            } else {
+                frame_start
+            };
+        match res {
+            Ok(true) => {
+                self.consecutive_skipped_frames = 0;
+                self.consecutive_render_errors = 0;
+                self.last_rendered_at = now;
+                self.rendered_frames_since_open =
+                    self.rendered_frames_since_open.saturating_add(1);
+                if self.vulkan_guard.is_some()
+                    && self.rendered_frames_since_open >= 8
+                    && now.saturating_duration_since(self.vulkan_opened_at)
+                        >= Duration::from_secs(6)
+                {
+                    self.launcher_vulkan_verified = true;
+                    self.clear_vulkan_guard();
+                }
+                Ok(())
+            }
+            Ok(false) => {
+                let can_stall = self.focused
+                    && self
+                        .renderer
+                        .as_ref()
+                        .is_some_and(|r| !r.suspended && !r.surface_retry_pending());
+                if can_stall {
+                    self.consecutive_skipped_frames =
+                        self.consecutive_skipped_frames.saturating_add(1);
+                    if self.consecutive_skipped_frames >= 3
+                        && now.saturating_duration_since(self.last_rendered_at)
+                            >= Duration::from_secs(3)
+                    {
+                        self.recover_renderer(events, "repeated skipped or timed-out frames");
+                    }
+                }
+                Ok(())
+            }
+            Err(error) => {
+                self.consecutive_render_errors = self.consecutive_render_errors.saturating_add(1);
+                let message = error.to_string();
+                let inner_panic = message.contains("frame panic");
+                let lost = self.renderer.as_ref().is_some_and(|r| r.device_lost())
+                    || message.contains("was lost");
+                if (panicked || inner_panic || lost || self.consecutive_render_errors >= 2)
+                    && self.recover_renderer(events, &message)
+                {
+                    Ok(())
+                } else {
+                    Err(error)
+                }
+            }
+        }
+    }
+
     /// `open` with a panic in it (a graphics driver that refuses the window in
     /// a way that panics, say) turned into the error the launcher shows: the
     /// launcher must never be the thing that takes the process down.
@@ -1464,6 +1682,7 @@ impl Launcher {
         // never compounds with whole-frame scaling, blurs the overlay, or traps GUI scale at 1.
         crate::display::set_scale(crate::display::RenderScale::default());
         horizon_client::android_runtime::configure_gpu(false);
+        let mut reused = false;
         if let (Some(renderer), Some(window)) = (&mut self.renderer, &self.window) {
             if let Ok(Some(size)) = crate::display::prepare(window) {
                 renderer.resize(size[0], size[1]);
@@ -1471,6 +1690,11 @@ impl Launcher {
             renderer.recreate_surface()?;
             let size = window.inner_size();
             renderer.resize(size.width, size.height);
+            reused = true;
+        }
+        if reused {
+            self.reset_render_health();
+            self.sync_vulkan_guard();
             return Ok(());
         }
         let window = Arc::new(
@@ -1543,6 +1767,8 @@ impl Launcher {
         self.custom_photo_dirty = true;
         self.custom_poster_dirty = true;
         self.bg_poster_dirty = true;
+        self.reset_render_health();
+        self.sync_vulkan_guard();
         Ok(())
     }
 
@@ -1904,6 +2130,7 @@ impl Launcher {
                 gpu_batching: self.catalog.config.renderer == crate::catalog::RendererMode::Vulkan,
             };
             self.flush_pending_saves(true);
+            self.clear_vulkan_guard();
             crate::native_ime::wallpaper_stop();
             self.wallpaper_has_frame = false;
             crate::rust_handoff::launch(&handoff)?;
@@ -2134,6 +2361,7 @@ impl Launcher {
             crate::document_store::set_game_active(true);
             let game = match crate::game_launch::start_with_handoff(request, || {
                 // Stop decoding while the game owns the Android window.
+                self.clear_vulkan_guard();
                 crate::native_ime::wallpaper_stop();
                 self.wallpaper_has_frame = false;
                 self.custom_photo_dirty = true;
@@ -2276,6 +2504,7 @@ impl ApplicationHandler for Launcher {
         }
         self.drag = None;
         self.focused = false;
+        self.clear_vulkan_guard();
         crate::native_ime::wallpaper_stop();
         // Keep the last texture while Android briefly loses focus (screenshots,
         // notification shade); decoding restarts after the surface resumes.
@@ -2330,24 +2559,34 @@ impl ApplicationHandler for Launcher {
                     .as_ref()
                     .map(|r| [r.config.width, r.config.height])
                     .unwrap_or([size.width, size.height]);
-                if self.catalog.config.custom_wallpaper_path.is_some()
-                    && self.catalog.config.custom_wallpaper_is_video
-                {
-                    let target =
-                        crate::wallpapers::frame_size(self.custom_video_source_size, viewport);
-                    if size.width > 0 && size.height > 0 && target != self.wallpaper_frame_size {
-                        self.start_wallpaper();
-                    }
-                } else if self.catalog.config.custom_wallpaper_path.is_none()
-                    && let Some(item) = crate::wallpapers::WALLPAPERS.get(
-                        crate::wallpapers::effective_index(self.catalog.config.wallpaper_index),
-                    )
-                {
-                    let target = crate::wallpapers::frame_size([item.width, item.height], viewport);
-                    if size.width > 0 && size.height > 0 && target != self.wallpaper_frame_size {
-                        self.start_wallpaper();
+                if !self.live_wallpaper_disabled() {
+                    if self.catalog.config.custom_wallpaper_path.is_some()
+                        && self.catalog.config.custom_wallpaper_is_video
+                    {
+                        let target = Self::launcher_wallpaper_size(
+                            crate::wallpapers::frame_size(self.custom_video_source_size, viewport),
+                            viewport,
+                        );
+                        if size.width > 0 && size.height > 0 && target != self.wallpaper_frame_size
+                        {
+                            self.start_wallpaper();
+                        }
+                    } else if self.catalog.config.custom_wallpaper_path.is_none()
+                        && let Some(item) = crate::wallpapers::WALLPAPERS.get(
+                            crate::wallpapers::effective_index(self.catalog.config.wallpaper_index),
+                        )
+                    {
+                        let target = Self::launcher_wallpaper_size(
+                            crate::wallpapers::frame_size([item.width, item.height], viewport),
+                            viewport,
+                        );
+                        if size.width > 0 && size.height > 0 && target != self.wallpaper_frame_size
+                        {
+                            self.start_wallpaper();
+                        }
                     }
                 }
+                self.request_immediate_redraw();
                 Ok(())
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -2355,11 +2594,28 @@ impl ApplicationHandler for Launcher {
                 self.focus = None;
                 self.pending_focus = None;
                 self.cursor = (position.x, position.y);
+                self.request_immediate_redraw();
                 Ok(())
             }
             WindowEvent::Touch(touch) => {
                 crate::touch_input(true);
+                if touch.phase == TouchPhase::Started
+                    && !self.focused
+                    && self.renderer.as_ref().is_some_and(|r| !r.suspended)
+                {
+                    // HiOS/XOS overlays can send Focused(false) and omit Focused(true);
+                    // a direct touch on the live window confirms it is back in front.
+                    self.focused = true;
+                    self.reset_render_health();
+                    crate::device_runtime::set_out_of_sight(false);
+                    self.request_immediate_redraw();
+                }
                 self.touch_event(events, touch)
+            }
+            WindowEvent::Focused(true) => {
+                self.reset_render_health();
+                self.request_immediate_redraw();
+                Ok(())
             }
             WindowEvent::Focused(false) => {
                 crate::diagnostics::heartbeat("launcher_background", || serde_json::json!({}));
@@ -2376,6 +2632,7 @@ impl ApplicationHandler for Launcher {
                 ..
             } => {
                 crate::touch_input(false);
+                self.request_immediate_redraw();
                 if state == ElementState::Pressed {
                     self.mouse_down = true;
                     Ok(())
@@ -2403,18 +2660,12 @@ impl ApplicationHandler for Launcher {
                 } else {
                     self.catalog.scroll = (self.catalog.scroll - y).max(0.0);
                 }
+                self.request_immediate_redraw();
                 Ok(())
             }
-            WindowEvent::RedrawRequested => {
-                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.draw_pages())) {
-                    Ok(res) => res,
-                    Err(_) => {
-                        horizon_client::ui_theme::reset_atlas();
-                        Err("Recovered from an unexpected launcher UI draw error".into())
-                    }
-                }
-            }
+            WindowEvent::RedrawRequested => self.handle_redraw_requested(events),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                self.request_immediate_redraw();
                 if event.physical_key
                     == winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape)
                     || event.logical_key
@@ -2439,6 +2690,7 @@ impl ApplicationHandler for Launcher {
             }
             WindowEvent::Ime(winit::event::Ime::Commit(text)) => {
                 self.edit_text(horizon_client::osk::Output::Text(text));
+                self.request_immediate_redraw();
                 Ok(())
             }
             _ => Ok(()),
@@ -2478,7 +2730,7 @@ impl ApplicationHandler for Launcher {
         if self.game.is_some() {
             return;
         }
-        let suspended = self.renderer.as_ref().is_some_and(|r| r.suspended);
+        let suspended = self.renderer.as_ref().map_or(true, |r| r.suspended);
         let low_ram = horizon_client::android_runtime::is_low_ram_android();
         if suspended || !self.focused {
             let wait_ms = if self.login.pending() { 150 } else { 250 };
@@ -2525,16 +2777,26 @@ impl ApplicationHandler for Launcher {
             } else {
                 80
             };
-            if let Some(window) = &self.window {
-                window.request_redraw();
+            // On Android winit, calling request_redraw() unconditionally here sets
+            // ALooper's poll timeout to Duration::ZERO, defeating frame_ms pacing and
+            // busy-spinning the single-core GPU / main thread.
+            let now = Instant::now();
+            let interval = Duration::from_millis(frame_ms);
+            let elapsed = now.saturating_duration_since(self.last_redraw_at);
+            if elapsed >= interval {
+                if let Some(window) = &self.window {
+                    window.request_redraw();
+                    self.last_redraw_at = now;
+                }
+                events.set_control_flow(ControlFlow::WaitUntil(now + interval));
+            } else {
+                events.set_control_flow(ControlFlow::WaitUntil(self.last_redraw_at + interval));
             }
-            events.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(frame_ms),
-            ));
         }
     }
     fn exiting(&mut self, events: &ActiveEventLoop) {
         self.flush_pending_saves(true);
+        self.clear_vulkan_guard();
         if let Some(game) = &mut self.game {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 game.exiting(events);

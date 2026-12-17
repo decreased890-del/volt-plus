@@ -1390,16 +1390,16 @@ impl Launcher {
         true
     }
 
-    pub(super) fn draw_pages(&mut self) -> Result<()> {
+    pub(super) fn draw_pages(&mut self) -> Result<bool> {
         // Page drawing borrows `self` mutably (settings and the project modal do), so lend the
         // renderer and its resources out as plain locals while the frame is built, and put them
         // back whatever the result is.
         let Some(mut r) = self.renderer.take() else {
-            return Ok(());
+            return Ok(false);
         };
         let Some(gui) = self.gui.take() else {
             self.renderer = Some(r);
-            return Ok(());
+            return Ok(false);
         };
         // Restore the classic v1.0 adaptive dark-glass palette over live wallpapers by default;
         // when the user disables live wallpapers or picks a solid/gradient theme preset, apply it.
@@ -1813,9 +1813,9 @@ impl Launcher {
     }
 
     /// Draws one launcher frame with the renderer lent out (see `draw_pages`).
-    fn draw_pages_with(&mut self, r: &mut Renderer, gui: &game::UiResources) -> Result<()> {
+    fn draw_pages_with(&mut self, r: &mut Renderer, gui: &game::UiResources) -> Result<bool> {
         if r.suspended {
-            return Ok(());
+            return Ok(false);
         }
         // Essential launcher controls must not depend on receiving enough redraws
         // to finish a startup animation. Slow devices can otherwise remain with
@@ -1834,10 +1834,16 @@ impl Launcher {
             let mut ui = Ui::mobile(&gui.atlas, &mut b, (0.0, 0.0));
             draw_cross_road(&mut ui, &mut self.targets, road);
             ui.finish();
-            if !r.render(&game::loading_frame(&b))? && !b.patches.is_empty() {
-                horizon_client::ui_theme::reset_atlas();
-            }
-            return Ok(());
+            let rendered = match r.render(&game::loading_frame(&b)) {
+                Ok(rendered) => rendered,
+                Err(error) => {
+                    if !b.patches.is_empty() {
+                        horizon_client::ui_theme::reset_atlas();
+                    }
+                    return Err(error);
+                }
+            };
+            return Ok(rendered);
         }
 
         // Keep the same wallpaper behind the full-screen touch layout editor.
@@ -1861,10 +1867,16 @@ impl Launcher {
             }
             let rendered = r.render(&game::loading_frame(&b));
             self.recycle_wallpaper_buffer(&mut b);
-            if !rendered? && !b.patches.is_empty() {
-                horizon_client::ui_theme::reset_atlas();
-            }
-            return Ok(());
+            let rendered = match rendered {
+                Ok(rendered) => rendered,
+                Err(error) => {
+                    if !b.patches.is_empty() {
+                        horizon_client::ui_theme::reset_atlas();
+                    }
+                    return Err(error);
+                }
+            };
+            return Ok(rendered);
         }
 
         let mut b = HudBatch::new([r.config.width, r.config.height]);
@@ -3638,17 +3650,24 @@ impl Launcher {
 
         let rendered = r.render(&game::loading_frame(&b));
         self.recycle_wallpaper_buffer(&mut b);
-        let rendered = rendered?;
-        if !rendered && !b.patches.is_empty() {
-            // A suspended/lost surface skips the frame, including its glyph
-            // uploads. Rebuild them next time instead of caching invisible text.
-            horizon_client::ui_theme::reset_atlas();
-        }
+        // `Renderer::render` still submits `b.patches` when a frame is skipped
+        // (`Ok(false)`) on a healthy device, so only reset the atlas on `Err`;
+        // wiping it on every timed-out/skipped frame forces Fonts::load() and
+        // repeated untracked patch uploads on the very next frame.
+        let rendered = match rendered {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                if !b.patches.is_empty() {
+                    horizon_client::ui_theme::reset_atlas();
+                }
+                return Err(error);
+            }
+        };
         if rendered && !self.anim.intro_done {
             self.anim.intro_done = true;
             self.anim.reveal_start = None;
         }
-        Ok(())
+        Ok(rendered)
     }
 
     /// Material Design 3 Library & Content Manager with two top sub-views:
@@ -12312,6 +12331,8 @@ impl Launcher {
             }
             Some(Action::ChooseRenderer(mode)) => {
                 self.catalog.config.renderer = mode;
+                horizon_client::android_runtime::graphics_startup::clear(&self.home);
+                self.render_fallback_attempted = false;
                 self.mark_config_dirty();
                 self.chooser = None;
             }
