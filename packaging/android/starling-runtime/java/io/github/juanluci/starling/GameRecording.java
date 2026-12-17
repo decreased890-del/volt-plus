@@ -78,6 +78,7 @@ final class GameRecording {
     private static volatile boolean active;
     private static volatile boolean pending;
     private static volatile boolean stopping;
+    private static volatile long stopRequestedAtMs;
     private static volatile boolean includeControls = true;
     private static volatile int activeWidth;
     private static volatile int activeHeight;
@@ -409,7 +410,20 @@ final class GameRecording {
             enc = choice.name != null
                     ? MediaCodec.createByCodecName(choice.name)
                     : MediaCodec.createEncoderByType(MIME);
-            enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            if (Build.VERSION.SDK_INT >= 29) {
+                fmt.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
+            }
+            try {
+                enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            } catch (Throwable configErr) {
+                if (Build.VERSION.SDK_INT >= 29 && fmt.containsKey(MediaFormat.KEY_MAX_B_FRAMES)) {
+                    fmt.removeKey(MediaFormat.KEY_MAX_B_FRAMES);
+                    enc.reset();
+                    enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                } else {
+                    throw configErr;
+                }
+            }
             surf = enc.createInputSurface();
             mux = new MediaMuxer(vid.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             enc.start();
@@ -476,6 +490,7 @@ final class GameRecording {
                 return lastPhase + ";" + lastMessage;
             }
             stopping = true;
+            stopRequestedAtMs = System.currentTimeMillis();
             enc = codec;
             worker = drainThread;
             drainThread = null;
@@ -496,7 +511,7 @@ final class GameRecording {
         }
         if (worker != null && worker != Thread.currentThread()) {
             try {
-                worker.join(2500);
+                worker.join(3500);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
@@ -518,8 +533,18 @@ final class GameRecording {
         File out;
         boolean ok;
         synchronized (GameRecording.class) {
-            closeQuietly(codec, inputSurface, muxerStarted ? muxer : null);
-            if (muxer != null && !muxerStarted) {
+            closeQuietly(codec, inputSurface, null);
+            boolean muxStopped = false;
+            if (muxer != null) {
+                if (muxerStarted) {
+                    try {
+                        muxer.stop();
+                        muxStopped = true;
+                    } catch (Throwable error) {
+                        lastPhase = "error";
+                        lastMessage = "Could not finalize video: " + shorter(error);
+                    }
+                }
                 try {
                     muxer.release();
                 } catch (Throwable ignored) {
@@ -527,7 +552,7 @@ final class GameRecording {
             }
             vid = videoFile;
             out = finalOutputFile;
-            ok = vid != null && vid.isFile() && vid.length() > 0 && encodedFrames > 0;
+            ok = muxStopped && vid != null && vid.isFile() && vid.length() > 0 && encodedFrames > 0;
             codec = null;
             inputSurface = null;
             muxer = null;
@@ -644,7 +669,10 @@ final class GameRecording {
             }
             if (outIndex == MediaCodec.INFO_TRY_AGAIN_LATER) {
                 if (stopping) {
-                    break;
+                    long elapsed = System.currentTimeMillis() - stopRequestedAtMs;
+                    if (elapsed >= 1500L) {
+                        break;
+                    }
                 }
                 continue;
             }
@@ -847,12 +875,23 @@ final class GameRecording {
                 }
                 gameRecord = null;
             }
-            closeQuietly(aac, null, aacMuxerStarted ? aacMuxer : null);
-            if (aacMuxer != null && !aacMuxerStarted) {
+            closeQuietly(aac, null, null);
+            boolean aacMuxStopped = false;
+            if (aacMuxer != null) {
+                if (aacMuxerStarted) {
+                    try {
+                        aacMuxer.stop();
+                        aacMuxStopped = true;
+                    } catch (Throwable ignored) {
+                    }
+                }
                 try {
                     aacMuxer.release();
                 } catch (Throwable ignored) {
                 }
+            }
+            if (!aacMuxStopped) {
+                encodedFrames = 0;
             }
             aac = null;
             aacMuxer = null;
@@ -920,14 +959,14 @@ final class GameRecording {
 
         private void drainAac(MediaCodec.BufferInfo info, boolean eos) {
             long timeout = eos ? 10_000L : 0L;
+            int eosMisses = 0;
             while (true) {
                 int outIdx = aac.dequeueOutputBuffer(info, timeout);
                 if (outIdx == MediaCodec.INFO_TRY_AGAIN_LATER) {
-                    if (!eos) break;
-                    timeout = 0L;
-                    outIdx = aac.dequeueOutputBuffer(info, 0L);
-                    if (outIdx < 0) break;
+                    if (!eos || ++eosMisses >= 20) break;
+                    continue;
                 }
+                eosMisses = 0;
                 if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     if (!aacMuxerStarted && aacMuxer != null) {
                         aacTrack = aacMuxer.addTrack(aac.getOutputFormat());
@@ -976,10 +1015,72 @@ final class GameRecording {
             int aDst = mux.addTrack(aEx.getTrackFormat(aSrc));
             mux.start();
             muxStarted = true;
-            ByteBuffer buf = ByteBuffer.allocate(1024 * 1024);
+            ByteBuffer buf = ByteBuffer.allocateDirect(1024 * 1024);
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-            long maxVideoPtsUs = copyTrack(vEx, mux, vDst, buf, info, Long.MAX_VALUE);
-            copyTrack(aEx, mux, aDst, buf, info, maxVideoPtsUs > 0 ? maxVideoPtsUs + 250_000L : Long.MAX_VALUE);
+            long lastVideoPts = -1L;
+            long lastAudioPts = -1L;
+            long maxVideoPtsUs = 0L;
+            long videoFrames = 0L;
+            boolean vDone = false;
+            boolean aDone = false;
+            while (!vDone || !aDone) {
+                long vPts = vDone ? Long.MAX_VALUE : vEx.getSampleTime();
+                if (!vDone && vPts < 0L) {
+                    vDone = true;
+                    vPts = Long.MAX_VALUE;
+                }
+                long aPts = aDone ? Long.MAX_VALUE : aEx.getSampleTime();
+                if (!aDone && aPts < 0L) {
+                    aDone = true;
+                    aPts = Long.MAX_VALUE;
+                }
+                if (vDone && (aDone || (maxVideoPtsUs > 0L && aPts > maxVideoPtsUs + 250_000L))) {
+                    break;
+                }
+                boolean takeVideo = !vDone && (aDone || vPts <= aPts);
+                MediaExtractor src = takeVideo ? vEx : aEx;
+                int dst = takeVideo ? vDst : aDst;
+                int size;
+                while (true) {
+                    buf.clear();
+                    try {
+                        size = src.readSampleData(buf, 0);
+                        break;
+                    } catch (IllegalArgumentException tooSmall) {
+                        if (buf.capacity() >= 16 * 1024 * 1024) {
+                            throw tooSmall;
+                        }
+                        buf = ByteBuffer.allocateDirect(buf.capacity() * 2);
+                    }
+                }
+                if (size < 0) {
+                    if (takeVideo) vDone = true; else aDone = true;
+                    continue;
+                }
+                long pts = Math.max(0L, takeVideo ? vPts : aPts);
+                if (takeVideo) {
+                    if (pts <= lastVideoPts) pts = lastVideoPts + 1L;
+                    lastVideoPts = pts;
+                    if (pts > maxVideoPtsUs) maxVideoPtsUs = pts;
+                    videoFrames++;
+                } else {
+                    if (pts <= lastAudioPts) pts = lastAudioPts + 1L;
+                    lastAudioPts = pts;
+                }
+                info.offset = 0;
+                info.size = size;
+                info.presentationTimeUs = pts;
+                info.flags = (src.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) != 0
+                        ? MediaCodec.BUFFER_FLAG_KEY_FRAME
+                        : 0;
+                mux.writeSampleData(dst, buf, info);
+                src.advance();
+            }
+            if (videoFrames == 0L) {
+                return false;
+            }
+            mux.stop();
+            muxStarted = false;
             return out.isFile() && out.length() > 0;
         } finally {
             try { vEx.release(); } catch (Throwable ignored) {}

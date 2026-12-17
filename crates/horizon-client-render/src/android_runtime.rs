@@ -314,14 +314,12 @@ pub fn mesh_cache_budget() -> usize {
 pub fn sound_cache_budget() -> usize {
     cache_budgets(CACHE_BUDGET_MIB.load(Ordering::Relaxed)).1
 }
-/// Check if the device is a low-memory Android device (<= 6 GiB total RAM, e.g. 6 GB phones
-/// reporting ~5.4–5.8 GiB in `/proc/meminfo`), where keeping swapchain, texture, and disposable
-/// cache footprints lean avoids Android LMKD / unified-VRAM driver kills.
-pub fn is_low_ram_android() -> bool {
+/// Total physical RAM reported by `/proc/meminfo` in MiB (`0` when unknown on desktop/non-Android).
+pub fn total_ram_mib() -> u64 {
     #[cfg(target_os = "android")]
     {
-        static LOW_RAM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *LOW_RAM.get_or_init(|| {
+        static TOTAL_MIB: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        *TOTAL_MIB.get_or_init(|| {
             std::fs::read_to_string("/proc/meminfo")
                 .ok()
                 .and_then(|info| {
@@ -333,13 +331,25 @@ pub fn is_low_ram_android() -> bool {
                             .ok()
                     })
                 })
-                .map_or(true, |kib| kib <= 6_500_000)
+                .map_or(2048, |kib| kib / 1024)
         })
     }
     #[cfg(not(target_os = "android"))]
     {
-        false
+        0
     }
+}
+/// Check if the device is an ultra-low-memory Android device (2 GB class phones, `<= 2600 MiB`).
+pub fn is_ultra_low_ram_android() -> bool {
+    let mib = total_ram_mib();
+    mib > 0 && mib <= 2_600
+}
+/// Check if the device is a low-memory Android device (<= 6 GiB total RAM, e.g. 6 GB phones
+/// reporting ~5.4–5.8 GiB in `/proc/meminfo`), where keeping swapchain, texture, and disposable
+/// cache footprints lean avoids Android LMKD / unified-VRAM driver kills.
+pub fn is_low_ram_android() -> bool {
+    let mib = total_ram_mib();
+    mib > 0 && mib <= 6_350
 }
 
 fn cache_budgets(mib: u32) -> (usize, usize) {

@@ -195,7 +195,13 @@ impl ModList {
         {
             return;
         }
-        let _ = fs::write(path, self.serialize());
+        let data = self.serialize();
+        let part = dir.join(format!("volt-mods.txt.{}.tmp", std::process::id()));
+        if fs::write(&part, &data).is_ok() {
+            let _ = fs::rename(part, path);
+        } else {
+            let _ = fs::write(path, &data);
+        }
     }
     pub fn is_on(&self, i: usize) -> bool {
         self.installed.get(i).is_some_and(|m| {

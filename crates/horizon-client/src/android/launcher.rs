@@ -278,7 +278,10 @@ impl Launcher {
         if let Some(rel) = self.catalog.config.custom_wallpaper_path.clone() {
             let path = self.home.join(&rel);
             if path.is_file() {
-                if self.catalog.config.custom_wallpaper_is_video {
+                let ram_mib = horizon_client::android_runtime::total_ram_mib();
+                let disable_live_video =
+                    cfg!(target_pointer_width = "32") || (ram_mib > 0 && ram_mib <= 4_200);
+                if self.catalog.config.custom_wallpaper_is_video && !disable_live_video {
                     self.custom_photo_rgba = None;
                     self.custom_photo_loaded_path = None;
                     self.custom_photo_dirty = false;
@@ -295,6 +298,10 @@ impl Launcher {
                     {
                         self.wallpaper_status = format!("Video unavailable: {e}");
                     }
+                    return;
+                } else if self.catalog.config.custom_wallpaper_is_video {
+                    crate::native_ime::wallpaper_stop();
+                    self.wallpaper_has_frame = false;
                     return;
                 } else {
                     crate::native_ime::wallpaper_stop();
@@ -346,6 +353,15 @@ impl Launcher {
             }
         }
         let i = crate::wallpapers::effective_index(self.catalog.config.wallpaper_index);
+        let ram_mib = horizon_client::android_runtime::total_ram_mib();
+        if cfg!(target_pointer_width = "32") || (ram_mib > 0 && ram_mib <= 4_200) {
+            // On 2-4 GB RAM phones, continuous MediaPlayer + EGL glReadPixels decoding saturates
+            // GPU/memory bandwidth and freezes the dashboard after ~15 seconds. Keep the crisp
+            // static poster background instead.
+            crate::native_ime::wallpaper_stop();
+            self.wallpaper_has_frame = false;
+            return;
+        }
         if i == crate::wallpapers::DEFAULT_INDEX
             && let Err(error) = crate::wallpapers::ensure_bundled_default(&self.home)
         {
@@ -563,9 +579,11 @@ impl Launcher {
                     horizon_client::osk::Output::Close => false,
                 };
                 if handled {
+                    horizon_client::touch::Settings::flush_async_saves();
                     if tc.settings.save_to(&game_home.join("volt-touch.json")).is_ok() {
                         crate::rust_handoff::mirror_launcher_touch(&game_home);
                     }
+                    self.pending_touch_settings_save = false;
                     crate::platform::hide();
                 }
             }
@@ -577,9 +595,11 @@ impl Launcher {
                         &output,
                     ))
             {
+                horizon_client::touch::Settings::flush_async_saves();
                 if tc.settings.save_to(&game_home.join("volt-touch.json")).is_ok() {
                     crate::rust_handoff::mirror_launcher_touch(&game_home);
                 }
+                self.pending_touch_settings_save = false;
                 if horizon_client::touch_ui::output_dismisses(&output) {
                     crate::platform::hide();
                 }
@@ -2200,6 +2220,7 @@ impl ApplicationHandler for Launcher {
         }
         let had_window = self.window.is_some();
         if !self.pending_game_settings_save && !self.pending_touch_settings_save {
+            horizon_client::touch::Settings::flush_async_saves();
             let game_home = self.catalog.config.game_home(&self.home);
             let _ = crate::rust_handoff::sync_control_settings(&game_home);
             crate::rust_handoff::consolidate_volt_files(
@@ -2209,6 +2230,7 @@ impl ApplicationHandler for Launcher {
             crate::rust_handoff::sync_graphics_to_launcher(&game_home);
             self.invalidate_settings_cache();
         }
+        self.login.wake();
         if let Err(error) = self.open_guarded(events) {
             let msg = error.to_string();
             self.fail(error);
@@ -2440,34 +2462,28 @@ impl ApplicationHandler for Launcher {
             return;
         }
         let suspended = self.renderer.as_ref().is_some_and(|r| r.suspended);
-        // Background launcher windows cannot present, so avoid repeatedly
-        // waking the GPU/CPU until focus or surface availability returns.
-        if !suspended && self.focused {
-            if let Some(window) = &self.window {
-                window.request_redraw();
-            }
-        }
+        let low_ram = horizon_client::android_runtime::is_low_ram_android();
         if suspended || !self.focused {
+            let wait_ms = if self.login.pending() { 150 } else { 250 };
             events.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(50),
-            ));
-        } else if (self.catalog.config.max_fps_mode || self.catalog.config.super_perf_mode)
-            && !self.catalog.config.battery_perf_mode
-        {
-            events.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(12),
+                Instant::now() + Duration::from_millis(wait_ms),
             ));
         } else {
             let live_wallpaper =
                 self.wallpaper_has_frame && self.catalog.config.use_wallpaper_background;
-            let frame_ms = if self.worker.is_some()
+            let theme_animated = !low_ram && {
+                let theme = horizon_client::ui_theme::active_theme();
+                (theme.is_horizon || theme.is_nightly || theme.is_custom)
+                    && !horizon_client::ui_theme::motion::reduced_motion()
+                    && !horizon_client::ui_theme::motion::launcher_animations_disabled()
+            };
+            let active_ui = self.worker.is_some()
                 || self.wallpaper_worker.is_some()
                 || self.tutorial.is_animating()
                 || self.launching
                 || self.session_worker.is_some()
                 || self.catalog.busy()
                 || self.drag.is_some()
-                || self.login.pending()
                 || self.control_editor.is_some()
                 || self
                     .catalog
@@ -2475,23 +2491,26 @@ impl ApplicationHandler for Launcher {
                     .as_ref()
                     .is_some_and(|m| m.loading)
                 || self.anim.is_active()
-                || live_wallpaper
-                || ({
-                    let theme = horizon_client::ui_theme::active_theme();
-                    (theme.is_horizon || theme.is_nightly || theme.is_custom)
-                        && !horizon_client::ui_theme::motion::reduced_motion()
-                        && !horizon_client::ui_theme::motion::launcher_animations_disabled()
-                })
+                || theme_animated
                 || self.wardrobe.is_animating()
                 || (self.catalog.page == Page::SkinOnline && self.skin_online.is_animating())
                 || self
                     .feedback
-                    .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(280))
-            {
-                16
+                    .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(280));
+            let frame_ms = if active_ui {
+                if low_ram || self.catalog.config.battery_perf_mode { 33 } else { 16 }
+            } else if live_wallpaper {
+                100
+            } else if self.login.pending() {
+                120
+            } else if low_ram {
+                200
             } else {
-                50
+                80
             };
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
             events.set_control_flow(ControlFlow::WaitUntil(
                 Instant::now() + Duration::from_millis(frame_ms),
             ));

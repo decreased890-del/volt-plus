@@ -486,9 +486,9 @@ pub fn download(home: &Path, index: usize) -> Result<String, String> {
 pub fn frame_size(source: [u32; 2], viewport: [u32; 2]) -> [u32; 2] {
     let size = frame_size_capped(source, viewport);
     if horizon_client::android_runtime::is_low_ram_android() {
-        // 32-bit ARMv7 phones (typically 2-3 GiB RAM, e.g. Infinix Hot 8 / PowerVR GE8320)
-        // stall if reading back 960x540 RGBA via glReadPixels every 60 ms; cap them to 640x360.
-        let (max_w, max_h) = if cfg!(target_pointer_width = "32") {
+        let ram_mib = horizon_client::android_runtime::total_ram_mib();
+        // 32-bit ARMv7 and <= 4 GB phones stall when reading back 960x540 RGBA via glReadPixels.
+        let (max_w, max_h) = if cfg!(target_pointer_width = "32") || (ram_mib > 0 && ram_mib <= 4_200) {
             (640u32, 360u32)
         } else {
             (960u32, 540u32)

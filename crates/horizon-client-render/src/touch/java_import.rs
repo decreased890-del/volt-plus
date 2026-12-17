@@ -1147,7 +1147,7 @@ fn import_zalith(value: &Value, file_name: &str) -> Result<Settings, String> {
             btn.third_key = tokens.get(2).cloned().unwrap_or_default();
             btn.fourth_key = tokens.get(3).cloned().unwrap_or_default();
             btn.custom_label = label;
-            btn.always_visible = in_menu;
+            btn.always_visible = tokens.iter().any(|t| t == "action:horizon.toggle_controls");
             btn.layer_id = layer_uuid.clone();
             btn.hidden = layer_hide;
             btn.layouts = [placement; 3];
@@ -1258,7 +1258,7 @@ fn push_fcl_button(
         };
         passthrough |= ev["pointerFollow"].as_bool().unwrap_or(false);
         toggleable |= ev["autoKeep"].as_bool().unwrap_or(false);
-        swipeable |= ev["movable"].as_bool().unwrap_or(false);
+        swipeable |= ev["swipeable"].as_bool().unwrap_or(false);
         if ev["openMenu"].as_bool().unwrap_or(false)
             && !tokens.iter().any(|t| t == "action:horizon.open_menu")
         {
@@ -1348,7 +1348,7 @@ fn push_fcl_button(
     out_btn.third_key = tokens.get(2).cloned().unwrap_or_default();
     out_btn.fourth_key = tokens.get(3).cloned().unwrap_or_default();
     out_btn.custom_label = label;
-    out_btn.always_visible = in_menu;
+    out_btn.always_visible = tokens.iter().any(|t| t == "action:horizon.toggle_controls");
     out_btn.layer_id = layer_id.to_owned();
     out_btn.hidden = hidden;
     out_btn.layouts = [placement; 3];

@@ -977,7 +977,7 @@ impl Settings {
             self.toggle_sprint = latched;
         }
         self.virtual_mouse_sensitivity = if self.virtual_mouse_sensitivity.is_finite() {
-            self.virtual_mouse_sensitivity.clamp(0.25, 3.0)
+            self.virtual_mouse_sensitivity.clamp(0.25, 8.0)
         } else {
             1.0
         };
@@ -997,7 +997,7 @@ impl Settings {
             1.0
         };
         self.gyro_sensitivity = if self.gyro_sensitivity.is_finite() {
-            self.gyro_sensitivity.clamp(0.1, 3.0)
+            self.gyro_sensitivity.clamp(0.1, 10.0)
         } else {
             1.0
         };
@@ -1011,13 +1011,13 @@ impl Settings {
         if !self.sensitivity.is_finite() {
             self.sensitivity = 1.0;
         }
-        self.sensitivity = self.sensitivity.clamp(0.1, 3.0);
+        self.sensitivity = self.sensitivity.clamp(0.1, 10.0);
         for value in [
             &mut self.sensitivity_horizontal,
             &mut self.sensitivity_vertical,
         ] {
             *value = if value.is_finite() {
-                value.clamp(0.1, 3.0)
+                value.clamp(0.1, 10.0)
             } else {
                 1.0
             };
@@ -1146,9 +1146,19 @@ impl Settings {
         {
             std::fs::create_dir_all(parent)?;
         }
-        let temp = path.with_extension("json.tmp");
-        std::fs::write(&temp, serde_json::to_vec_pretty(self)?)?;
-        std::fs::rename(temp, path)
+        static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let temp = path.with_extension(format!("json.{}.{seq}.tmp", std::process::id()));
+        let bytes = serde_json::to_vec_pretty(self)?;
+        if let Err(err) = std::fs::write(&temp, bytes) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(err);
+        }
+        if let Err(err) = std::fs::rename(&temp, path) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(err);
+        }
+        Ok(())
     }
     pub fn sanitize_profile_name(name: &str) -> String {
         let cleaned: String = name

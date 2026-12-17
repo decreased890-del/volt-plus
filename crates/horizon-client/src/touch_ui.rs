@@ -10460,14 +10460,14 @@ pub fn touch_hud_editor(
                     tc.clicked = true;
                     return false;
                 }
+                crate::touch::Settings::flush_async_saves();
                 let _ = tc.settings.save_replace_preset(std::path::Path::new("."));
-                tc.settings.save_async();
                 tc.clicked = true;
                 return true;
             }
             if inside(back_r) {
                 tc.settings = ed.original.clone();
-                tc.settings.save_async();
+                crate::touch::Settings::flush_async_saves();
                 tc.clicked = true;
                 return true;
             }
@@ -10547,8 +10547,8 @@ pub fn touch_hud_editor(
                     tc.clicked = true;
                     return false;
                 }
+                crate::touch::Settings::flush_async_saves();
                 let _ = tc.settings.save_replace_preset(std::path::Path::new("."));
-                tc.settings.save_async();
                 tc.clicked = true;
                 return true;
             }
@@ -10592,10 +10592,10 @@ pub fn touch_hud_editor(
                     tc.clicked = true;
                     return false;
                 }
+                crate::touch::Settings::flush_async_saves();
                 let _ = tc
                     .settings
                     .save_new_preset(std::path::Path::new("."), &name, &desc);
-                tc.settings.save_async();
                 tc.clicked = true;
                 return true;
             }

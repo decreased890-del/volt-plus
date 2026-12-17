@@ -39,7 +39,7 @@
         <activity-alias android:name="io.github.juanluci.starling.StarlingActivity" tools:node="remove" />
         <!-- Records the screen from the game's own overlay (see RecorderService). -->
         <service android:name="dev.horizon.android.RecorderService" android:exported="false" android:foregroundServiceType="mediaProjection" android:stopWithTask="true" />
-        <activity android:name="dev.horizon.android.HorizonActivity" android:exported="false" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|density|screenLayout" android:windowSoftInputMode="adjustResize" android:theme="@style/HorizonGameTheme">
+        <activity android:name="dev.horizon.android.HorizonActivity" android:exported="false" android:launchMode="singleTask" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|density|screenLayout" android:windowSoftInputMode="adjustResize" android:theme="@style/HorizonGameTheme">
             <meta-data android:name="android.app.lib_name" android:value="horizon_android" />
             <meta-data android:name="android.app.func_name" android:value="horizon_on_create" />
         </activity>

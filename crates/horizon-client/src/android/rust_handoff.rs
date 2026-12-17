@@ -66,9 +66,10 @@ pub fn sync_control_settings(home: &Path) -> Result<(), String> {
         Some((bytes, meta.modified().ok()?))
     };
     let mut best: Option<(&Path, Vec<u8>, std::time::SystemTime, u8)> = None;
-    // Tie-break `sunrise-touch.json` (live stock engine) > `horizon-touch.json` > `volt-touch.json`
-    // because Android FUSE/sdcardfs filesystems can truncate mtimes to 1-2 second granularity.
-    for (rank, candidate) in [(0u8, volt.as_path()), (1u8, legacy_horizon.as_path()), (2u8, game.as_path())] {
+    // Tie-break `volt-touch.json` > `sunrise-touch.json` > `horizon-touch.json` on equal mtime
+    // because Android FUSE/sdcardfs filesystems can truncate mtimes to 1-2 second granularity and
+    // `volt-touch.json` is the canonical file written by both Controls Studio and the bundled engine.
+    for (rank, candidate) in [(0u8, legacy_horizon.as_path()), (1u8, game.as_path()), (2u8, volt.as_path())] {
         if let Some((bytes, mtime)) = read(candidate) {
             let replace = match &best {
                 None => true,
@@ -274,14 +275,26 @@ pub fn sync_graphics_to_launcher(dir: &Path) {
         "mods.txt",
         "player.txt",
     ] {
-        let engine = dir.join(format!("sunrise-{suffix}"));
+        let volt = dir.join(format!("volt-{suffix}"));
+        let legacy_engine = dir.join(format!("sunrise-{suffix}"));
         let launcher = dir.join(format!("horizon-{suffix}"));
-        let Ok(engine_meta) = std::fs::metadata(&engine) else {
-            continue;
+        let pick_meta = |p: &Path| {
+            std::fs::metadata(p)
+                .ok()
+                .filter(|m| m.is_file() && m.len() > 0)
         };
-        if !engine_meta.is_file() || engine_meta.len() == 0 {
-            continue;
-        }
+        let (engine, engine_meta) = match (pick_meta(&volt), pick_meta(&legacy_engine)) {
+            (Some(vm), Some(lm)) => {
+                if lm.modified().ok() > vm.modified().ok() {
+                    (legacy_engine, lm)
+                } else {
+                    (volt, vm)
+                }
+            }
+            (Some(vm), None) => (volt, vm),
+            (None, Some(lm)) => (legacy_engine, lm),
+            (None, None) => continue,
+        };
         let should_copy = match (
             engine_meta.modified().ok(),
             std::fs::metadata(&launcher).ok().and_then(|m| m.modified().ok()),
@@ -367,7 +380,8 @@ pub fn save_launcher_options(path: &Path, settings: &horizon_client::settings::S
     }
     let before = dir
         .and_then(|d| {
-            std::fs::read_to_string(d.join("sunrise-graphics.txt"))
+            std::fs::read_to_string(d.join("volt-graphics.txt"))
+                .or_else(|_| std::fs::read_to_string(d.join("sunrise-graphics.txt")))
                 .or_else(|_| std::fs::read_to_string(d.join("horizon-graphics.txt")))
                 .ok()
         })
@@ -380,14 +394,27 @@ pub fn save_launcher_options(path: &Path, settings: &horizon_client::settings::S
         let before_options = horizon_client::settings::Settings::load(path).serialize();
         let after_options = settings.serialize();
         merge_graphics_changes(path, &before_options, &after_options);
-        if let Some(dir) = dir {
-            settings.save_companions_without_touch(dir);
-        }
     } else {
-        settings.save_without_touch(path);
+        let data = settings.serialize();
+        let part = path.with_extension("txt.partial");
+        if std::fs::write(&part, &data).is_ok() {
+            let _ = std::fs::rename(part, path);
+        } else {
+            let _ = std::fs::write(path, &data);
+        }
     }
     if let Some(dir) = dir {
-        merge_graphics_changes(&dir.join("sunrise-graphics.txt"), &before, &after);
+        settings.save_non_graphics_companions(dir);
+        let volt_gfx = dir.join("volt-graphics.txt");
+        merge_graphics_changes(&volt_gfx, &before, &after);
+        let legacy_gfx = dir.join("sunrise-graphics.txt");
+        if legacy_gfx.is_file() {
+            merge_graphics_changes(&legacy_gfx, &before, &after);
+        }
+        let horizon_gfx = dir.join("horizon-graphics.txt");
+        if horizon_gfx.is_file() {
+            merge_graphics_changes(&horizon_gfx, &before, &after);
+        }
     }
 }
 
@@ -453,6 +480,33 @@ pub fn patch_touch_fields(home: &Path, patches: &[(&str, serde_json::Value)]) {
     }
 }
 
+fn copy_mods_tree(from: &Path, to: &Path) {
+    if std::fs::create_dir_all(to).is_err() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(from) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let src = entry.path();
+        if ft.is_dir() {
+            copy_mods_tree(&src, &to.join(entry.file_name()));
+        } else if ft.is_file() {
+            let mut target = to.join(entry.file_name());
+            if target.extension().is_some_and(|e| e == "hmod") {
+                target.set_extension("smod");
+            }
+            let _ = std::fs::copy(&src, &target);
+        }
+    }
+}
+
 /// Synchronizes Volt Plus's `horizon-*` settings, touch controls, and mod lists in `dir` to
 /// the `sunrise-*` filenames read by the bundled `rust` engine so edits in Volt Plus always
 /// take effect immediately on the next launch.
@@ -464,6 +518,7 @@ fn sync_horizon_files_to_rust(dir: &Path) {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(rest) = name
             .strip_prefix("horizon")
+            .or_else(|| name.strip_prefix("volt").filter(|r| matches!(*r, "-mods" | "-native-mods")))
             .filter(|rest| rest.starts_with(['-', '_']))
         else {
             continue;
@@ -479,17 +534,7 @@ fn sync_horizon_files_to_rust(dir: &Path) {
             if to.exists() { continue; }
             let _ = std::fs::copy(&from, &to);
         } else if matches!(rest, "-mods" | "-native-mods") {
-            if std::fs::create_dir_all(&to).is_ok()
-                && let Ok(files) = std::fs::read_dir(&from)
-            {
-                for file in files.flatten().filter(|f| f.path().is_file()) {
-                    let mut target = to.join(file.file_name());
-                    if target.extension().is_some_and(|e| e == "hmod") {
-                        target.set_extension("smod");
-                    }
-                    let _ = std::fs::copy(file.path(), &target);
-                }
-            }
+            copy_mods_tree(&from, &to);
         }
     }
 }

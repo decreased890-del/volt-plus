@@ -253,6 +253,18 @@ impl Login {
             self.message = e;
         }
     }
+    pub fn open_ely_register(&mut self) {
+        if let Err(e) = crate::platform::open_login_url("https://ely.by/register") {
+            self.message = e;
+        } else {
+            self.message = "Opened Ely.by registration in your browser. Return here to sign in.".into();
+        }
+    }
+    pub fn wake(&self) {
+        if self.pending() {
+            account::wake_sign_in_poll();
+        }
+    }
     pub fn session(id: &str) -> Result<Option<(Account, Secrets)>, String> {
         account::session::selected_session(id.trim())
     }
@@ -701,10 +713,19 @@ impl Login {
                 Action::SubmitEly,
                 true,
             );
+            let half = (w - 48.0) * 0.5;
             button(
                 ui,
                 targets,
-                [x + 20.0, footer_y - 48.0, w - 40.0, 36.0],
+                [x + 20.0, footer_y - 48.0, half, 36.0],
+                "Create account",
+                Action::CreateElyAccount,
+                false,
+            );
+            button(
+                ui,
+                targets,
+                [x + 28.0 + half, footer_y - 48.0, half, 36.0],
                 "Back to accounts",
                 Action::Account,
                 false,
@@ -810,6 +831,10 @@ impl Login {
             login_muted(),
             if self.signed_in {
                 "Microsoft · Connected"
+            } else if matches!(&self.state, Some(SignInState::Working(_))) {
+                "Microsoft · Finishing sign-in..."
+            } else if self.pending() {
+                "Microsoft · Waiting for browser..."
             } else {
                 "Microsoft · Not connected"
             },
@@ -872,6 +897,8 @@ impl Login {
         }
         let message = if matches!(&self.state, Some(SignInState::Starting)) {
             "Requesting a sign-in code..."
+        } else if matches!(&self.state, Some(SignInState::Working(_))) {
+            "Finishing Microsoft sign-in..."
         } else {
             self.message.as_str()
         };

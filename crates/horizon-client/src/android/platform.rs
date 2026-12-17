@@ -607,7 +607,7 @@ pub fn field_at(p: [f32; 2]) -> bool {
     })
 }
 
-/// Only Microsoft's device-code verification pages can be opened by the login panel.
+/// Only Microsoft's sign-in/verification pages and Ely.by's account pages can be opened by the login panel.
 pub fn open_login_url(url: &str) -> Result<(), String> {
     let fixed = [
         "https://www.microsoft.com/link",
@@ -615,6 +615,8 @@ pub fn open_login_url(url: &str) -> Result<(), String> {
         "https://microsoft.com/devicelogin",
         "https://www.microsoft.com/devicelogin",
         "https://aka.ms/mce-reviewappid",
+        "https://ely.by/register",
+        "https://ely.by/skins",
     ]
     .contains(&url);
     let verification = url::Url::parse(url).is_ok_and(|u| {
@@ -644,7 +646,7 @@ pub fn open_login_url(url: &str) -> Result<(), String> {
             && u.fragment().is_none()
     });
     if !fixed && !authorize && !verification {
-        return Err("Unexpected Microsoft sign-in URL.".into());
+        return Err("Unexpected sign-in URL.".into());
     }
     crate::APP.with(|slot| {
         let app = slot.borrow();

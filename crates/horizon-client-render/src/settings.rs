@@ -691,8 +691,8 @@ impl Settings {
             self.save_companions_without_touch(dir);
         }
     }
-    /// Write companion option files (`horizon-graphics.txt`, controller, keypad, extras, mods)
-    /// without touching `options.txt` or `horizon-touch.json`.
+    /// Write companion option files (`volt-graphics.txt`, controller, keypad, extras, mods)
+    /// without touching `options.txt` or `volt-touch.json`.
     pub fn save_companions_without_touch(&self, dir: &Path) {
         self.describe_for_crashes();
         self.horizon.save(dir);
@@ -700,6 +700,15 @@ impl Settings {
         let _ = self.keypad.save(&dir.join("volt-keypad.json"));
         self.extras.save(dir);
         self.mods.save(dir);
+    }
+    /// Write controller, keypad, and extras companions without clobbering `volt-graphics.txt`
+    /// (which is diff-merged separately to keep engine-only keys) or `volt-mods.txt` (which is
+    /// saved directly by the Mods toggle screen).
+    pub fn save_non_graphics_companions(&self, dir: &Path) {
+        self.describe_for_crashes();
+        self.controller.save(dir);
+        let _ = self.keypad.save(&dir.join("volt-keypad.json"));
+        self.extras.save(dir);
     }
     /// Volume of a sound source (master excluded).
     pub fn volume(&self, source: &str) -> f32 {

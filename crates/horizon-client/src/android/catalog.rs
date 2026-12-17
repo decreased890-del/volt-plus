@@ -263,7 +263,42 @@ pub(super) fn apply_low_memory_gameplay_limits(
     settings: &mut horizon_client::settings::Settings,
     low_memory: bool,
 ) {
-    if low_memory {
+    let ram_mib = horizon_client::android_runtime::total_ram_mib();
+    if horizon_client::android_runtime::is_ultra_low_ram_android() {
+        // 2 GB RAM class phones: cap spawn/meshing footprint tightly so joining a world
+        // does not hit Android LMKD or stall on chunk uploads.
+        settings.render_distance = settings.render_distance.min(4);
+        settings.simulation_distance = settings.simulation_distance.min(4);
+        settings.max_fps = settings.max_fps.min(60);
+        settings.vsync = true;
+        settings.menu_blur = 0;
+        settings.clouds = "false".into();
+        settings.particles = 2;
+        settings.entity_shadows = false;
+        settings.biome_blend = 0;
+        settings.mipmap_levels = 0;
+        settings.cutout_leaves = false;
+        settings.entity_distance = settings.entity_distance.min(0.5);
+        settings.horizon.present_mode = horizon_client::graphics::PresentMode::Fifo;
+        settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.min(512);
+        settings.horizon.texture_budget_mib = if settings.horizon.texture_budget_mib == 0 {
+            64
+        } else {
+            settings.horizon.texture_budget_mib.min(64)
+        };
+        settings.horizon.workers = 1;
+        settings.horizon.animated_textures = false;
+    } else if ram_mib > 0 && ram_mib <= 4_200 {
+        settings.render_distance = settings.render_distance.min(6);
+        settings.simulation_distance = settings.simulation_distance.min(5);
+        settings.horizon.present_mode = horizon_client::graphics::PresentMode::Fifo;
+        settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.min(1024);
+        settings.horizon.workers = if settings.horizon.workers == 0 {
+            2
+        } else {
+            settings.horizon.workers.min(2)
+        };
+    } else if low_memory {
         // Loading the initial spawn can briefly hold generated, lit and meshed chunks at once.
         // Keep the opening footprint conservative on phones where Android reports <= 6.5 GiB.
         settings.render_distance = settings.render_distance.min(8);
@@ -541,22 +576,35 @@ impl Config {
                 settings.vsync = true;
                 settings.menu_blur = 0;
                 settings.horizon.present_mode = horizon_client::graphics::PresentMode::Fifo;
-            } else if self.max_fps_mode || self.super_perf_mode {
-                settings.max_fps = 260;
-                settings.vsync = false;
-                settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
+            } else if self.super_perf_mode
+                || (self.max_fps_mode && !horizon_client::android_runtime::is_ultra_low_ram_android())
+            {
+                let low_ram = horizon_client::android_runtime::is_low_ram_android();
+                settings.max_fps = if low_ram && !self.super_perf_mode { 60 } else { 260 };
+                settings.vsync = low_ram && !self.super_perf_mode;
+                settings.horizon.present_mode = if low_ram && !self.super_perf_mode {
+                    horizon_client::graphics::PresentMode::Fifo
+                } else {
+                    horizon_client::graphics::PresentMode::Immediate
+                };
                 settings.inactivity_fps_limit = "minimized".into();
             } else if !settings.vsync || settings.max_fps >= 260 {
-                settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
+                settings.horizon.present_mode = if horizon_client::android_runtime::is_low_ram_android() {
+                    horizon_client::graphics::PresentMode::Fifo
+                } else {
+                    horizon_client::graphics::PresentMode::Immediate
+                };
                 settings.inactivity_fps_limit = "minimized".into();
             }
             options_dirty = true;
         }
         if changed("fast_chunk_upload") || changed("super_perf_mode") {
+            let ultra_low = horizon_client::android_runtime::is_ultra_low_ram_android();
             if self.fast_chunk_upload {
-                settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.max(4096);
+                let target = if ultra_low { 1024 } else { 4096 };
+                settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.max(target);
             } else if !self.super_perf_mode {
-                settings.horizon.upload_budget_kib = 2048;
+                settings.horizon.upload_budget_kib = if ultra_low { 512 } else { 2048 };
             }
             options_dirty = true;
         }
@@ -1623,9 +1671,25 @@ impl Catalog {
                     }
                     horizon_client::content_files::Kind::Mods => name
                         .strip_suffix(".hmod")
+                        .or_else(|| name.strip_suffix(".smod"))
                         .or_else(|| name.strip_suffix(".hnmod"))
                         .or_else(|| name.strip_suffix(".jar"))
-                        .is_some_and(|id| on.enabled.contains(id) && !on.disabled.contains(id)),
+                        .is_some_and(|raw_id| {
+                            let base_id = raw_id
+                                .find('-')
+                                .filter(|&i| {
+                                    raw_id[i + 1..]
+                                        .chars()
+                                        .next()
+                                        .is_some_and(|c| c.is_ascii_digit())
+                                })
+                                .map(|i| &raw_id[..i])
+                                .unwrap_or(raw_id);
+                            let clean_id = horizon_client::jar_transpiler::sanitize_mod_id(base_id);
+                            [raw_id, base_id, clean_id.as_str()]
+                                .into_iter()
+                                .any(|id| on.enabled.contains(id) && !on.disabled.contains(id))
+                        }),
                 };
                 let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
                 let badge = match kind {
@@ -3513,6 +3577,14 @@ impl Catalog {
                         let _ = horizon_client::jar_transpiler::install_builtin_horizon_mod(bid, &game);
                     }
                     on.save(&game);
+                    let legacy_mods = game.join("horizon-mods.txt");
+                    if legacy_mods.is_file() {
+                        let _ = std::fs::remove_file(&legacy_mods);
+                    }
+                    let sunrise_mods = game.join("sunrise-mods.txt");
+                    if sunrise_mods.is_file() {
+                        let _ = std::fs::copy(game.join("volt-mods.txt"), &sunrise_mods);
+                    }
                     self.status = "Mod updated and ready in-game".into();
                     self.refresh(home);
                     return;
@@ -3543,6 +3615,14 @@ impl Catalog {
                     }
                 }
                 on.save(&game);
+                let legacy_mods = game.join("horizon-mods.txt");
+                if legacy_mods.is_file() {
+                    let _ = std::fs::remove_file(&legacy_mods);
+                }
+                let sunrise_mods = game.join("sunrise-mods.txt");
+                if sunrise_mods.is_file() {
+                    let _ = std::fs::copy(game.join("volt-mods.txt"), &sunrise_mods);
+                }
             }
             horizon_client::content_files::Kind::Packs => {
                 let id = format!("file/{}", item.file);

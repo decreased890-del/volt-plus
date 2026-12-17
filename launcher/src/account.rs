@@ -375,6 +375,14 @@ fn ms_tokens(status: u16, v: &Value) -> Result<MsTokens, String> {
     }
 }
 
+static POLL_WAKE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Nudge any in-flight device-code sign-in poll to re-check immediately (for example,
+/// when the player returns from the browser on Android after confirming login).
+pub fn wake_sign_in_poll() {
+    POLL_WAKE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Wait for the player to finish in the browser, polling as asked, until the code expires or
 /// `cancelled` says stop.
 pub fn wait_for_sign_in(
@@ -385,6 +393,7 @@ pub fn wait_for_sign_in(
 ) -> Result<MsTokens, String> {
     let mut interval = code.interval;
     loop {
+        let seen_wake = POLL_WAKE.load(std::sync::atomic::Ordering::Relaxed);
         let until = std::time::Instant::now() + Duration::from_secs(interval);
         while std::time::Instant::now() < until {
             if cancelled() {
@@ -393,18 +402,24 @@ pub fn wait_for_sign_in(
             if now() >= code.expires_at {
                 return Err("The sign-in code expired. Start again.".into());
             }
+            if POLL_WAKE.load(std::sync::atomic::Ordering::Relaxed) != seen_wake {
+                interval = code.interval;
+                break;
+            }
             std::thread::sleep(Duration::from_millis(100));
         }
         if now() > code.expires_at {
             return Err("The sign-in code expired. Start again.".into());
         }
         match poll(ep, client_id, code)? {
-            Poll::Pending => {}
+            Poll::Pending => {
+                interval = code.interval;
+            }
             Poll::SlowDown => interval = interval.saturating_add(5),
             Poll::Retry(after) => {
                 interval = interval
                     .saturating_mul(2)
-                    .min(60)
+                    .min(15)
                     .max(after)
                     .min(code.expires_at.saturating_sub(now()).max(1))
             }

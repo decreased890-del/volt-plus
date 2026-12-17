@@ -434,6 +434,7 @@ pub(super) enum Action {
     MicrosoftAccount,
     OfflineAccount,
     SubmitEly,
+    CreateElyAccount,
     SavedAccounts,
     SavedPage(bool),
     SelectAccount(usize),
@@ -9568,11 +9569,11 @@ impl Launcher {
                 let btn_scale = format!("{:.0}%", touch_cfg.button_scale * 100.0);
                 let ptr_size = format!("{:.0}%", touch_cfg.virtual_mouse_pointer_scale * 100.0);
                 let gyro_sens = format!("{:.0}%", touch_cfg.gyro_sensitivity * 100.0);
-                let touch_sens_frac = ((touch_cfg.sensitivity - 0.20) / 2.30).clamp(0.0, 1.0);
+                let touch_sens_frac = ((touch_cfg.sensitivity - 0.10) / 9.90).clamp(0.0, 1.0);
                 let btn_scale_frac = ((touch_cfg.button_scale - 0.50) / 1.50).clamp(0.0, 1.0);
                 let ptr_size_frac =
                     ((touch_cfg.virtual_mouse_pointer_scale - 0.50) / 1.50).clamp(0.0, 1.0);
-                let gyro_sens_frac = ((touch_cfg.gyro_sensitivity - 0.20) / 2.80).clamp(0.0, 1.0);
+                let gyro_sens_frac = ((touch_cfg.gyro_sensitivity - 0.10) / 9.90).clamp(0.0, 1.0);
                 let mouse_sens_frac = opts.sensitivity.clamp(0.0, 1.0);
                 let scheme_str = touch_cfg.mode.label();
                 let zone_str = touch_cfg.joystick_style.move_area.label();
@@ -11095,6 +11096,8 @@ impl Launcher {
                 }
             }
             Some(Action::OpenControlEditor) => {
+                self.flush_pending_saves(true);
+                horizon_client::touch::Settings::flush_async_saves();
                 let game_home = self.catalog.config.game_home(&self.home);
                 let _ = crate::rust_handoff::sync_control_settings(&game_home);
                 let mut tc = horizon_client::touch::TouchControls::default();
@@ -11106,6 +11109,7 @@ impl Launcher {
             }
             Some(Action::CloseControlEditor) => {
                 if let Some(mut tc) = self.control_editor.take() {
+                    horizon_client::touch::Settings::flush_async_saves();
                     let game_home = self.catalog.config.game_home(&self.home);
                     let saved = if !tc.settings.is_default_preset() {
                         tc.settings.save_replace_preset(&game_home).is_ok()
@@ -11115,6 +11119,7 @@ impl Launcher {
                     if saved {
                         crate::rust_handoff::mirror_launcher_touch(&game_home);
                     }
+                    self.mouse_touch = tc.settings.clone();
                     self.pending_touch_settings_save = false;
                     self.invalidate_settings_cache();
                     self.catalog.status = format!(
@@ -11311,13 +11316,13 @@ impl Launcher {
             }
             Some(Action::TouchSensDelta(delta)) => {
                 self.modify_touch_settings(|t| {
-                    t.sensitivity = (t.sensitivity + delta).clamp(0.10, 3.0);
+                    t.sensitivity = (t.sensitivity + delta).clamp(0.10, 10.0);
                 });
             }
             Some(Action::VirtualMouseSpeedDelta(delta)) => {
                 self.modify_touch_settings(|t| {
                     t.virtual_mouse_sensitivity =
-                        (t.virtual_mouse_sensitivity + delta).clamp(0.25, 3.0);
+                        (t.virtual_mouse_sensitivity + delta).clamp(0.25, 8.0);
                 });
             }
             Some(Action::ButtonScaleDelta(delta)) => {
@@ -11356,7 +11361,7 @@ impl Launcher {
             }
             Some(Action::GyroSensDelta(delta)) => {
                 self.modify_touch_settings(|t| {
-                    t.gyro_sensitivity = (t.gyro_sensitivity + delta).clamp(0.10, 3.0);
+                    t.gyro_sensitivity = (t.gyro_sensitivity + delta).clamp(0.10, 10.0);
                 });
             }
             Some(Action::ToggleVirtualMouseEnabled) => {
@@ -11674,6 +11679,7 @@ impl Launcher {
                     self.login.start_ely();
                 }
             }
+            Some(Action::CreateElyAccount) => self.login.open_ely_register(),
             Some(Action::CloseLogin) => {
                 self.login.hide();
                 crate::platform::hide();
@@ -13566,8 +13572,8 @@ impl Launcher {
                 self.modify_game_settings(|s| s.fov = fov.clamp(30.0, 110.0));
             }
             Action::TouchSensDelta(_) => {
-                let v = ((0.10 + t * 2.90) * 100.0).round() / 100.0;
-                self.modify_touch_settings(|ts| ts.sensitivity = v.clamp(0.10, 3.0));
+                let v = ((0.10 + t * 9.90) * 100.0).round() / 100.0;
+                self.modify_touch_settings(|ts| ts.sensitivity = v.clamp(0.10, 10.0));
             }
             Action::MouseSensDelta(_) => {
                 let v = ((0.05 + t * 0.95) * 100.0).round() / 100.0;
@@ -13590,8 +13596,8 @@ impl Launcher {
                 });
             }
             Action::GyroSensDelta(_) => {
-                let v = ((0.10 + t * 2.90) * 100.0).round() / 100.0;
-                self.modify_touch_settings(|ts| ts.gyro_sensitivity = v.clamp(0.10, 3.0));
+                let v = ((0.10 + t * 9.90) * 100.0).round() / 100.0;
+                self.modify_touch_settings(|ts| ts.gyro_sensitivity = v.clamp(0.10, 10.0));
             }
             Action::UiOpacityDelta(_) => {
                 let v = ((0.10 + t * 0.90) * 100.0).round() / 100.0;
@@ -13703,10 +13709,11 @@ impl Launcher {
                     };
                     crate::platform::show(&text);
                 }
-                if ended {
+                if ended && !closed && tc.editor.is_some() {
                     tc.settings.save_async();
                 }
                 if closed || tc.editor.is_none() {
+                    horizon_client::touch::Settings::flush_async_saves();
                     let saved = if !tc.settings.is_default_preset() {
                         tc.settings.save_replace_preset(&game_home).is_ok()
                     } else {
@@ -13715,6 +13722,7 @@ impl Launcher {
                     if saved {
                         crate::rust_handoff::mirror_launcher_touch(&game_home);
                     }
+                    self.mouse_touch = tc.settings.clone();
                     self.pending_touch_settings_save = false;
                     self.catalog.status = format!(
                         "Saved {} preset '{}' (controls/{}/{}.json).",
