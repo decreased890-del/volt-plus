@@ -99,6 +99,8 @@ public class StarlingActivity extends NativeActivity {
 
     /** The build with native mods loaded in place of the APK's library (android_lib.rs). */
     private static final String GAME_LIBRARY = "STARLING_GAME_LIBRARY";
+    /** The patched Volt entry library dispatched by the thin `libsunrise_android.so` trampoline. */
+    private static final String ENTRY_LIBRARY = "VOLT_ENTRY_LIBRARY";
     /** Whether the bundled stock v0.9.1 dynamic runtime is available for Compile v2 native mods. */
     private static final String STOCK_RUNTIME = "VOLT_STOCK_RUNTIME";
     /** Set while handing `starling_on_create` over to the bundled stock runtime (cleared inside). */
@@ -136,6 +138,7 @@ public class StarlingActivity extends NativeActivity {
         stockRuntimeActive = false;
         try {
             Os.unsetenv(GAME_LIBRARY);
+            Os.unsetenv(ENTRY_LIBRARY);
             Os.unsetenv(STOCK_RUNTIME_ACTIVE);
             Os.setenv(STOCK_RUNTIME, NativeMods.stockLibrary(this) != null ? "1" : "0", true);
         } catch (ErrnoException e) {
@@ -175,6 +178,17 @@ public class StarlingActivity extends NativeActivity {
                     // Nothing was set.
                 }
                 NativeMods.failedStock(this, e.getMessage());
+            }
+        }
+        File volt = NativeMods.voltLibrary(this);
+        if (volt != null) {
+            try {
+                // Keep STARLING_GAME_LIBRARY unset so native_builds.rs::running() stays None.
+                Os.setenv(ENTRY_LIBRARY, volt.getPath(), true);
+                System.load(volt.getPath());
+                return;
+            } catch (ErrnoException e) {
+                throw new UnsatisfiedLinkError("VOLT_ENTRY_LIBRARY: " + e.getMessage());
             }
         }
         System.loadLibrary("sunrise_android");
@@ -220,15 +234,35 @@ public class StarlingActivity extends NativeActivity {
                 : null;
     }
 
-    /** Whether the next launch for `playerDir` would use the stock Starling v0.9.1 runtime. */
+    /** Whether the next launch for `playerDir` would use the stock base v0.9.1 runtime. */
     public static boolean isStockRuntimePending(Context context, String playerDir) {
         return NativeMods.stockLibrary(context) != null
-                && NativeMods.hasActiveStoreLibs(context, playerDir);
+                && NativeMods.isStockRuntimePending(context, playerDir);
     }
 
-    /** Pause staged native-mod runtimes so the next launch opens the patched Volt UI engine. */
+    /** Returns the next launch to Volt UI while keeping API-only mods staged on hybrid arm64. */
     public static void clearStockRuntime(Context context) {
-        NativeMods.clearStock(context);
+        if (NativeMods.voltLibrary(context) != null) {
+            NativeMods.clearCompatOptIn(context);
+        } else {
+            NativeMods.clearStock(context);
+        }
+    }
+
+    /** Comma-separated active mixin mod IDs paused in Volt UI until the user opts into stock v0.9.1. */
+    public static String pendingMixinMods(Context context, String playerDir) {
+        if (NativeMods.voltLibrary(context) == null || NativeMods.stockLibrary(context) == null) {
+            return "";
+        }
+        return NativeMods.pendingMixinOptInLabel(context, playerDir);
+    }
+
+    /** Records explicit opt-in to the bundled base v0.9.1 runtime for active mixin mods. */
+    public static boolean enableCompatRuntime(Context context, String playerDir) {
+        if (NativeMods.stockLibrary(context) == null) {
+            return false;
+        }
+        return NativeMods.setCompatOptIn(context, playerDir);
     }
 
     /** Worlds/packs path shared by Open Folder and the Files document provider.
@@ -358,6 +392,15 @@ public class StarlingActivity extends NativeActivity {
                     this,
                     "Running base Rust v0.9.1 for active native mods. Disable them or tap Return to Volt UI in the launcher.",
                     Toast.LENGTH_LONG).show();
+        } else {
+            String skippedMixins = pendingMixinMods(this, playerFolder(this));
+            if (!skippedMixins.isEmpty()) {
+                Toast.makeText(
+                        this,
+                        "Skipped mixin mod(s) to keep Volt UI: " + skippedMixins
+                                + ". Enable the base runtime in Mods or the launcher to run them.",
+                        Toast.LENGTH_LONG).show();
+            }
         }
         displayPreferences = new DisplayPreferences(this);
         gameRecording = new GameRecording(this);

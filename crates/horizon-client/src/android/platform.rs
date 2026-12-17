@@ -859,10 +859,48 @@ pub fn is_stock_runtime_pending(player_folder: &std::path::Path) -> bool {
     .unwrap_or(false)
 }
 
-/// Pauses staged native-mod runtimes so the next launch uses the patched Volt UI engine.
+/// Returns the next launch to the patched Volt UI engine.
 pub fn clear_stock_runtime() {
     let _ = with_context(|env, activity| {
         env.call_method(activity, "clearStockRuntime", "()V", &[])?;
+        Ok(())
+    });
+}
+
+/// Comma-separated active mixin mod IDs paused in Volt UI until the user opts into the base runtime.
+pub fn pending_mixin_mods(player_folder: &std::path::Path) -> String {
+    let player_str = player_folder.to_string_lossy().into_owned();
+    with_context(|env, activity| {
+        let j_player = JObject::from(env.new_string(&player_str)?);
+        let obj = env
+            .call_method(
+                activity,
+                "pendingMixinMods",
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(&j_player)],
+            )?
+            .l()?;
+        if obj.is_null() {
+            return Ok(String::new());
+        }
+        let text = jni::objects::JString::from(obj);
+        let value: String = env.get_string(&text)?.into();
+        Ok(value)
+    })
+    .unwrap_or_default()
+}
+
+/// Opens an explicit confirmation dialog before opting `player_folder` into the base v0.9.1 runtime.
+pub fn confirm_compat_runtime(player_folder: &std::path::Path) {
+    let player_str = player_folder.to_string_lossy().into_owned();
+    let _ = with_context(|env, activity| {
+        let j_player = JObject::from(env.new_string(&player_str)?);
+        env.call_method(
+            activity,
+            "confirmCompatRuntime",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&j_player)],
+        )?;
         Ok(())
     });
 }

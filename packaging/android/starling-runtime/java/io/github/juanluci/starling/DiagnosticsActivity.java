@@ -326,7 +326,12 @@ public final class DiagnosticsActivity extends Activity {
             @Override public void run() {
                 try {
                     // Lazy: even a broken native library cannot prevent the system window opening.
-                    System.loadLibrary("sunrise_android");
+                    java.io.File volt = NativeMods.voltLibrary(DiagnosticsActivity.this);
+                    if (volt != null) {
+                        System.load(volt.getPath());
+                    } else {
+                        System.loadLibrary("sunrise_android");
+                    }
                     final String result = makeReport(privateFolder, game, export);
                     runOnUiThread(new Runnable() {
                         @Override public void run() {

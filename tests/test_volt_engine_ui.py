@@ -80,7 +80,7 @@ class VoltUiTests(unittest.TestCase):
 
     def test_patch_is_limited_to_reviewed_ui_files(self):
         patch = ui.PATCH.read_text()
-        self.assertEqual(patch.count('--- a/'), 92)
+        self.assertEqual(patch.count('--- a/'), 98)
         self.assertEqual(patch.count('--- /dev/null'), 3)
         for expected in ['("Volt",', 'Volt Settings...', 'Page::Video | Page::Credits',
                          'cfg!(target_os = "android") || logs.is_empty()',
@@ -189,5 +189,157 @@ class VoltUiTests(unittest.TestCase):
         self.assertIn('pub fn clear_stock_runtime()', platform_rs)
         self.assertIn('fn stock_runtime_pending_for_display(', launcher_rs)
         self.assertIn('Action::ClearStockRuntime', launcher_pages)
+        self.assertIn('Action::ConfirmCompatRuntime', launcher_pages)
         self.assertIn('Return to Volt UI', launcher_pages)
         self.assertIn('"stock-apk"', patch)
+        self.assertIn('COMPAT_OPT_IN = "compat-opt-in"', native_mods)
+        self.assertIn('VOLT_LIBRARY = "libsunrise_volt.so"', native_mods)
+        self.assertIn('readElf64Needed', native_mods)
+        self.assertIn('activeMixinMods', native_mods)
+        self.assertIn('isCompatOptedIn', native_mods)
+        self.assertIn('clearCompatOptIn', native_mods)
+        self.assertIn('NativeMods.voltLibrary(DiagnosticsActivity.this)', (java_dir / 'DiagnosticsActivity.java').read_text())
+        self.assertIn('VOLT_ENTRY_LIBRARY', starling_activity)
+        self.assertIn('pendingMixinMods', starling_activity)
+        self.assertIn('enableCompatRuntime', starling_activity)
+        self.assertIn('confirmCompatRuntime', horizon_activity)
+        self.assertIn('pub fn pending_mixin_mods(', platform_rs)
+        self.assertIn('pub fn confirm_compat_runtime(', platform_rs)
+        self.assertIn('fn pending_mixins_for_display(', launcher_rs)
+        for token in (
+            'COMPAT_OPT_IN',
+            'is_volt_dynamic_host',
+            'elf64_needs_stock_host',
+            'staged_mixin_mods',
+            'EnableCompatAndRestart',
+            'DisableCompatAndRestart',
+            'needs_stock_mod_host',
+            'running_volt_host',
+            'MAX_SMASH_DUST_PARTICLES',
+            'block_provider_options',
+            'strip_prefix("minecraft:")',
+            'predicted_equipment_modifiers',
+        ):
+            self.assertIn(token, patch)
+        for forbidden in (
+            '--- a/Cargo.toml',
+            '--- a/Cargo.lock',
+            '--- a/crates/sunrise-core/',
+            '--- a/crates/sunrise-mod-api/',
+            '--- a/crates/sunrise-mod-vocab/',
+            '--- a/crates/sunrise-mod-runtime/',
+            '--- a/crates/sunrise-mod-wasm/',
+        ):
+            self.assertNotIn(forbidden, patch)
+
+    def test_volt_host_name_and_elf64_dyn_string_patching(self):
+        import struct
+
+        self.assertEqual(ui.volt_host_name('libsunrise_mod_host.so'), 'libsunrise_mod_volt.so')
+        self.assertEqual(
+            ui.volt_host_name('libsunrise_mod_host-0123456789abcdef.so'),
+            'libsunrise_mod_volt-0123456789abcdef.so',
+        )
+        with self.assertRaises(ValueError):
+            ui.volt_host_name('libsunrise_core.so')
+
+        def make_elf(dynstr, dyn_entries, rodata=b'', dynsym_names=()):
+            phoff = 64
+            phnum = 2
+            dyn_off = phoff + phnum * 56
+            full_entries = [(5, 0), (10, len(dynstr)), *dyn_entries]
+            str_off = dyn_off + (len(full_entries) + 1) * 16
+            full_entries[0] = (5, str_off)
+            dyn_bytes = b''.join(struct.pack('<qQ', t, v) for t, v in full_entries) + struct.pack('<qQ', 0, 0)
+            ro_off = str_off + len(dynstr)
+            sym_off = ro_off + len(rodata)
+            sym_bytes = b''.join(struct.pack('<IBBHQQ', n, 0, 0, 0, 0, 0) for n in dynsym_names)
+            sh_off = sym_off + len(sym_bytes) if dynsym_names else 0
+            shnum = 1 if dynsym_names else 0
+            sh_bytes = (
+                struct.pack('<IIQQQQIIQQ', 0, 11, 0, 0, sym_off, len(sym_bytes), 0, 0, 8, 24)
+                if dynsym_names else b''
+            )
+            total_load = ro_off + len(rodata)
+            ehdr = bytearray(64)
+            ehdr[0:4] = b'\x7fELF'
+            ehdr[4] = 2
+            ehdr[5] = 1
+            struct.pack_into('<QQ', ehdr, 32, phoff, sh_off)
+            struct.pack_into('<HHHH', ehdr, 54, 56, phnum, 64, shnum)
+            ph_load = struct.pack('<IIQQQQQQ', 1, 5, 0, 0, 0, total_load, total_load, 0x4000)
+            ph_dyn = struct.pack('<IIQQQQQQ', 2, 6, dyn_off, dyn_off, dyn_off, len(dyn_bytes), len(dyn_bytes), 8)
+            return bytes(ehdr) + ph_load + ph_dyn + dyn_bytes + dynstr + rodata + sym_bytes + sh_bytes
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            # Same-length DT_SONAME + DT_NEEDED rewrite must leave identical .rodata literal intact.
+            dynstr = b'\x00libsunrise_mod_host.so\x00libsunrise_android.so\x00liblog.so\x00'
+            rodata = b'keep-literal:libsunrise_mod_host.so!'
+            host_off = dynstr.index(b'libsunrise_mod_host.so')
+            and_off = dynstr.index(b'libsunrise_android.so')
+            log_off = dynstr.index(b'liblog.so')
+            p = root / 'libsunrise_mod_volt.so'
+            p.write_bytes(make_elf(dynstr, [(14, host_off), (1, log_off)], rodata=rodata))
+            changes = ui.patch_elf64_dyn_strings(
+                p, {'libsunrise_mod_host.so': 'libsunrise_mod_volt.so'}
+            )
+            self.assertEqual(changes, [(14, 'libsunrise_mod_host.so', 'libsunrise_mod_volt.so')])
+            updated = p.read_bytes()
+            self.assertIn(b'libsunrise_mod_volt.so\x00', updated)
+            self.assertIn(rodata, updated)
+
+            # Shrinking DT_SONAME works when unshared, and refuses when a suffix is referenced.
+            p2 = root / 'libsunrise_volt.so'
+            p2.write_bytes(make_elf(dynstr, [(14, and_off), (1, host_off)]))
+            with self.assertRaises(ValueError):
+                ui.patch_elf64_dyn_strings(p2, {'libsunrise_android.so': 'libsunrise_volt.so'})
+            ui.patch_elf64_dyn_strings(
+                p2, {'libsunrise_android.so': 'libsunrise_volt.so'}, tags=(14,), allow_shrink=True
+            )
+            self.assertIn(b'libsunrise_volt.so\x00\x00\x00\x00', p2.read_bytes())
+
+            # Suffix reference in SHT_DYNSYM rejects shrink.
+            p3 = root / 'shared.so'
+            p3.write_bytes(make_elf(dynstr, [(14, and_off)], dynsym_names=(and_off + 11,)))
+            with self.assertRaises(ValueError):
+                ui.patch_elf64_dyn_strings(
+                    p3, {'libsunrise_android.so': 'libsunrise_volt.so'}, tags=(14,), allow_shrink=True
+                )
+
+            # prepare_staging_for_engine removes stale libsunrise_volt.so / libsunrise_mod_volt*.so.
+            stage = root / 'stage'
+            stage.mkdir()
+            for name in ('libsunrise_android.so', 'libemutls.so', 'libsunrise_mod_host.so',
+                         'libsunrise_volt.so', 'libsunrise_mod_volt.so'):
+                (stage / name).touch()
+            self.assertTrue(ui.prepare_staging_for_engine(stage, 'arm64-v8a'))
+            self.assertEqual(
+                sorted(f.name for f in stage.iterdir()),
+                ['libemutls.so', 'libsunrise_mod_host.so', 'libsunrise_stock.so'],
+            )
+
+    def test_dynamic_build_environment_is_isolated(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            base = {
+                'HOME': str(root),
+                'CARGO_ENCODED_RUSTFLAGS': '-C\x1ftarget-cpu=native',
+                'CARGO_TARGET_DIR': '/tmp/should-not-leak',
+                'CC_aarch64_linux_android': '/tmp/fake-clang',
+                'STARLING_ONLINE': '1',
+                'GIT_DIR': '/tmp/parent.git',
+                'CARGO_BUILD_JOBS': '2',
+            }
+            staged = root / 'staged' / 'stage'
+            env = ui.dynamic_build_environment(base, root / 'sdk', root / 'ndk', staged, prefer_dynamic=True)
+            self.assertEqual(env['RUSTUP_TOOLCHAIN'], '1.99.1')
+            self.assertEqual(env['RUSTFLAGS'], '-C prefer-dynamic')
+            self.assertEqual(env['SUNRISE_GAME_BUILD_ID'], ui.SOURCE_COMMIT)
+            self.assertEqual(env['SUNRISE_ANDROID_BUILD_COMMIT'], ui.SOURCE_COMMIT)
+            self.assertEqual(env['SUNRISE_ANDROID_BUILD_DIRTY'], 'false')
+            self.assertEqual(env['GIT_CEILING_DIRECTORIES'], str(staged.resolve().parent))
+            self.assertEqual(env['CARGO_BUILD_JOBS'], '2')
+            for leaked in ('CARGO_ENCODED_RUSTFLAGS', 'CARGO_TARGET_DIR', 'CC_aarch64_linux_android',
+                           'STARLING_ONLINE', 'GIT_DIR', 'GIT_WORK_TREE'):
+                self.assertNotIn(leaked, env)

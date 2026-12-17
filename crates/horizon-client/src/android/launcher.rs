@@ -60,6 +60,7 @@ pub(super) struct Launcher {
     install_transfer: crate::catalog::TransferTracker,
     installed_cache: Option<(Instant, bool)>,
     pub(super) stock_runtime_cache: Option<(Instant, PathBuf, bool)>,
+    pub(super) pending_mixins_cache: Option<(Instant, PathBuf, String)>,
     road_game: Option<cross_road::RoadGame>,
     auto_launch_after_install: bool,
     pub(super) anim: pages::AnimState,
@@ -249,6 +250,20 @@ impl Launcher {
         let pending = crate::platform::is_stock_runtime_pending(&game_home);
         self.stock_runtime_cache = Some((Instant::now(), game_home, pending));
         pending
+    }
+
+    /// Comma-separated active mixin mod IDs paused to keep Volt UI (cached briefly per profile).
+    pub(super) fn pending_mixins_for_display(&mut self) -> String {
+        let game_home = self.catalog.config.game_home(&self.home);
+        if let Some((checked, cached_home, mixins)) = self.pending_mixins_cache.as_ref()
+            && checked.elapsed() < Duration::from_secs(2)
+            && *cached_home == game_home
+        {
+            return mixins.clone();
+        }
+        let mixins = crate::platform::pending_mixin_mods(&game_home);
+        self.pending_mixins_cache = Some((Instant::now(), game_home, mixins.clone()));
+        mixins
     }
 
     /// Whether a new wallpaper video frame should be pulled this redraw.
@@ -1035,6 +1050,7 @@ impl Launcher {
             install: Arc::default(),
             installed_cache: None,
             stock_runtime_cache: None,
+            pending_mixins_cache: None,
             install_paused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             install_cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             install_transfer: Default::default(),
@@ -1895,6 +1911,7 @@ impl Launcher {
             self.launching = false;
             self.installed_cache = None;
             self.stock_runtime_cache = None;
+            self.pending_mixins_cache = None;
             self.catalog.status = "rust is running.".into();
             return Ok(());
         }
@@ -2562,6 +2579,7 @@ impl Launcher {
             self.worker = None;
             self.installed_cache = None;
             self.stock_runtime_cache = None;
+            self.pending_mixins_cache = None;
             if self.install_cancelled.load(std::sync::atomic::Ordering::Relaxed) {
                 self.road_game = None;
                 self.auto_launch_after_install = false;

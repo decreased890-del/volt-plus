@@ -404,6 +404,93 @@ index c971ba4b..0dba51fd 100644
    "Screen orientation, aspect ratio, camera cutout and safe zones.": "Ориентация экрана, соотношение сторон, вырез камеры и безопасные зоны.",
    "Choose whether the game window includes the area around the camera cutout.": "Настройте, входит ли область выреза камеры в окно игры.",
    "Choose which screen orientations the game may use.": "В каких ориентациях может работать игра.",
+diff --git a/crates/sunrise-client-gameplay/src/game/blocks/nether_portal/respawn_attributes_client.rs b/crates/sunrise-client-gameplay/src/game/blocks/nether_portal/respawn_attributes_client.rs
+index f8b1461c..a1c03e2d 100644
+--- a/crates/sunrise-client-gameplay/src/game/blocks/nether_portal/respawn_attributes_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/blocks/nether_portal/respawn_attributes_client.rs
+@@ -3,6 +3,34 @@ use super::respawn_attributes_state::{Carried, RespawnAttributes};
+ use sunrise_protocol::packets::play::AttributeSnapshot;
+ use sunrise_sim::{lan::attributes::apply, motion::PlayerMotion};
+ 
++fn snapshot_has_base_attack_speed(
++    attack_speed_id: Option<i32>,
++    values: &[AttributeSnapshot],
++) -> bool {
++    let Some(id) = attack_speed_id else {
++        return false;
++    };
++    values.iter().any(|snapshot| {
++        snapshot.attribute == id
++            && snapshot
++                .modifiers
++                .iter()
++                .any(|modifier| modifier.id == "minecraft:base_attack_speed")
++    })
++}
++
++fn track_base_attack_speed(predicted: &mut Vec<(String, String)>) {
++    if !predicted
++        .iter()
++        .any(|(a, id)| a == "minecraft:attack_speed" && id == "minecraft:base_attack_speed")
++    {
++        predicted.push((
++            "minecraft:attack_speed".to_owned(),
++            "minecraft:base_attack_speed".to_owned(),
++        ));
++    }
++}
++
+ impl crate::game::ClientGame<'_> {
+     /// `ClientPacketListener.handleUpdateAttributes` of the player's own entity.
+     pub(in crate::game::client_side) fn apply_own_attributes(
+@@ -10,7 +38,15 @@ impl crate::game::ClientGame<'_> {
+         values: Vec<AttributeSnapshot>,
+     ) {
+         if let Some(player) = self.common.player.as_mut() {
++            let attack_speed_id = player
++                .attributes
++                .key("minecraft:attack_speed")
++                .map(|k| k.attribute().registry_id());
++            let has_base_attack_speed = snapshot_has_base_attack_speed(attack_speed_id, &values);
+             apply(&mut player.attributes, &values);
++            if has_base_attack_speed {
++                track_base_attack_speed(&mut self.client.predicted_equipment_modifiers);
++            }
+         } else if let Some(carried) = self.client.respawn_attributes.carried.as_mut() {
+             carried.early.push(values);
+         }
+@@ -37,6 +73,8 @@ impl crate::game::ClientGame<'_> {
+             (None, _) => respawn.carried = None,
+         }
+         self.common.equipment = Default::default();
++        self.common.swing = Default::default();
++        self.client.predicted_equipment_modifiers.clear();
+         self.remove_local_player_body();
+     }
+     /// The new player of a respawn takes the old one's attributes, then what the server sent.
+@@ -73,6 +111,22 @@ impl crate::game::ClientGame<'_> {
+         for values in &carried.early {
+             apply(&mut player.attributes, values);
+         }
++        let attack_speed_id = player
++            .attributes
++            .key("minecraft:attack_speed")
++            .map(|k| k.attribute().registry_id());
++        let has_base_attack_speed = (carried.keep_modifiers
++            && carried
++                .instances
++                .iter()
++                .any(|(name, _)| name == "minecraft:attack_speed"))
++            || carried
++                .early
++                .iter()
++                .any(|values| snapshot_has_base_attack_speed(attack_speed_id, values));
++        if has_base_attack_speed {
++            track_base_attack_speed(&mut self.client.predicted_equipment_modifiers);
++        }
+         Ok(())
+     }
+ }
 diff --git a/crates/sunrise-client-gameplay/src/game/blocks/sculk.rs b/crates/sunrise-client-gameplay/src/game/blocks/sculk.rs
 index 8f98755e..f51cacd7 100644
 --- a/crates/sunrise-client-gameplay/src/game/blocks/sculk.rs
@@ -884,6 +971,126 @@ index be9332e9..0a70a044 100644
                      self.save_menu_settings();
                  }
                  Event::Language(code) => {
+diff --git a/crates/sunrise-client-gameplay/src/game/items/hand.rs b/crates/sunrise-client-gameplay/src/game/items/hand.rs
+index 24fc0ace..8de5d7c5 100644
+--- a/crates/sunrise-client-gameplay/src/game/items/hand.rs
++++ b/crates/sunrise-client-gameplay/src/game/items/hand.rs
+@@ -119,6 +119,15 @@ impl crate::game::ClientGame<'_> {
+             .max(effects.amplifier("conduit_power"));
+         let fatigue = effects.amplifier("mining_fatigue");
+         let duration = swing_duration(animation, dig_speed, fatigue);
++        if animation.kind != 2
++            && self
++                .common
++                .swing
++                .current
++                .is_some_and(|c| c.hand == hand && c.animation.kind == 2)
++        {
++            self.common.swing = Default::default();
++        }
+         if self.common.swing.start_if_able(hand, animation, duration) {
+             self.common.swings_started += 1;
+             if let Some(r) = self.client.remote.as_ref()
+@@ -367,7 +376,16 @@ impl crate::game::ClientGame<'_> {
+             rest: format!("{} {} {:?}", s.count, s.damage, s.extra),
+         });
+         let changed = self.client.hand_strength.main_hand_changed(&held);
+-        let _ = self.client.hand_strength.tick(held);
++        let item_switched = self.client.hand_strength.tick(held);
++        if item_switched
++            && self
++                .common
++                .swing
++                .current
++                .is_some_and(|c| c.hand == Hand::Main && c.animation.kind == 2)
++        {
++            self.common.swing = Default::default();
++        }
+         if changed {
+             self.apply_equipment();
+         }
+diff --git a/crates/sunrise-client-gameplay/src/game/items/mace_client.rs b/crates/sunrise-client-gameplay/src/game/items/mace_client.rs
+index 0524055b..4a39508d 100644
+--- a/crates/sunrise-client-gameplay/src/game/items/mace_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/items/mace_client.rs
+@@ -1,17 +1,35 @@
+ use crate::game::ClientGame;
+ use sunrise_core::{position::BlockPos, random::RandomSource};
+ use sunrise_gameplay_common::game::mace_common::KNOCKBACK_RADIUS;
+-use sunrise_level::particle_options::{ParticleOptions, ParticleType};
++use sunrise_items::blocks::RenderShape;
++use sunrise_level::particle_options::ParticleType;
++
++const MAX_SMASH_DUST_PARTICLES: i32 = 4096;
+ 
+ impl ClientGame<'_> {
+     /// Level event 2013 (`ParticleUtils.spawnSmashAttackParticles`): dust
+     /// pillars of the block at `pos`, a cluster over it and a ring 3.5 out.
+     pub(in crate::game) fn smash_dust(&mut self, pos: BlockPos, count: i32) {
++        if count <= 0 {
++            return;
++        }
+         let state = self.common.world.block(pos.x, pos.y, pos.z);
+-        let Some((sprite, tint)) = self.particle_sprite(state, [pos.x, pos.y, pos.z]) else {
++        if self.common.res.facts().get(state).render_shape == RenderShape::Invisible {
++            return;
++        }
++        let Some(options) =
++            self.block_provider_options(ParticleType::DustPillar, state, [pos.x, pos.y, pos.z])
++        else {
+             return;
+         };
+-        let options = ParticleOptions::block(ParticleType::DustPillar, sprite, tint);
++        if options
++            .block
++            .as_ref()
++            .is_some_and(|(sprite, _)| sprite == sunrise_client::hud::MISSING_SPRITE)
++        {
++            return;
++        }
++        let count = count.min(MAX_SMASH_DUST_PARTICLES);
+         let center = [
+             f64::from(pos.x) + 0.5,
+             f64::from(pos.y) + 1.0,
+diff --git a/crates/sunrise-client-gameplay/src/game/mobs/breezes_client.rs b/crates/sunrise-client-gameplay/src/game/mobs/breezes_client.rs
+index 6e03cd4a..122ef47b 100644
+--- a/crates/sunrise-client-gameplay/src/game/mobs/breezes_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/mobs/breezes_client.rs
+@@ -1,6 +1,6 @@
+ use crate::game::ClientGame;
+ use sunrise_items::blocks::RenderShape;
+-use sunrise_level::particle_options::{ParticleOptions, ParticleType};
++use sunrise_level::particle_options::ParticleType;
+ use sunrise_sim::mobs::{Species, breeze};
+ 
+ impl ClientGame<'_> {
+@@ -38,9 +38,17 @@ impl ClientGame<'_> {
+             {
+                 continue;
+             }
+-            let Some((sprite, tint)) = self.particle_sprite(state, block) else {
++            let Some(options) = self.block_provider_options(ParticleType::Block, state, block)
++            else {
+                 continue;
+             };
++            if options
++                .block
++                .as_ref()
++                .is_some_and(|(sprite, _)| sprite == sunrise_client::hud::MISSING_SPRITE)
++            {
++                continue;
++            }
+             let m = &self.common.entities.mobs[i];
+             let at = if jump_trail {
+                 [
+@@ -54,7 +62,6 @@ impl ClientGame<'_> {
+             // `ClientLevel.addParticle` with no speed: each crumb's own
+             // generator draws its lifetime, its little push and the quarter of
+             // the block's sprite it shows, never the level's random.
+-            let options = ParticleOptions::block(ParticleType::Block, sprite, tint);
+             for _ in 0..amount {
+                 self.client.particles.0.add(&options, at, [0.0; 3]);
+             }
 diff --git a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs b/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
 index 6898ea1b..39c621e2 100644
 --- a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
@@ -3247,10 +3454,10 @@ index 4b396a08..bfcb18c5 100644
          if let Some(project) = &card.removing {
              draw_confirm(&mut ui, &project.title, &mut drawn);
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs b/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
-index 66538118..e5f9dd71 100644
+index 66538118..9a4e0b22 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
-@@ -69,10 +69,24 @@ const ID: &str = "starling-native-builds";
+@@ -69,10 +69,203 @@ const ID: &str = "starling-native-builds";
  
  // The hosted build service and prebuilt libraries currently target ARM64 only.
  const SERVICE_SUPPORTED: bool = cfg!(target_arch = "aarch64");
@@ -3267,6 +3474,185 @@ index 66538118..e5f9dd71 100644
 +    std::env::var("VOLT_STOCK_RUNTIME").as_deref() == Ok("1")
 +}
 +
++/// Marker written only after the user explicitly opts into the unmodified base v0.9.1 runtime for
++/// staged mixin mods (`<apk_stamp>:<sorted,comma,separated,mod,ids>`).
++const COMPAT_OPT_IN: &str = "compat-opt-in";
++
++/// Whether this process is running Volt's renamed patched host library (`libsunrise_mod_volt*`).
++fn is_volt_dynamic_host() -> bool {
++    std::fs::read_to_string("/proc/self/maps")
++        .is_ok_and(|maps| maps.contains("/libsunrise_mod_volt"))
++}
++
++fn elf64_needs_stock_host(path: &std::path::Path) -> bool {
++    use std::io::{Seek, SeekFrom};
++    let u16_le = |b: &[u8], i: usize| Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?));
++    let u32_le = |b: &[u8], i: usize| Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?));
++    let u64_le = |b: &[u8], i: usize| Some(u64::from_le_bytes(b.get(i..i + 8)?.try_into().ok()?));
++    let parse = || -> Option<bool> {
++        let mut file = std::fs::File::open(path).ok()?;
++        let file_len = file.metadata().ok()?.len();
++        let mut ehdr = [0u8; 64];
++        file.read_exact(&mut ehdr).ok()?;
++        if &ehdr[0..4] != b"\x7fELF" || ehdr[4] != 2 || ehdr[5] != 1 {
++            return Some(false);
++        }
++        let phoff = u64_le(&ehdr, 32)?;
++        let phentsize = u64::from(u16_le(&ehdr, 54)?);
++        let phnum = u64::from(u16_le(&ehdr, 56)?);
++        if phentsize < 56 || phnum > 256 {
++            return Some(false);
++        }
++        let ph_total = phentsize.checked_mul(phnum)?;
++        if phoff.checked_add(ph_total)? > file_len {
++            return Some(false);
++        }
++        let mut phdrs = vec![0u8; usize::try_from(ph_total).ok()?];
++        file.seek(SeekFrom::Start(phoff)).ok()?;
++        file.read_exact(&mut phdrs).ok()?;
++        let mut loads = Vec::new();
++        let mut dynamic = None;
++        for i in 0..usize::try_from(phnum).ok()? {
++            let base = i * usize::try_from(phentsize).ok()?;
++            let p_type = u32_le(&phdrs, base)?;
++            let p_offset = u64_le(&phdrs, base + 8)?;
++            let p_vaddr = u64_le(&phdrs, base + 16)?;
++            let p_filesz = u64_le(&phdrs, base + 32)?;
++            if p_type == 1 {
++                loads.push((p_offset, p_vaddr, p_filesz));
++            } else if p_type == 2 {
++                dynamic = Some((p_offset, p_filesz));
++            }
++        }
++        let (dyn_off, dyn_sz) = dynamic?;
++        if dyn_sz > 1024 * 1024 || dyn_off.checked_add(dyn_sz)? > file_len {
++            return Some(false);
++        }
++        let mut dyn_buf = vec![0u8; usize::try_from(dyn_sz).ok()?];
++        file.seek(SeekFrom::Start(dyn_off)).ok()?;
++        file.read_exact(&mut dyn_buf).ok()?;
++        let mut needed = Vec::new();
++        let mut strtab_va = None;
++        let mut strtab_sz = None;
++        for chunk in dyn_buf.chunks_exact(16) {
++            let tag = i64::from_le_bytes(chunk[0..8].try_into().ok()?);
++            let val = u64::from_le_bytes(chunk[8..16].try_into().ok()?);
++            match tag {
++                0 => break,
++                1 => needed.push(val),
++                5 => strtab_va = Some(val),
++                10 => strtab_sz = Some(val),
++                _ => {}
++            }
++        }
++        let str_va = strtab_va?;
++        let (p_off, p_va, p_filesz) = loads
++            .into_iter()
++            .find(|&(_, va, sz)| str_va >= va && str_va < va.saturating_add(sz))?;
++        let delta = str_va - p_va;
++        let str_off = p_off.checked_add(delta)?;
++        let max_len = (p_filesz - delta)
++            .min(file_len.saturating_sub(str_off))
++            .min(8 * 1024 * 1024);
++        let read_len = usize::try_from(strtab_sz.unwrap_or(max_len).min(max_len)).ok()?;
++        let mut strtab = vec![0u8; read_len];
++        file.seek(SeekFrom::Start(str_off)).ok()?;
++        file.read_exact(&mut strtab).ok()?;
++        for off in needed {
++            let Ok(start) = usize::try_from(off) else {
++                continue;
++            };
++            if start >= strtab.len() {
++                continue;
++            }
++            let tail = &strtab[start..];
++            let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
++            if let Ok(name) = std::str::from_utf8(&tail[..end]) {
++                let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
++                if base.starts_with("libsunrise_mod_host") {
++                    return Some(true);
++                }
++            }
++        }
++        Some(false)
++    };
++    parse().unwrap_or(false)
++}
++
++/// Staged Compile v2 mods whose `.so` links against `libsunrise_mod_host` (mixins).
++fn staged_mixin_mods() -> BTreeSet<String> {
++    let mut out = BTreeSet::new();
++    let folder = native_libs();
++    let Ok(bytes) = std::fs::read(folder.join(store::RECORD)) else {
++        return out;
++    };
++    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
++        return out;
++    };
++    let Some(libraries) = value.get("libraries").and_then(|v| v.as_array()) else {
++        return out;
++    };
++    for entry in libraries {
++        let file = entry
++            .get("file")
++            .and_then(|v| v.as_str())
++            .map(str::trim)
++            .unwrap_or("");
++        if file.is_empty() || file.contains('/') || file.contains('\\') || file.starts_with('.') {
++            continue;
++        }
++        let path = folder.join(file);
++        if path.is_file() && elf64_needs_stock_host(&path) {
++            let id = entry
++                .get("mod")
++                .or_else(|| entry.get("id"))
++                .and_then(|v| v.as_str())
++                .map(str::trim)
++                .filter(|s| !s.is_empty())
++                .unwrap_or(file);
++            out.insert(id.to_owned());
++        }
++    }
++    out
++}
++
++fn compat_opt_in_value(stamp: &str, mixins: &BTreeSet<String>) -> String {
++    let ids: Vec<&str> = mixins.iter().map(String::as_str).collect();
++    format!("{stamp}:{}", ids.join(","))
++}
++
++fn has_compat_opt_in(mixins: &BTreeSet<String>) -> bool {
++    if mixins.is_empty() {
++        return false;
++    }
++    let Some(stamp) = apk_stamp() else {
++        return false;
++    };
++    let expected = compat_opt_in_value(&stamp, mixins);
++    std::fs::read_to_string(dir().join(COMPAT_OPT_IN))
++        .ok()
++        .is_some_and(|text| text.trim() == expected)
++}
++
++fn set_compat_opt_in(mixins: &BTreeSet<String>) {
++    if mixins.is_empty() {
++        clear_compat_opt_in();
++        return;
++    }
++    if let Some(stamp) = apk_stamp() {
++        let root = dir();
++        let _ = std::fs::create_dir_all(&root);
++        let _ = std::fs::write(root.join(COMPAT_OPT_IN), compat_opt_in_value(&stamp, mixins));
++        let _ = std::fs::remove_file(root.join("starts"));
++    }
++}
++
++fn clear_compat_opt_in() {
++    let root = dir();
++    let _ = std::fs::remove_file(root.join(COMPAT_OPT_IN));
++    let _ = std::fs::remove_file(root.join("starts"));
++}
++
 +/// Upstream Starling version string sent to build servers (never Volt's `1.1.3-debug...`).
 +fn server_game_version() -> &'static str {
 +    VOLT_STOCK_VERSION
@@ -3275,7 +3661,7 @@ index 66538118..e5f9dd71 100644
  #[derive(Clone, PartialEq)]
  enum Stage {
      Loading,
-@@ -83,7 +97,7 @@ enum Stage {
+@@ -83,7 +276,7 @@ enum Stage {
      Failed(String),
      /// What compiling mod `.0` means, before it starts.
      Warn(String),
@@ -3284,7 +3670,7 @@ index 66538118..e5f9dd71 100644
      Compiling,
  }
  
-@@ -98,6 +112,22 @@ struct Shared {
+@@ -98,6 +291,22 @@ struct Shared {
      status: String,
      /// When the service began compiling: the card counts from it, each frame.
      building_since: Option<Instant>,
@@ -3307,7 +3693,7 @@ index 66538118..e5f9dd71 100644
      /// The mods the last compile left out (`<mod>: <why>`): the others play without them.
      left_out: Vec<String>,
      /// Native mods' switches worked out off the game's thread (`native_mod_toggled`): each one's
-@@ -105,6 +135,31 @@ struct Shared {
+@@ -105,6 +314,31 @@ struct Shared {
      toggled: Vec<(u64, bool, Option<NativeGame>)>,
  }
  
@@ -3339,7 +3725,7 @@ index 66538118..e5f9dd71 100644
  #[derive(Default)]
  pub(super) struct NativeBuilds {
      stage: Option<Stage>,
-@@ -113,10 +168,8 @@ pub(super) struct NativeBuilds {
+@@ -113,10 +347,8 @@ pub(super) struct NativeBuilds {
      buttons: std::cell::RefCell<Vec<([f32; 4], Act)>>,
      /// The activity's notice was shown this run.
      noticed: Cell<bool>,
@@ -3352,7 +3738,7 @@ index 66538118..e5f9dd71 100644
      /// What failed last was a compile: Try again compiles, and doesn't show the published builds.
      compile_failed: bool,
      /// The last compile asked for GitHub's machines: Try again asks for them too.
-@@ -139,8 +192,6 @@ enum Act {
+@@ -139,10 +371,12 @@ enum Act {
      Compile,
      /// The same on GitHub's machines, through Starling's service: slower, with limits of its own.
      CompileOnGithub,
@@ -3360,8 +3746,14 @@ index 66538118..e5f9dd71 100644
 -    Switch,
      /// The activity's dialog that chooses another build server.
      Server,
++    /// Explicitly opt into the unmodified base v0.9.1 runtime for staged mixin mods and restart.
++    EnableCompatAndRestart,
++    /// Clear the base-runtime opt-in so the next start returns to Volt UI, then restart.
++    DisableCompatAndRestart,
  }
-@@ -428,7 +479,7 @@ fn download(build: &Build, version: &str, shared: &Mutex<Shared>) -> Result<Stri
+ 
+ fn dir() -> PathBuf {
+@@ -428,7 +662,7 @@ fn download(build: &Build, version: &str, shared: &Mutex<Shared>) -> Result<Stri
          ));
      }
      if about["version"].as_str() != Some(version) {
@@ -3370,7 +3762,7 @@ index 66538118..e5f9dd71 100644
      }
      let want = about["sha256"].as_str().unwrap_or_default().to_owned();
      if want.len() != 64 {
-@@ -587,8 +638,11 @@ fn fetch_library(
+@@ -587,8 +821,11 @@ fn fetch_library(
                  if done > size {
                      return Err("The build server sent more than it said.".into());
                  }
@@ -3384,7 +3776,7 @@ index 66538118..e5f9dd71 100644
                      done as f64 / 1e6,
                      size as f64 / 1e6
                  );
-@@ -603,6 +657,12 @@ fn fetch_library(
+@@ -603,6 +840,12 @@ fn fetch_library(
              std::thread::sleep(Duration::from_secs(3));
          }
      }
@@ -3397,17 +3789,20 @@ index 66538118..e5f9dd71 100644
      let mut hash = Sha256::new();
      let mut file = std::fs::File::open(part).map_err(|e| format!("{}: {e}", part.display()))?;
      let mut buffer = vec![0; 256 * 1024];
-@@ -660,6 +720,9 @@ fn loads_store_builds() -> bool {
+@@ -660,13 +903,20 @@ fn loads_store_builds() -> bool {
          Ok("0") => return false,
          _ => {}
      }
+-    std::fs::read_to_string("/proc/self/maps")
+-        .is_ok_and(|maps| maps.contains("/libsunrise_mod_host.so"))
 +    if has_stock_store_runtime() {
 +        return true;
 +    }
-     std::fs::read_to_string("/proc/self/maps")
-         .is_ok_and(|maps| maps.contains("/libsunrise_mod_host.so"))
++    std::fs::read_to_string("/proc/self/maps").is_ok_and(|maps| {
++        maps.contains("/libsunrise_mod_host") || maps.contains("/libsunrise_mod_volt")
++    })
  }
-@@ -667,6 +730,9 @@ fn loads_store_builds() -> bool {
+ 
  /// This game's own build, the commit its libraries come from, when the APK says it: a mod's
  /// library is for that build alone.
  fn own_build() -> Option<&'static str> {
@@ -3417,7 +3812,7 @@ index 66538118..e5f9dd71 100644
      option_env!("SUNRISE_ANDROID_BUILD_COMMIT")
          .or(option_env!("SUNRISE_GAME_BUILD_ID"))
          .filter(|commit| commit.len() == 40)
-@@ -755,7 +821,7 @@ fn compile_from_store(
+@@ -755,7 +1005,7 @@ fn compile_from_store(
      };
      let Some(own) = own_build() else {
          return Ok(FromStore::NotHere(
@@ -3426,7 +3821,7 @@ index 66538118..e5f9dd71 100644
          ));
      };
      let StoreWanted { mods: wanted, old } = store_wanted()?;
-@@ -764,7 +830,7 @@ fn compile_from_store(
+@@ -764,7 +1014,7 @@ fn compile_from_store(
      // and no game made of libraries, and the store's mods failed with it (2026-11-20).
      if wanted.is_empty() && !old.is_empty() {
          return Ok(FromStore::NotHere(format!(
@@ -3435,7 +3830,7 @@ index 66538118..e5f9dd71 100644
               Sunrise version from the catalog.",
              old.join(", "),
              if old.len() == 1 { "is in" } else { "are in" }
-@@ -781,7 +847,8 @@ fn compile_from_store(
+@@ -781,7 +1031,8 @@ fn compile_from_store(
          );
      }
      let abi = releases::process_abi();
@@ -3445,7 +3840,7 @@ index 66538118..e5f9dd71 100644
      let repo = store::STORE_REPO;
      let Some(text) = github_text(
          agent,
-@@ -819,7 +886,7 @@ fn compile_from_store(
+@@ -819,7 +1070,7 @@ fn compile_from_store(
      let (build, mut libraries) = if list.is_empty() {
          let Some(build) = own_row.clone() else {
              return Ok(FromStore::NotHere(format!(
@@ -3454,7 +3849,7 @@ index 66538118..e5f9dd71 100644
                   a while.",
                  &own[..own.len().min(10)]
              )));
-@@ -854,7 +921,7 @@ fn compile_from_store(
+@@ -854,7 +1105,7 @@ fn compile_from_store(
                  store::Plan::Fails { id, error } => {
                      let why = if error.contains(WHOLE_GAME) {
                          log::warn!("Sunrise: {id} needs the whole-game Compile: {error}");
@@ -3463,7 +3858,7 @@ index 66538118..e5f9dd71 100644
                          .to_owned()
                      } else {
                          error
-@@ -870,7 +937,7 @@ fn compile_from_store(
+@@ -870,7 +1121,7 @@ fn compile_from_store(
                  }
                  store::Plan::NoBuild => {
                      return Ok(FromStore::NotHere(format!(
@@ -3472,7 +3867,7 @@ index 66538118..e5f9dd71 100644
                       in a while.",
                          &own[..own.len().min(10)]
                      )));
-@@ -893,22 +960,55 @@ fn compile_from_store(
+@@ -893,22 +1144,55 @@ fn compile_from_store(
      let cache = dir().join(STORE_LIBS);
      std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
      let tag = store::mods_tag(&build.build);
@@ -3533,7 +3928,7 @@ index 66538118..e5f9dd71 100644
      put_native_libs(&libraries, &wanted)?;
      shared
          .lock()
-@@ -998,6 +1098,15 @@ fn put_native_libs(
+@@ -998,6 +1282,20 @@ fn put_native_libs(
      }
      std::fs::rename(&next, &folder).map_err(io(&folder))?;
      let _ = std::fs::remove_dir_all(&old);
@@ -3541,15 +3936,20 @@ index 66538118..e5f9dd71 100644
 +        let root = dir();
 +        if libraries.is_empty() {
 +            let _ = std::fs::remove_file(root.join("stock-apk"));
++            clear_compat_opt_in();
 +        } else if let Some(stamp) = apk_stamp() {
 +            std::fs::create_dir_all(&root).map_err(io(&root))?;
-+            std::fs::write(root.join("stock-apk"), stamp).map_err(io(&root))?;
++            std::fs::write(root.join("stock-apk"), &stamp).map_err(io(&root))?;
++            let mixins = staged_mixin_mods();
++            if mixins.is_empty() || !has_compat_opt_in(&mixins) {
++                clear_compat_opt_in();
++            }
 +        }
 +    }
      Ok(())
  }
  
-@@ -1008,6 +1117,17 @@ fn native_libs_mods() -> Option<BTreeSet<String>> {
+@@ -1008,6 +1306,17 @@ fn native_libs_mods() -> Option<BTreeSet<String>> {
      if !loads_store_builds() || !folder.join(store::RECORD).is_file() {
          return None;
      }
@@ -3567,7 +3967,27 @@ index 66538118..e5f9dd71 100644
      let about = std::fs::read_to_string(folder.join("build.json"))
          .ok()
          .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-@@ -1130,13 +1250,13 @@ fn native_game_for(
+@@ -1087,6 +1396,19 @@ fn native_game_for(
+         };
+         game.lines.push((said, false));
+     }
++    if next_build.is_none() && has_stock_store_runtime() && is_volt_dynamic_host() {
++        let mixins = staged_mixin_mods();
++        if !mixins.is_empty() && !has_compat_opt_in(&mixins) {
++            game.lines.push((
++                format!(
++                    "Mixin mods paused to keep Volt UI: {}. Open Native mods or the launcher to \
++                     opt into the base v0.9.1 runtime.",
++                    listed(&mixins)
++                ),
++                true,
++            ));
++        }
++    }
+     let old = next.as_deref().filter(|_| next_loads.is_none());
+     if let Some(name) = old {
+         let said = tr(
+@@ -1130,13 +1452,13 @@ fn native_game_for(
              NativeGameAct::Compile,
          ));
      }
@@ -3583,7 +4003,7 @@ index 66538118..e5f9dd71 100644
          game.buttons.push((
              tr("starling.mods.native.play_without", &[]),
              NativeGameAct::PlayWithout,
-@@ -1396,7 +1516,8 @@ fn build_in_store(
+@@ -1396,7 +1718,8 @@ fn build_in_store(
  ) -> Result<(Vec<store::Library>, Vec<String>), String> {
      let abi = releases::process_abi();
      let mut pending = Vec::new();
@@ -3593,7 +4013,7 @@ index 66538118..e5f9dd71 100644
          let path = wanted
              .iter()
              .find(|(_, x)| x == w)
-@@ -1406,14 +1527,16 @@ fn build_in_store(
+@@ -1406,14 +1729,16 @@ fn build_in_store(
          if body.len() > LARGEST_REQUEST {
              return Err(format!("{} is too big to compile.", w.id));
          }
@@ -3617,7 +4037,7 @@ index 66538118..e5f9dd71 100644
          *asked += 1;
          let answer: serde_json::Value = agent
              .post(&format!("{server}/v2/mod?build={}&abi={abi}", build.build))
-@@ -1482,7 +1605,10 @@ fn build_set_in_store(
+@@ -1482,7 +1807,10 @@ fn build_set_in_store(
      }
      {
          let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);
@@ -3629,7 +4049,7 @@ index 66538118..e5f9dd71 100644
          s.building_since = None;
      }
      *asked += 1;
-@@ -1525,11 +1651,13 @@ fn wait_in_store(
+@@ -1525,11 +1853,13 @@ fn wait_in_store(
      let repo = store::STORE_REPO;
      let tag = store::mods_tag(&build.build);
      let mut failed = Vec::new();
@@ -3645,7 +4065,7 @@ index 66538118..e5f9dd71 100644
      let started = Instant::now();
      let mut stale = BTreeMap::new();
      let mut built = Vec::new();
-@@ -1569,6 +1697,19 @@ fn wait_in_store(
+@@ -1569,6 +1899,19 @@ fn wait_in_store(
              }
              still.push((w, job));
          }
@@ -3665,7 +4085,7 @@ index 66538118..e5f9dd71 100644
          pending = still;
          if pending.is_empty() {
              break;
-@@ -1635,22 +1776,36 @@ fn told(
+@@ -1635,22 +1978,36 @@ fn told(
      let mut s = shared.lock().unwrap_or_else(PoisonError::into_inner);
      match status["state"].as_str() {
          Some("starting") => {
@@ -3705,7 +4125,7 @@ index 66538118..e5f9dd71 100644
          }
          Some("done") => return Ok(Some(status)),
          Some("failed") => {
-@@ -1750,11 +1905,17 @@ fn wait_on_github(
+@@ -1750,11 +2107,17 @@ fn wait_on_github(
      asked: &mut u32,
  ) -> Result<(serde_json::Value, String), String> {
      let tags = store::results_tags(job);
@@ -3728,7 +4148,7 @@ index 66538118..e5f9dd71 100644
      // A failure there at the first look that may pass is the last build's, and the service builds
      // the job again (a failure for good it answers as it is): only a failure since is this one's.
      let mut stale = None;
-@@ -1845,40 +2006,68 @@ fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String
+@@ -1845,40 +2208,68 @@ fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String
      let custom = for_development.is_none().then(custom_server).flatten();
      // Starling's own service builds in Starling's own repository, also before its answer says so.
      let own_service = for_development.is_none() && custom.is_none();
@@ -3811,7 +4231,7 @@ index 66538118..e5f9dd71 100644
              .set("Content-Type", "application/octet-stream")
              .send_bytes(&body)
              .map_err(service_error)?
-@@ -1895,7 +2084,7 @@ fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String
+@@ -1895,7 +2286,7 @@ fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String
          if started.elapsed() > WAKING {
              return Err("The build server did not wake up. Try again later.".into());
          }
@@ -3820,7 +4240,7 @@ index 66538118..e5f9dd71 100644
          std::thread::sleep(POLL * 3);
      };
      if !plain(&job) {
-@@ -1928,7 +2117,14 @@ fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String
+@@ -1928,7 +2319,14 @@ fn compile(version: &str, github: bool, shared: &Mutex<Shared>) -> Result<String
      if want.len() != 64 || size == 0 {
          return Err("The build does not say its SHA-256.".into());
      }
@@ -3836,7 +4256,7 @@ index 66538118..e5f9dd71 100644
      let name = format!("{COMPILED}{job}");
      let folder = dir().join(&name);
      std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-@@ -2117,11 +2313,13 @@ impl crate::game::ClientGame<'_> {
+@@ -2117,11 +2515,13 @@ impl crate::game::ClientGame<'_> {
                      .unwrap_or_else(PoisonError::into_inner)
                      .compiling;
                  // The warning first: the button pressed is its first.
@@ -3851,16 +4271,17 @@ index 66538118..e5f9dd71 100644
                  });
              }
              NativeGameAct::ShowCompile => self.client.native_builds.stage = Some(Stage::Compiling),
-@@ -2129,6 +2327,8 @@ impl crate::game::ClientGame<'_> {
+@@ -2129,6 +2529,9 @@ impl crate::game::ClientGame<'_> {
              NativeGameAct::PlayWithout => {
                  let _ = std::fs::remove_file(dir().join("current"));
                  let _ = std::fs::remove_file(dir().join("starts"));
 +                let _ = std::fs::remove_file(dir().join("stock-apk"));
++                clear_compat_opt_in();
 +                let _ = std::fs::remove_file(native_libs().join(store::RECORD));
              }
              NativeGameAct::BuildServer => {
                  crate::android::ask_build_server(custom_server().as_deref().unwrap_or(""));
-@@ -2153,7 +2353,8 @@ impl crate::game::ClientGame<'_> {
+@@ -2153,7 +2556,8 @@ impl crate::game::ClientGame<'_> {
          let _ = std::thread::Builder::new()
              .name("native builds".into())
              .spawn(move || {
@@ -3870,7 +4291,7 @@ index 66538118..e5f9dd71 100644
                  if let Err(e) = &builds {
                      log::info!("Sunrise: no native mod builds listed: {e}");
                  }
-@@ -2184,23 +2385,6 @@ impl crate::game::ClientGame<'_> {
+@@ -2184,23 +2588,6 @@ impl crate::game::ClientGame<'_> {
                  self.client.settings.mods.native_game = game;
              }
          }
@@ -3894,7 +4315,7 @@ index 66538118..e5f9dd71 100644
          let card = &mut self.client.native_builds;
          if !card.noticed.get() && self.client.title.0.is_some() && card.stage.is_none() {
              card.noticed.set(true);
-@@ -2242,7 +2426,7 @@ impl crate::game::ClientGame<'_> {
+@@ -2242,7 +2629,7 @@ impl crate::game::ClientGame<'_> {
          self.client.native_builds.stage.is_some()
      }
  
@@ -3903,7 +4324,7 @@ index 66538118..e5f9dd71 100644
      pub(super) fn draw_native_builds(&self, batch: &mut HudBatch) {
          let Some(stage) = self.client.native_builds.stage.clone() else {
              return;
-@@ -2275,354 +2459,679 @@ impl crate::game::ClientGame<'_> {
+@@ -2275,354 +2662,760 @@ impl crate::game::ClientGame<'_> {
              )
          };
          let current = chosen();
@@ -3917,6 +4338,13 @@ index 66538118..e5f9dd71 100644
 -        let (title, body) = match &stage {
 -            Stage::Loading => ("Native mods".to_owned(), "Looking for builds...".to_owned()),
 +        let stock_dual = custom_host.is_none() && has_stock_store_runtime();
++        let volt_dynamic = is_volt_dynamic_host();
++        let staged_mixins = if next_has_libs {
++            staged_mixin_mods()
++        } else {
++            BTreeSet::new()
++        };
++        let compat_opted_in = has_compat_opt_in(&staged_mixins);
 +        let compile_failed = self.client.native_builds.compile_failed;
 +
 +        let mut is_error = false;
@@ -3951,19 +4379,51 @@ index 66538118..e5f9dd71 100644
                  }
 -                if current.is_some() {
 -                    acts.push(("Play without native mods".into(), Act::StopUsing));
-+                if current.is_some() || next_has_libs {
-+                    secondary.push(("Play without mods".into(), Act::StopUsing));
++                if !staged_mixins.is_empty() && has_stock_store_runtime() && volt_dynamic {
++                    if compat_opted_in {
++                        secondary.push((
++                            "Return to Volt UI & restart".into(),
++                            Act::DisableCompatAndRestart,
++                        ));
++                    } else {
++                        secondary.push((
++                            "Use base runtime & restart".into(),
++                            Act::EnableCompatAndRestart,
++                        ));
++                    }
                  }
 -                acts.push(("Build server...".into(), Act::Server));
-+                secondary.push(("Build server...".into(), Act::Server));
-                 danger = custom_host.map(|host| {
-                     format!(
+-                danger = custom_host.map(|host| {
+-                    format!(
 -                        "Compiling uses another build server: {host}. We take no responsibility \
 -                         for it."
-+                        "Compiling uses a custom server ({host}). Volt takes no responsibility \
-+                         for builds from third-party servers."
-                     )
-                 });
+-                    )
+-                });
++                if current.is_some() || next_has_libs {
++                    secondary.push(("Play without mods".into(), Act::StopUsing));
++                }
++                secondary.push(("Build server...".into(), Act::Server));
++                danger = custom_host
++                    .map(|host| {
++                        format!(
++                            "Compiling uses a custom server ({host}). Volt takes no responsibility \
++                             for builds from third-party servers."
++                        )
++                    })
++                    .or_else(|| {
++                        (!staged_mixins.is_empty()
++                            && has_stock_store_runtime()
++                            && volt_dynamic
++                            && !compat_opted_in)
++                            .then(|| {
++                                format!(
++                                    "{} patch engine internals (mixins) and are paused to keep \
++                                     Volt UI. Use base runtime & restart to run them without Volt \
++                                     UI or fixes until you return from the launcher.",
++                                    listed(&staged_mixins)
++                                )
++                            })
++                    });
                  let playing = match now {
 -                    Some(n) => format!("This game has {}. ", label(&n)),
 +                    Some(n) => format!("Active build: {}. ", label(&n)),
@@ -4000,30 +4460,68 @@ index 66538118..e5f9dd71 100644
 -            ),
              Stage::Chosen(name) => {
 -                acts.push(("Restart now".into(), Act::Restart));
+-                danger = came_from(name).map(|host| {
+-                    format!("This build came from {host}, not from Starling's server.")
+-                });
+-                let mut body = "It plays from the next start. If it closes before it shows, \
+-                                Starling starts without it the time after."
+-                    .to_owned();
 +                let disabling_libs = name == NATIVE_LIBS && !next_has_libs;
 +                chip = Some(("READY", false));
++                let needs_compat =
++                    name == NATIVE_LIBS && !staged_mixins.is_empty() && has_stock_store_runtime() && volt_dynamic;
 +                title = if disabling_libs {
 +                    "Restart to apply".to_owned()
++                } else if needs_compat && !compat_opted_in {
++                    "Base runtime required".to_owned()
 +                } else if name.starts_with(COMPILED) || name == NATIVE_LIBS {
 +                    "Native mods ready".to_owned()
 +                } else {
 +                    format!("{} ready", label(name))
 +                };
-+                primary = Some(("Restart now".into(), Act::Restart));
-                 danger = came_from(name).map(|host| {
--                    format!("This build came from {host}, not from Starling's server.")
-+                    format!("This build came from {host}, not from Rust's official server.")
-                 });
--                let mut body = "It plays from the next start. If it closes before it shows, \
--                                Starling starts without it the time after."
--                    .to_owned();
++                primary = Some((
++                    if needs_compat && !compat_opted_in {
++                        "Restart in Volt UI".into()
++                    } else {
++                        "Restart now".into()
++                    },
++                    Act::Restart,
++                ));
++                if needs_compat && !compat_opted_in {
++                    secondary.push((
++                        "Use base runtime & restart".into(),
++                        Act::EnableCompatAndRestart,
++                    ));
++                }
++                danger = if let Some(host) = came_from(name) {
++                    Some(format!(
++                        "This build came from {host}, not from the default build server."
++                    ))
++                } else if needs_compat && !compat_opted_in {
++                    Some(format!(
++                        "{} patch engine internals (mixins) and cannot load inside Volt UI. \
++                         Switching temporarily runs the unmodified base v0.9.1 runtime without \
++                         Volt UI or fixes until you return to Volt UI from the launcher.",
++                        listed(&staged_mixins)
++                    ))
++                } else {
++                    None
++                };
 +                body = if disabling_libs {
 +                    "Native mods are turned off for the next start. Restart to return to Volt UI."
 +                        .to_owned()
++                } else if needs_compat && !compat_opted_in {
++                    "Volt will never switch runtimes automatically. Restarting in Volt UI keeps \
++                     Volt UI active and loads only API-only mods, skipping the mixin mod(s) above."
++                        .to_owned()
++                } else if name == NATIVE_LIBS && volt_dynamic && !needs_compat {
++                    "Your native mods are staged and will load directly inside Volt+ on the next \
++                     start with Volt UI kept active."
++                        .to_owned()
 +                } else if name == NATIVE_LIBS && stock_dual {
 +                    "Your native mods are staged and will load on the next start using \
-+                     Rust v0.9.1's compatible runtime. Turn them off in Mods to switch \
-+                     back to Volt UI."
++                     the compatible base v0.9.1 runtime. Return to Volt UI from the launcher \
++                     or turn them off in Mods to switch back."
 +                        .to_owned()
 +                } else {
 +                    "Your native mods will load on the next start.".to_owned()
@@ -4036,10 +4534,21 @@ index 66538118..e5f9dd71 100644
                          .collect();
 -                    body.push_str(&format!(
 -                        " Left out, as they didn't compile (the others play without them): {}",
-+                    danger = Some(format!(
++                    let failed_msg = format!(
 +                        "Left out (failed to compile): {}",
                          firsts.join("; ")
-                     ));
+-                    ));
++                    );
++                    danger = Some(match danger {
++                        Some(existing) => format!("{existing}\n{failed_msg}"),
++                        None => failed_msg,
++                    });
++                }
++                if !disabling_libs {
++                    safety_note = Some(
++                        "If the mod fails to start, the game automatically launches without it next time."
++                            .to_owned(),
++                    );
                  }
 -                (
 -                    if name.starts_with(COMPILED) || name == NATIVE_LIBS {
@@ -4049,12 +4558,6 @@ index 66538118..e5f9dd71 100644
 -                    },
 -                    body,
 -                )
-+                if !disabling_libs {
-+                    safety_note = Some(
-+                        "If the mod fails to start, the game automatically launches without it next time."
-+                            .to_owned(),
-+                    );
-+                }
              }
              Stage::Failed(e) => {
 -                acts.push(("Try again".into(), Act::Retry));
@@ -4144,7 +4647,13 @@ index 66538118..e5f9dd71 100644
 -                         this game, from its mod store; {server} compiles the ones the store \
 -                         doesn't have yet, in a few minutes. Then the game restarts with them."
 -                    )
-+                body = if stock_dual {
++                body = if stock_dual && volt_dynamic {
++                    "A native mod runs with full game access on this device. Only compile mods \
++                     you trust. API-only native mods load directly inside Volt+ with Volt UI kept \
++                     active. Mods that patch engine internals (mixins) require explicitly opting \
++                     into the unmodified base v0.9.1 runtime after compiling."
++                        .to_owned()
++                } else if stock_dual {
 +                    "A native mod runs with full game access on this device. Only compile mods \
 +                     you trust. Volt downloads prebuilt libraries or builds them on the server, \
 +                     then restarts in Rust v0.9.1's compatible runtime while mods are on."
@@ -4273,32 +4782,29 @@ index 66538118..e5f9dd71 100644
 +                content_h += 10.0;
 +            }
 +            content_h += bar_block_h;
-         }
--        if !danger_lines.is_empty() {
--            ty += 8.0;
++        }
 +        if danger_h > 0.0 {
 +            if !body_lines.is_empty() || show_bar {
 +                content_h += 10.0;
 +            }
 +            content_h += danger_h;
-+        }
+         }
+-        if !danger_lines.is_empty() {
+-            ty += 8.0;
 +        if safety_h > 0.0 {
 +            if !body_lines.is_empty() || danger_h > 0.0 || show_bar {
 +                content_h += 10.0;
 +            }
 +            content_h += safety_h;
-         }
--        for line in &lines {
--            ui.text(Face::Regular, 13.0, x + pad, ty, color::MUTED, line);
--            ty += 19.0;
++        }
 +
 +        let mut btn_h_total = close_h;
 +        if !list_rows.is_empty() {
 +            btn_h_total += list_rows.len() as f32 * (row_h + 6.0) + 4.0;
          }
--        if bar {
--            let bw = card_w - 2.0 * pad;
--            let f = if total > 0 {
+-        for line in &lines {
+-            ui.text(Face::Regular, 13.0, x + pad, ty, color::MUTED, line);
+-            ty += 19.0;
 +        if primary.is_some() {
 +            btn_h_total += pri_h + gap;
 +        }
@@ -4318,7 +4824,10 @@ index 66538118..e5f9dd71 100644
 +            draw_error_badge(&mut ui, hx, hy, header_h);
 +        } else {
 +            draw_volt_badge(&mut ui, hx, hy, header_h);
-+        }
+         }
+-        if bar {
+-            let bw = card_w - 2.0 * pad;
+-            let f = if total > 0 {
 +        let chip_w = if let Some((chip_text, chip_err)) = chip {
 +            let (cbg, cbd, cink) = if chip_err {
 +                (vm::BADGE_ERR_BG, vm::BADGE_ERR_BORDER, vm::CRIMSON)
@@ -4612,16 +5121,16 @@ index 66538118..e5f9dd71 100644
 +                s.status.clone()
 +            };
 +            (label, s.phase.min(3), computed.clamp(0.0, 1.0), elapsed)
-+        };
+         };
+-        let now = Instant::now();
+-        let card = &self.client.native_builds;
 +
 +        let target = &self.client.native_builds.compile_target;
 +        let heading = if target.is_empty() {
 +            "Compiling native mods".to_owned()
 +        } else {
 +            format!("Compiling {target}")
-         };
--        let now = Instant::now();
--        let card = &self.client.native_builds;
++        };
 +        let timer = format!("{:02}:{:02}", elapsed_secs / 60, elapsed_secs % 60);
 +        let pct = (frac * 100.0).round() as u32;
 +        let pct_text = format!("{pct}%");
@@ -4831,15 +5340,25 @@ index 66538118..e5f9dd71 100644
          self.native_builds_press(at);
          true
      }
-@@ -2682,17 +3191,25 @@ impl crate::game::ClientGame<'_> {
+@@ -2682,17 +3475,35 @@ impl crate::game::ClientGame<'_> {
              }
              Act::StopUsing => {
                  let _ = std::fs::remove_file(dir().join("current"));
 +                let _ = std::fs::remove_file(dir().join("starts"));
 +                let _ = std::fs::remove_file(dir().join("stock-apk"));
++                clear_compat_opt_in();
 +                let _ = std::fs::remove_file(native_libs().join(store::RECORD));
                  self.client.native_builds.stage = Some(Stage::List);
              }
++            Act::EnableCompatAndRestart => {
++                let mixins = staged_mixin_mods();
++                set_compat_opt_in(&mixins);
++                restart_with_built_mods();
++            }
++            Act::DisableCompatAndRestart => {
++                clear_compat_opt_in();
++                restart_with_built_mods();
++            }
              Act::Restart => restart_with_built_mods(),
              Act::Retry => self.open_native_builds(),
              Act::Close => self.client.native_builds.stage = None,
@@ -4858,7 +5377,7 @@ index 66538118..e5f9dd71 100644
                  let card = &mut self.client.native_builds;
                  card.on_github = github;
                  card.stage = Some(Stage::Compiling);
-@@ -2702,9 +3219,23 @@ impl crate::game::ClientGame<'_> {
+@@ -2702,9 +3513,23 @@ impl crate::game::ClientGame<'_> {
                      if s.compiling {
                          return;
                      }
@@ -4883,7 +5402,7 @@ index 66538118..e5f9dd71 100644
                  }
                  let _ = std::thread::Builder::new()
                      .name("native mod compile".into())
-@@ -2751,3 +3282,362 @@ fn for_build(bundle: &sunrise_mod_package::index::native::Bundle) -> Result<Vec<
+@@ -2751,3 +3576,362 @@ fn for_build(bundle: &sunrise_mod_package::index::native::Bundle) -> Result<Vec<
      }
      Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
  }
@@ -6657,6 +7176,19 @@ index 6e298e34..3f4f1bfd 100644
      }
      /// Toggles split-touch (crosshair aiming vs tap-anywhere interaction) across all movement modes.
      pub fn toggle_split_touch(&mut self) {
+diff --git a/crates/sunrise-client-render/src/block_sprites.rs b/crates/sunrise-client-render/src/block_sprites.rs
+index 04d29afd..6298db2a 100644
+--- a/crates/sunrise-client-render/src/block_sprites.rs
++++ b/crates/sunrise-client-render/src/block_sprites.rs
+@@ -76,7 +76,7 @@ pub fn texture_names(
+ ) -> std::collections::HashMap<u32, String> {
+     sprite_layers
+         .iter()
+-        .map(|(name, layer)| (*layer, name.trim_start_matches("minecraft:").to_owned()))
++        .map(|(name, layer)| (*layer, name.strip_prefix("minecraft:").unwrap_or(name).to_owned()))
+         .collect()
+ }
+ 
 diff --git a/crates/sunrise-client-render/src/extras.rs b/crates/sunrise-client-render/src/extras.rs
 index 2e6742c8..cce3a6f9 100644
 --- a/crates/sunrise-client-render/src/extras.rs
@@ -17666,6 +18198,65 @@ index 00000000..c2661c69
 +    }
 +    MusicUiEvent::HideKeyboard
 +}
+diff --git a/crates/sunrise-mod-host/src/native_libraries.rs b/crates/sunrise-mod-host/src/native_libraries.rs
+index a8436d38..4a1432b3 100644
+--- a/crates/sunrise-mod-host/src/native_libraries.rs
++++ b/crates/sunrise-mod-host/src/native_libraries.rs
+@@ -77,6 +77,23 @@ fn std_library(needed: &[String]) -> Option<&str> {
+ /// every image binds to that one.
+ const ALLOCATOR_SHIM: [&str; 3] = ["__rust_alloc", "__rust_dealloc", "__rust_realloc"];
+ 
++/// Whether an image links against the unmodified `libsunrise_mod_host` dylib (mixin mods built
++/// against stock v0.9.1). On Volt's hybrid Android runtime, those mods must never be `dlopen`ed
++/// beside `libsunrise_mod_volt`, because doing so would load a second copy of the mod host.
++fn needs_stock_mod_host(needed: &[String]) -> bool {
++    needed.iter().any(|name| {
++        let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
++        base.starts_with("libsunrise_mod_host")
++    })
++}
++
++/// Whether this process is running Volt's renamed patched host library rather than stock.
++fn running_volt_host() -> bool {
++    cfg!(target_os = "android")
++        && std::fs::read_to_string("/proc/self/maps")
++            .is_ok_and(|maps| maps.contains("/libsunrise_mod_volt"))
++}
++
+ /// Refuses a library before any of its code runs: it must unwind, use the game's libstd and
+ /// define no allocator.
+ fn check_image(id: &str, bytes: &[u8], game_std: Option<&str>) -> Result<(), String> {
+@@ -269,17 +286,23 @@ pub fn load_with_builtins(
+         .map_err(|e| format!("the game executable: {e}"))?;
+     let game_needed = needed_libraries(&exe).map_err(|e| format!("the game executable: {e}"))?;
+     let game_std = std_library(&game_needed);
++    let images = verify(folder, &record.libraries, &builtin_identities)?;
++    let volt_host = running_volt_host();
++    let mut rows_to_load = Vec::with_capacity(record.libraries.len());
+     // Every image is read and refused before any of them is loaded: no code of a refused library runs.
+-    for (row, image) in
+-        record
+-            .libraries
+-            .iter()
+-            .zip(verify(folder, &record.libraries, &builtin_identities)?)
+-    {
++    for (row, image) in record.libraries.iter().zip(images) {
++        if volt_host && needed_libraries(&image).is_ok_and(|needed| needs_stock_mod_host(&needed)) {
++            log::warn!(
++                "mod {}: requires the base runtime (libsunrise_mod_host); skipped while Volt UI is active",
++                row.id
++            );
++            continue;
++        }
+         check_image(&row.id, &image, game_std)?;
++        rows_to_load.push(row);
+     }
+     let mut loaded = Vec::new();
+-    for row in &record.libraries {
++    for row in rows_to_load {
+         let path = folder.join(&row.file);
+         // SAFETY: loading native code is an explicit trust boundary. Keep every handle forever,
+         // including on refusal, so returned Rust references and function pointers never dangle.
 diff --git a/crates/sunrise-mod-package/src/mod_list.rs b/crates/sunrise-mod-package/src/mod_list.rs
 index a8c5d447..6005f1d0 100644
 --- a/crates/sunrise-mod-package/src/mod_list.rs

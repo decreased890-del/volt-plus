@@ -391,6 +391,7 @@ pub(super) enum Action {
     SettingsCat(SettingsCategory),
     Play,
     ClearStockRuntime,
+    ConfirmCompatRuntime,
     PauseInstall,
     CancelInstall,
     OpenRoadGame,
@@ -2140,6 +2141,11 @@ impl Launcher {
             use horizon_client::official_install::InstallStage;
             let installed = self.installed_for_display();
             let stock_pending = installed && self.stock_runtime_pending_for_display();
+            let pending_mixins = if installed && !stock_pending {
+                self.pending_mixins_for_display()
+            } else {
+                String::new()
+            };
             let installing = self.worker.is_some();
             let progress = *self.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if installing {
@@ -2221,9 +2227,23 @@ impl Launcher {
                         10.0,
                         [pill_rect[0] + 10.0, pill_rect[1], pill_rect[2] - 20.0, pill_rect[3]],
                         my3_text(),
-                        "Native mods on (base Rust) · Return to Volt UI",
+                        "Base runtime on for mixin mods · Return to Volt UI",
                     );
                     self.targets.push((pill_rect, Action::ClearStockRuntime));
+                } else if !pending_mixins.is_empty() && !is_launching {
+                    let pill_w = (w * 0.60).clamp(270.0, 440.0).min((w - 24.0).max(160.0));
+                    let pill_rect = [(w - pill_w) * 0.5, h - 112.0, pill_w, 24.0];
+                    let pill_text = format!("Mixin mods paused ({pending_mixins}) · Review");
+                    ui.rounded(pill_rect[0], pill_rect[1], pill_rect[2], pill_rect[3], 12.0, my3_surface_high());
+                    ui.stroke_rounded(pill_rect[0], pill_rect[1], pill_rect[2], pill_rect[3], 12.0, 1.0, my3_border());
+                    ui.centered_fit(
+                        Face::Medium,
+                        10.0,
+                        [pill_rect[0] + 10.0, pill_rect[1], pill_rect[2] - 20.0, pill_rect[3]],
+                        my3_text(),
+                        &pill_text,
+                    );
+                    self.targets.push((pill_rect, Action::ConfirmCompatRuntime));
                 }
                 let left_w = ((w - 300.0) * 0.44).clamp(150.0, 232.0);
                 let play_w = (w * 0.34).clamp(160.0, 310.0).min((w - left_w - 200.0).max(150.0));
@@ -10746,7 +10766,14 @@ impl Launcher {
             Some(Action::ClearStockRuntime) => {
                 crate::platform::clear_stock_runtime();
                 self.stock_runtime_cache = None;
-                self.catalog.status = "Native mods paused. Next launch uses Volt UI.".into();
+                self.pending_mixins_cache = None;
+                self.catalog.status = "Next launch uses Volt UI (API-only mods stay active).".into();
+            }
+            Some(Action::ConfirmCompatRuntime) => {
+                let game_home = self.catalog.config.game_home(&self.home);
+                crate::platform::confirm_compat_runtime(&game_home);
+                self.stock_runtime_cache = None;
+                self.pending_mixins_cache = None;
             }
             Some(Action::PauseInstall) => {
                 let next = !self.install_paused.load(Ordering::Relaxed);

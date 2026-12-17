@@ -4,14 +4,19 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -29,14 +34,19 @@ final class NativeMods {
     private NativeMods() {}
 
     static final String LIBRARY = "libsunrise_android.so";
-    /** Bundled unmodified Starling v0.9.1 arm64 entry library used when Compile v2 mods are on. */
+    /** Bundled patched Volt arm64 entry library (loaded via the thin `libsunrise_android.so` trampoline). */
+    static final String VOLT_LIBRARY = "libsunrise_volt.so";
+    /** Bundled unmodified Starling v0.9.1 arm64 entry library used when opted-in mixin mods are on. */
     static final String STOCK_LIBRARY = "libsunrise_stock.so";
     /** Pinned Starling v0.9.1 commit matching the bundled stock runtime and Compile v2 store. */
     static final String STOCK_BUILD_COMMIT = "8eb271b31629aa7941618596b70ca93fc576fcb5";
+    private static final String STOCK_MOD_HOST_PREFIX = "libsunrise_mod_host";
     private static final String NATIVE_LIBS = "native-libs";
     private static final String NATIVE_LIBS_RECORD = "native-mods.json";
     /** Kept under `files/native/` so stock `native_libs_follow()` renames do not erase it. */
     private static final String STOCK_APK = "stock-apk";
+    /** Explicit user opt-in marker (`<stamp>:<sorted,mixin,ids>`) for booting `libsunrise_stock.so`. */
+    private static final String COMPAT_OPT_IN = "compat-opt-in";
     /** Beside a build's library: the `stamp` of the install it was made under (native_builds.rs). */
     private static final String APK = "apk";
     /** Starts that ended before the first frame, after which the build is set aside. */
@@ -85,6 +95,16 @@ final class NativeMods {
         return library;
     }
 
+    /** The bundled patched Volt dynamic entry library on hybrid arm64 builds, or null otherwise. */
+    static File voltLibrary(Context context) {
+        String libDir = context.getApplicationInfo().nativeLibraryDir;
+        if (libDir == null || libDir.isEmpty()) {
+            return null;
+        }
+        File library = new File(libDir, VOLT_LIBRARY);
+        return library.isFile() ? library : null;
+    }
+
     /** The bundled stock v0.9.1 dynamic entry library, or null on ABIs that do not ship it. */
     static File stockLibrary(Context context) {
         String libDir = context.getApplicationInfo().nativeLibraryDir;
@@ -93,6 +113,249 @@ final class NativeMods {
         }
         File library = new File(libDir, STOCK_LIBRARY);
         return library.isFile() ? library : null;
+    }
+
+    /** Reads `DT_NEEDED` shared-library names from a little-endian ELF64 shared object. */
+    static List<String> readElf64Needed(File file) {
+        if (file == null || !file.isFile()) {
+            return Collections.emptyList();
+        }
+        try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+            long fileLen = raf.length();
+            if (fileLen < 64) {
+                return Collections.emptyList();
+            }
+            byte[] ehdr = new byte[64];
+            raf.readFully(ehdr);
+            if (ehdr[0] != 0x7f || ehdr[1] != 'E' || ehdr[2] != 'L' || ehdr[3] != 'F'
+                    || ehdr[4] != 2 || ehdr[5] != 1) {
+                return Collections.emptyList();
+            }
+            ByteBuffer eb = ByteBuffer.wrap(ehdr).order(ByteOrder.LITTLE_ENDIAN);
+            long phoff = eb.getLong(32);
+            int phentsize = eb.getShort(54) & 0xffff;
+            int phnum = eb.getShort(56) & 0xffff;
+            if (phentsize < 56 || phnum <= 0 || phnum > 256 || phoff < 0) {
+                return Collections.emptyList();
+            }
+            long phTotal = (long) phentsize * phnum;
+            if (phTotal > 1024 * 1024 || phoff > fileLen - phTotal) {
+                return Collections.emptyList();
+            }
+            byte[] phdrs = new byte[(int) phTotal];
+            raf.seek(phoff);
+            raf.readFully(phdrs);
+            ByteBuffer pb = ByteBuffer.wrap(phdrs).order(ByteOrder.LITTLE_ENDIAN);
+            long[] loadOff = new long[phnum];
+            long[] loadVa = new long[phnum];
+            long[] loadSz = new long[phnum];
+            int loadCount = 0;
+            long dynOff = -1;
+            long dynSz = 0;
+            for (int i = 0; i < phnum; i++) {
+                int base = i * phentsize;
+                int pType = pb.getInt(base);
+                long pOffset = pb.getLong(base + 8);
+                long pVaddr = pb.getLong(base + 16);
+                long pFilesz = pb.getLong(base + 32);
+                if (pType == 1 && pOffset >= 0 && pVaddr >= 0 && pFilesz >= 0) {
+                    loadOff[loadCount] = pOffset;
+                    loadVa[loadCount] = pVaddr;
+                    loadSz[loadCount] = pFilesz;
+                    loadCount++;
+                } else if (pType == 2 && pOffset >= 0 && pFilesz >= 0) {
+                    dynOff = pOffset;
+                    dynSz = pFilesz;
+                }
+            }
+            if (dynOff < 0 || dynSz < 16 || dynSz > 1024 * 1024 || dynOff > fileLen - dynSz) {
+                return Collections.emptyList();
+            }
+            byte[] dynBuf = new byte[(int) dynSz];
+            raf.seek(dynOff);
+            raf.readFully(dynBuf);
+            ByteBuffer db = ByteBuffer.wrap(dynBuf).order(ByteOrder.LITTLE_ENDIAN);
+            List<Long> neededOffsets = new ArrayList<>();
+            long strtabVa = -1;
+            long strtabSz = -1;
+            for (int pos = 0; pos + 16 <= dynBuf.length; pos += 16) {
+                long tag = db.getLong(pos);
+                long val = db.getLong(pos + 8);
+                if (tag == 0) {
+                    break;
+                } else if (tag == 1 && val >= 0) {
+                    neededOffsets.add(val);
+                } else if (tag == 5 && val >= 0) {
+                    strtabVa = val;
+                } else if (tag == 10 && val >= 0) {
+                    strtabSz = val;
+                }
+            }
+            if (strtabVa < 0 || neededOffsets.isEmpty()) {
+                return Collections.emptyList();
+            }
+            long strOff = -1;
+            long maxLen = 0;
+            for (int i = 0; i < loadCount; i++) {
+                long delta = strtabVa - loadVa[i];
+                if (delta >= 0 && delta < loadSz[i]) {
+                    strOff = loadOff[i] + delta;
+                    maxLen = Math.min(loadSz[i] - delta, fileLen - strOff);
+                    break;
+                }
+            }
+            if (strOff < 0 || maxLen <= 0) {
+                return Collections.emptyList();
+            }
+            long readLen = strtabSz > 0 ? Math.min(strtabSz, maxLen) : maxLen;
+            readLen = Math.min(readLen, 8 * 1024 * 1024);
+            byte[] strtab = new byte[(int) readLen];
+            raf.seek(strOff);
+            raf.readFully(strtab);
+            List<String> needed = new ArrayList<>(neededOffsets.size());
+            for (long off : neededOffsets) {
+                if (off < 0 || off >= strtab.length) {
+                    continue;
+                }
+                int start = (int) off;
+                int end = start;
+                while (end < strtab.length && strtab[end] != 0) {
+                    end++;
+                }
+                needed.add(new String(strtab, start, end - start, StandardCharsets.UTF_8));
+            }
+            return needed;
+        } catch (IOException | RuntimeException e) {
+            return Collections.emptyList();
+        }
+    }
+
+    /** Whether `soFile` links against `libsunrise_mod_host*` (a mixin mod needing the stock host). */
+    static boolean needsStockModHost(File soFile) {
+        for (String name : readElf64Needed(soFile)) {
+            int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+            String base = slash >= 0 ? name.substring(slash + 1) : name;
+            if (base.startsWith(STOCK_MOD_HOST_PREFIX)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Sorted IDs of currently active staged Compile v2 mods whose `.so` links against the stock
+     * `libsunrise_mod_host*` library (mixin mods). API-only mods return an empty list so Volt boots
+     * its own patched runtime directly.
+     */
+    static List<String> activeMixinMods(Context context, String playerFolder) {
+        if (stockLibrary(context) == null || !hasActiveStoreLibs(context, playerFolder)) {
+            return Collections.emptyList();
+        }
+        File folder = new File(context.getFilesDir(), NATIVE_LIBS);
+        String recordText = read(new File(folder, NATIVE_LIBS_RECORD));
+        String aboutText = read(new File(folder, "build.json"));
+        if (recordText == null || aboutText == null) {
+            return Collections.emptyList();
+        }
+        String resolved = (playerFolder != null && !playerFolder.isEmpty())
+                ? playerFolder
+                : StarlingActivity.playerFolder(context);
+        File playerDir = (resolved != null && !resolved.isEmpty())
+                ? new File(resolved)
+                : context.getFilesDir();
+        File modsFile = new File(playerDir, "volt-mods.txt");
+        if (!modsFile.isFile()) {
+            modsFile = new File(playerDir, "sunrise-mods.txt");
+        }
+        Set<String> disabled = readDisabledMods(modsFile);
+        TreeSet<String> mixins = new TreeSet<>();
+        try {
+            JSONArray libraries = new JSONObject(recordText).optJSONArray("libraries");
+            if (libraries == null) {
+                return Collections.emptyList();
+            }
+            for (int i = 0; i < libraries.length(); i++) {
+                JSONObject entry = libraries.optJSONObject(i);
+                if (entry == null) {
+                    continue;
+                }
+                String fileName = entry.optString("file").trim();
+                if (fileName.isEmpty() || fileName.contains("/") || fileName.contains("\\")
+                        || fileName.startsWith(".")) {
+                    continue;
+                }
+                String modId = entry.optString("mod").trim();
+                if (modId.isEmpty()) {
+                    modId = entry.optString("id").trim();
+                }
+                if (!modId.isEmpty() && disabled.contains(modId)) {
+                    continue;
+                }
+                File soFile = new File(folder, fileName);
+                if (soFile.isFile() && needsStockModHost(soFile)) {
+                    mixins.add(modId.isEmpty() ? fileName : modId);
+                }
+            }
+        } catch (JSONException e) {
+            return Collections.emptyList();
+        }
+        return new ArrayList<>(mixins);
+    }
+
+    private static String compatOptInValue(String stamp, List<String> mixins) {
+        return stamp + ":" + String.join(",", mixins);
+    }
+
+    /** Whether the user explicitly opted into the stock base runtime for this exact install & mixin set. */
+    static boolean isCompatOptedIn(Context context, List<String> mixins) {
+        if (mixins == null || mixins.isEmpty()) {
+            return false;
+        }
+        String stamp = stamp(context);
+        if (stamp == null) {
+            return false;
+        }
+        return compatOptInValue(stamp, mixins).equals(read(new File(dir(context), COMPAT_OPT_IN)));
+    }
+
+    /** Records explicit opt-in to the stock base runtime for the currently active mixin mods. */
+    static boolean setCompatOptIn(Context context, String playerFolder) {
+        List<String> mixins = activeMixinMods(context, playerFolder);
+        String stamp = stamp(context);
+        if (mixins.isEmpty() || stamp == null) {
+            clearCompatOptIn(context);
+            return false;
+        }
+        File dir = dir(context);
+        write(new File(dir, COMPAT_OPT_IN), compatOptInValue(stamp, mixins));
+        new File(dir, "starts").delete();
+        return true;
+    }
+
+    /** Clears base-runtime opt-in (and any v1 whole-game choice) while keeping API-only mods staged. */
+    static void clearCompatOptIn(Context context) {
+        File dir = dir(context);
+        new File(dir, COMPAT_OPT_IN).delete();
+        new File(dir, "current").delete();
+        new File(dir, "starts").delete();
+    }
+
+    /** Whether the next launch for `playerFolder` will run stock v0.9.1 (only after explicit opt-in). */
+    static boolean isStockRuntimePending(Context context, String playerFolder) {
+        if (voltLibrary(context) == null) {
+            return hasActiveStoreLibs(context, playerFolder);
+        }
+        List<String> mixins = activeMixinMods(context, playerFolder);
+        return !mixins.isEmpty() && isCompatOptedIn(context, mixins);
+    }
+
+    /** Comma-separated active mixin mod IDs waiting for explicit base-runtime opt-in, or empty. */
+    static String pendingMixinOptInLabel(Context context, String playerFolder) {
+        List<String> mixins = activeMixinMods(context, playerFolder);
+        if (mixins.isEmpty() || isCompatOptedIn(context, mixins)) {
+            return "";
+        }
+        return String.join(", ", mixins);
     }
 
     /** Whether Compile v2 `files/native-libs/` holds at least one mod for `STOCK_BUILD_COMMIT`. */
@@ -234,7 +497,12 @@ final class NativeMods {
                     + "Open Mods to enable them again.");
             return null;
         }
-        if (!hasActiveStoreLibs(context, null)) {
+        if (voltLibrary(context) != null) {
+            List<String> mixins = activeMixinMods(context, null);
+            if (mixins.isEmpty() || !isCompatOptedIn(context, mixins)) {
+                return null;
+            }
+        } else if (!hasActiveStoreLibs(context, null)) {
             return null;
         }
         File dir = dir(context);
@@ -265,6 +533,7 @@ final class NativeMods {
         new File(new File(context.getFilesDir(), NATIVE_LIBS), NATIVE_LIBS_RECORD).delete();
         File dir = dir(context);
         new File(dir, STOCK_APK).delete();
+        new File(dir, COMPAT_OPT_IN).delete();
         new File(dir, "current").delete();
         new File(dir, "starts").delete();
         new File(dir, "notice").delete();
@@ -274,6 +543,7 @@ final class NativeMods {
         new File(new File(context.getFilesDir(), NATIVE_LIBS), NATIVE_LIBS_RECORD).delete();
         File dir = dir(context);
         new File(dir, STOCK_APK).delete();
+        new File(dir, COMPAT_OPT_IN).delete();
         new File(dir, "starts").delete();
         write(new File(dir, "notice"), notice);
     }

@@ -250,12 +250,12 @@ def main():
         f"{len(starling_result['assets'])} assets",
         flush=True,
     )
-    # Retain v0.9.1's Java/compiler/GPU helpers and assets. The UI patch requires a
-    # matching source engine built with upstream's emulated-TLS std and runtime flags.
-    # On arm64-v8a, also keep the stock dynamic v0.9.1 runtime as `libsunrise_stock.so`
-    # so Compile v2 native mods match upstream's exact Rust ABI when enabled.
+    # Retain v0.9.1's Java/compiler/GPU helpers and assets. On arm64-v8a with stock dynamic
+    # dylibs, preserve `libsunrise_stock.so` + shared dylibs untouched and build Volt's dynamic
+    # hybrid engine (`libsunrise_volt.so`, `libsunrise_mod_volt*.so`, and the thin trampoline
+    # `libsunrise_android.so`) so API-only native mods load directly in Volt UI. On other ABIs
+    # (or custom static APKs), keep the self-contained static engine.
     import volt_engine_ui
-    engine_library = volt_engine_ui.build(target, args.profile, environment, ndk_root, args.abi)
     kept_stock = volt_engine_ui.prepare_staging_for_engine(staging, args.abi)
     custom_starling = bool(
         args.starling_apk
@@ -269,18 +269,35 @@ def main():
             'Expected official Starling v0.9.1 arm64-v8a dynamic runtime libraries '
             '(libemutls.so and libsunrise_mod_host*.so) alongside libsunrise_android.so'
         )
-    if kept_stock:
+    if args.abi == 'arm64-v8a' and kept_stock:
         print(
             f"Preserved stock Starling v0.9.1 dynamic runtime ({volt_engine_ui.STOCK_LIBRARY}) "
-            f"for {args.abi} Compile v2 native mods",
+            f"for {args.abi}; building dynamic hybrid Volt engine",
             flush=True,
         )
-    shutil.copyfile(engine_library, staging / 'libsunrise_android.so')
-    if args.profile != 'dev':
-        run([ndk / 'bin' / ('llvm-strip' + suffix), '--strip-unneeded', staging / 'libsunrise_android.so'])
-    save_sunrise_crash_symbols(engine_library, staging / 'libsunrise_android.so', args.abi,
-                              ndk / 'bin' / ('llvm-objcopy' + suffix),
-                              environment.get('HORIZON_ANDROID_BUILD_COMMIT', 'unknown'))
+        hybrid = volt_engine_ui.build_dynamic_hybrid(target, environment, args.sdk, ndk_root, staging)
+        shutil.copyfile(hybrid['trampoline'], staging / 'libsunrise_android.so')
+        shutil.copyfile(hybrid['volt_entry_stripped'], staging / volt_engine_ui.VOLT_LIBRARY)
+        shutil.copyfile(hybrid['volt_host_stripped'], staging / hybrid['volt_host_name'])
+        save_sunrise_crash_symbols(
+            hybrid['volt_entry_unstripped'],
+            staging / volt_engine_ui.VOLT_LIBRARY,
+            args.abi,
+            ndk / 'bin' / ('llvm-objcopy' + suffix),
+            environment.get('HORIZON_ANDROID_BUILD_COMMIT', 'unknown'),
+        )
+    else:
+        engine_library = volt_engine_ui.build(target, args.profile, environment, ndk_root, args.abi)
+        shutil.copyfile(engine_library, staging / 'libsunrise_android.so')
+        if args.profile != 'dev':
+            run([ndk / 'bin' / ('llvm-strip' + suffix), '--strip-unneeded', staging / 'libsunrise_android.so'])
+        save_sunrise_crash_symbols(
+            engine_library,
+            staging / 'libsunrise_android.so',
+            args.abi,
+            ndk / 'bin' / ('llvm-objcopy' + suffix),
+            environment.get('HORIZON_ANDROID_BUILD_COMMIT', 'unknown'),
+        )
     shutil.copyfile(ROOT / 'LICENSE', assets / 'LICENSE.txt')
     shutil.copyfile(ROOT / 'THIRD_PARTY_NOTICES.md', assets / 'THIRD_PARTY_NOTICES.md')
     shutil.copyfile(engine_data(public_tables), assets / 'engine-data.zip')

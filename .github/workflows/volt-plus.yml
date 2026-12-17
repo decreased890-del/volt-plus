@@ -135,7 +135,7 @@ jobs:
             sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)
           fi
           test -x "$sdkmanager"
-          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-35' 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
           rustup show
           case "$ABI" in
             arm64-v8a) target=aarch64-linux-android ;;
@@ -145,6 +145,18 @@ jobs:
           esac
           rustup target add "$target"
           rustup component add rust-src
+          if [[ "$ABI" == "arm64-v8a" ]]; then
+            ok=0
+            for attempt in 1 2 3 4; do
+              if rustup toolchain install 1.99.1 --profile minimal --component rust-src --target aarch64-linux-android --no-self-update; then
+                ok=1
+                break
+              fi
+              echo "rustup install 1.99.1 failed (attempt $attempt); retrying..."
+              sleep $((attempt * 5))
+            done
+            test "$ok" -eq 1
+          fi
       - name: Compare signing identity and version with a previous APK
         if: github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus' || github.ref == 'refs/heads/arena/327a4b2b-volt-plus'
         env:
@@ -199,13 +211,33 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
+            ~/.cargo/bin/cargo-ndk
             .local/ci-target
             .local/android/starling-cache
-          key: android-dev-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-${{ github.sha }}
+          key: android-dev-dyn1-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-${{ github.sha }}
           restore-keys: |
+            android-dev-dyn1-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-
+            android-debug-dyn1-${{ runner.os }}-${{ matrix.abi }}-fast-
             android-dev-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-
             android-dev-${{ runner.os }}-${{ matrix.abi }}-
             android-debug-${{ runner.os }}-${{ matrix.abi }}-fast-
+      - name: Install cargo-ndk and swap for arm64 dynamic build
+        if: matrix.abi == 'arm64-v8a'
+        run: |
+          if [[ "$(cargo ndk --version 2>/dev/null || true)" != "cargo-ndk 3.5.4" ]]; then
+            cargo install --locked cargo-ndk --version 3.5.4 --force
+          fi
+          rm -rf .local/ci-target/volt-ui091-tls
+          sudo swapoff -a || true
+          where=/mnt size=20G
+          avail=$(df --output=avail -BG "$where" 2>/dev/null | tail -1 | tr -dc 0-9)
+          if [ "${avail:-0}" -lt 30 ]; then where=$RUNNER_TEMP size=10G; fi
+          sudo fallocate -l "$size" "$where/release.swap"
+          sudo chmod 600 "$where/release.swap"
+          sudo mkswap "$where/release.swap" > /dev/null
+          sudo swapon "$where/release.swap"
+          free -h
+          echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
       - name: Check public source and packaging boundaries
         run: |
           python3 tools/check_public_tree.py

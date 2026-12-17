@@ -830,9 +830,50 @@ public final class HorizonActivity extends android.app.NativeActivity {
                 this, playerFolder);
     }
 
-    /** Pauses staged native-mod runtimes so the next launch uses the patched Volt UI engine. */
+    /** Returns the next launch to the patched Volt UI engine. */
     public void clearStockRuntime() {
         io.github.juanluci.starling.StarlingActivity.clearStockRuntime(this);
+    }
+
+    /** Comma-separated active mixin mod IDs paused to keep Volt UI, or empty. */
+    public String pendingMixinMods(final String playerFolder) {
+        return io.github.juanluci.starling.StarlingActivity.pendingMixinMods(
+                this, playerFolder);
+    }
+
+    /** Shows an explicit confirmation dialog before opting into the base v0.9.1 runtime for mixin mods. */
+    public void confirmCompatRuntime(final String playerFolder) {
+        final String mixins = pendingMixinMods(playerFolder);
+        if (mixins == null || mixins.isEmpty()) {
+            return;
+        }
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                new android.app.AlertDialog.Builder(HorizonActivity.this)
+                        .setTitle("Base runtime required")
+                        .setMessage("These native mods patch engine internals (mixins) and cannot "
+                                + "load inside Volt UI: " + mixins + ".\n\n"
+                                + "Switching temporarily runs the unmodified base v0.9.1 runtime "
+                                + "without Volt UI or fixes. Tap Return to Volt UI at any time to "
+                                + "switch back while keeping API-only mods active.")
+                        .setNegativeButton("Stay in Volt UI", null)
+                        .setPositiveButton("Use base runtime",
+                                new android.content.DialogInterface.OnClickListener() {
+                                    @Override
+                                    public void onClick(
+                                            android.content.DialogInterface dialog, int which) {
+                                        io.github.juanluci.starling.StarlingActivity
+                                                .enableCompatRuntime(
+                                                        HorizonActivity.this, playerFolder);
+                                    }
+                                })
+                        .show();
+            }
+        });
     }
 
     /** Launch Starling in process `:rust` using the launcher-selected profile directory. */
