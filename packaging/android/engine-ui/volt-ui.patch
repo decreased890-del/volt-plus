@@ -10380,8 +10380,8 @@ index 9b9586a6..8e1b55b8 100644
 +        self.satin_size_dp = size;
 +        let (sw, sh) = (size.0.max(320.0), size.1.max(300.0));
 +        let skin = page == Page::Skin;
-+        let base_w = if skin { 1060.0 } else { 880.0 };
-+        let base_h = if skin { 636.0 } else { 620.0 };
++        let base_w: f32 = if skin { 1060.0 } else { 880.0 };
++        let base_h: f32 = if skin { 636.0 } else { 620.0 };
 +        let panel_w = base_w.min(sw - 24.0).max(280.0);
 +        let panel_h = base_h.min(sh - 20.0).max(220.0);
 +        let card = satin_rect((sw - panel_w) * 0.5, (sh - panel_h) * 0.5, panel_w, panel_h);
