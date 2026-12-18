@@ -7,6 +7,7 @@ use std::time::Instant;
 pub use crate::settings::Opt;
 
 use crate::{
+    cosmetics::{CosmeticCategory, CosmeticToggle},
     gamepad::{self, GlyphStyle},
     hud::{HudAtlas, HudBatch, rgba},
     keybinds::{self, CATEGORIES, KeyBinds, MAPPINGS},
@@ -502,7 +503,7 @@ impl Opt {
                 (pos - delta).max(0.0)
             }
         };
-        self.set_slider(s, next_pos);
+        set_slider(self, s, next_pos);
     }
     /// The widget message (OptionInstance.toString / CycleButton full name).
     pub fn label(self, s: &Settings) -> Text {
@@ -1463,6 +1464,302 @@ fn graphics_api_tooltip(s: &Settings) -> Text {
 /// `selected_key` while a native mod's key waits (`selected_native_key`).
 const NATIVE_KEY: &str = "horizon.nativeModKey";
 
+/// The horizontal groups on the redesigned Settings landing screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum MainSection {
+    General,
+    Display,
+    Quality,
+    Performance,
+    Shaders,
+    ResourcePacks,
+    Advanced,
+    Hdr,
+}
+impl MainSection {
+    const ALL: [Self; 8] = [
+        Self::General,
+        Self::Display,
+        Self::Quality,
+        Self::Performance,
+        Self::Shaders,
+        Self::ResourcePacks,
+        Self::Advanced,
+        Self::Hdr,
+    ];
+    const fn label(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Display => "Display",
+            Self::Quality => "Quality",
+            Self::Performance => "Performance",
+            Self::Shaders => "Shaders",
+            Self::ResourcePacks => "Resource Packs",
+            Self::Advanced => "Advanced",
+            Self::Hdr => "HDR",
+        }
+    }
+    const fn compact_label(self) -> &'static str {
+        match self {
+            Self::General => "General",
+            Self::Display => "Display",
+            Self::Quality => "Quality",
+            Self::Performance => "Perf",
+            Self::Shaders => "Shader",
+            Self::ResourcePacks => "Packs",
+            Self::Advanced => "More",
+            Self::Hdr => "HDR",
+        }
+    }
+    const fn description(self) -> &'static str {
+        match self {
+            Self::General => "How far you see, the window and the HUD.",
+            Self::Display => "Window, frame-rate, brightness and interface scale.",
+            Self::Quality => "Balance visual clarity with the work each frame requires.",
+            Self::Performance => "Tune Horizon's renderer and device-specific options.",
+            Self::Shaders => "Choose one shader pack and open its options.",
+            Self::ResourcePacks => "Manage the textures, sounds and bundled content used by the game.",
+            Self::Advanced => "Controls, sound, chat, accessibility and other detailed options.",
+            Self::Hdr => "Configure high dynamic range output and calibration.",
+        }
+    }
+    const fn options(self) -> &'static [Opt] {
+        match self {
+            Self::General => &[Opt::Fov, Opt::ViewBobbing, Opt::AttackIndicator],
+            Self::Display => &[
+                Opt::Fullscreen,
+                Opt::GuiScale,
+                Opt::MaxFps,
+                Opt::Vsync,
+                Opt::Gamma,
+            ],
+            Self::Quality => &[
+                Opt::Preset,
+                Opt::RenderDistance,
+                Opt::SimulationDistance,
+                Opt::BiomeBlend,
+                Opt::EntityDistance,
+                Opt::SmoothLighting,
+                Opt::Clouds,
+                Opt::Particles,
+                Opt::Mipmaps,
+                Opt::EntityShadows,
+            ],
+            Self::Performance
+            | Self::Shaders
+            | Self::ResourcePacks
+            | Self::Advanced
+            | Self::Hdr => &[],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MainEntry {
+    Option(Opt),
+    Page(Page, bool),
+    ShaderOptions(bool),
+}
+
+#[derive(Clone, Copy)]
+struct MainGeometry {
+    panel_x: f32,
+    panel_y: f32,
+    panel_w: f32,
+    panel_h: f32,
+    search_x: f32,
+    search_y: f32,
+    search_w: f32,
+    search_h: f32,
+    tabs_x: f32,
+    tabs_y: f32,
+    tabs_w: f32,
+    tabs_h: f32,
+    list_x: f32,
+    list_y: f32,
+    list_w: f32,
+    list_bottom: f32,
+    details_x: f32,
+    details_w: f32,
+    footer_y: f32,
+    has_details: bool,
+}
+fn main_geometry(w: f32, h: f32) -> MainGeometry {
+    let panel_w = (w - 12.0).max(1.0).min(1080.0);
+    let panel_h = (h - 10.0).max(1.0);
+    let panel_x = ((w - panel_w) * 0.5).max(0.0);
+    let panel_y = ((h - panel_h) * 0.5).max(0.0);
+    let inner_x = panel_x + 12.0;
+    let inner_w = (panel_w - 24.0).max(1.0);
+    let search_w = (panel_w * 0.34).clamp(128.0, 310.0).min(panel_w * 0.48);
+    let search_h = 18.0_f32.min((panel_h - 12.0).max(10.0));
+    let search_x = panel_x + panel_w - 12.0 - search_w;
+    let search_y = panel_y + 11.0;
+    let tabs_y = panel_y + 42.0;
+    let tabs_h = 24.0;
+    let has_details = panel_w >= 650.0 && panel_h >= 320.0;
+    let list_w = if has_details {
+        (inner_w * 0.60).max(1.0)
+    } else {
+        inner_w
+    };
+    let details_x = inner_x + list_w + 10.0;
+    let details_w = (panel_x + panel_w - 12.0 - details_x).max(0.0);
+    let list_y = tabs_y + tabs_h + 9.0;
+    let footer_y = panel_y + panel_h - 28.0;
+    let list_bottom = (footer_y - 11.0).max(list_y + 16.0);
+    MainGeometry {
+        panel_x,
+        panel_y,
+        panel_w,
+        panel_h,
+        search_x,
+        search_y,
+        search_w,
+        search_h,
+        tabs_x: inner_x,
+        tabs_y,
+        tabs_w: inner_w,
+        tabs_h,
+        list_x: inner_x,
+        list_y,
+        list_w,
+        list_bottom,
+        details_x,
+        details_w,
+        footer_y,
+        has_details,
+    }
+}
+
+fn main_entries(section: MainSection, split_guest: bool, s: &Settings) -> Vec<MainEntry> {
+    use MainEntry::{Option as Setting, Page as Open};
+    match section {
+        MainSection::General => vec![
+            Setting(Opt::Fov),
+            Setting(Opt::ViewBobbing),
+            Setting(Opt::AttackIndicator),
+            Open(Page::Skin, true),
+            Open(Page::Cosmetics, true),
+            Open(Page::Online, true),
+        ],
+        MainSection::Display => vec![
+            Setting(Opt::Fullscreen),
+            Setting(Opt::GuiScale),
+            Setting(Opt::MaxFps),
+            Setting(Opt::Vsync),
+            Setting(Opt::Gamma),
+            Open(Page::Video, true),
+        ],
+        MainSection::Quality => vec![
+            Setting(Opt::Preset),
+            Setting(Opt::RenderDistance),
+            Setting(Opt::SimulationDistance),
+            Setting(Opt::BiomeBlend),
+            Setting(Opt::EntityDistance),
+            Setting(Opt::SmoothLighting),
+            Setting(Opt::Clouds),
+            Setting(Opt::Particles),
+            Setting(Opt::Mipmaps),
+            Setting(Opt::EntityShadows),
+            Open(Page::Graphics, true),
+        ],
+        MainSection::Performance => vec![
+            Open(Page::GraphicsAdvanced, true),
+            Open(Page::Horizon, true),
+            Open(Page::Mods, true),
+        ],
+        MainSection::Shaders => vec![
+            Open(Page::ShaderPacks, true),
+            MainEntry::ShaderOptions(!s.horizon.shader_pack.is_empty()),
+        ],
+        MainSection::ResourcePacks => vec![Open(Page::Packs, !split_guest)],
+        MainSection::Advanced => vec![
+            Open(Page::Controls, true),
+            Open(Page::Mouse, true),
+            Open(Page::Sound, true),
+            Open(Page::Chat, true),
+            Open(Page::Accessibility, true),
+            Open(Page::Language, !split_guest),
+            Open(Page::Font, true),
+            Open(Page::Credits, true),
+        ],
+        MainSection::Hdr => vec![Open(Page::GraphicsHdr, true)],
+    }
+}
+
+fn main_entry_label(entry: MainEntry) -> Text {
+    match entry {
+        MainEntry::Option(opt) => tr(opt.caption()),
+        MainEntry::Page(page, _) => tr(OptionsUi::title(page)).append("..."),
+        MainEntry::ShaderOptions(_) => tr("horizon.shader_options.open"),
+    }
+}
+
+fn main_entry_matches(section: MainSection, entry: MainEntry, s: &Settings, query: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return true;
+    }
+    let mut search = format!("{} {}", section.label(), main_entry_label(entry).plain())
+        .to_lowercase();
+    match entry {
+        MainEntry::Option(opt) => {
+            search.push(' ');
+            search.push_str(&opt.label(s).plain().to_lowercase());
+            search.push(' ');
+            search.push_str(&option_value(opt, s).to_lowercase());
+        }
+        MainEntry::Page(_, _) | MainEntry::ShaderOptions(_) => {}
+    }
+    search.contains(&query)
+}
+
+fn main_section_changed(section: MainSection, s: &Settings) -> bool {
+    let defaults = Settings::default();
+    section.options().iter().any(|opt| {
+        match (opt.kind(s), opt.kind(&defaults)) {
+            (Kind::Slider(current), Kind::Slider(default)) => {
+                current != default || option_value(*opt, s) != option_value(*opt, &defaults)
+            }
+            (Kind::Cycle, Kind::Cycle) => option_value(*opt, s) != option_value(*opt, &defaults),
+            _ => true,
+        }
+    })
+}
+
+/// Reset only the direct options in the selected dashboard section. Companion files such as
+/// keypad and touch settings are never rewritten or replaced by this action.
+fn reset_main_section(section: MainSection, s: &mut Settings, framebuffer: [i32; 2]) {
+    let defaults = Settings::default();
+    if section == MainSection::Quality {
+        s.graphics_preset = defaults.graphics_preset.clone();
+        apply_preset(s);
+    }
+    for opt in section.options() {
+        if *opt == Opt::Preset {
+            continue;
+        }
+        match opt.kind(&defaults) {
+            Kind::Slider(value) => opt.set_slider(s, value),
+            Kind::Cycle => {
+                let target = option_value(*opt, &defaults);
+                for _ in 0..64 {
+                    if option_value(*opt, s) == target {
+                        break;
+                    }
+                    opt.cycle(s, false, framebuffer);
+                }
+            }
+        }
+    }
+    if section == MainSection::Quality {
+        // Resetting the individual sliders marks the preset Custom; restore the selected default
+        // preset after its applied values have been restored.
+        s.graphics_preset = defaults.graphics_preset.clone();
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Main,
@@ -1506,6 +1803,8 @@ pub enum Page {
     Agent,
     /// SkinCustomizationScreen: the skin layers and Main Hand.
     Skin,
+    /// Local-only Volt cosmetics; never sent to a server.
+    Cosmetics,
     /// OnlineOptionsScreen: server listing, Realms and friends notifications.
     Online,
     /// Splitscreen: the profile another player joins as (`split_profiles`).
@@ -1516,7 +1815,15 @@ enum Act {
     None,
     Push(Page),
     Done,
+    SelectMainSection(MainSection),
+    ResetMainSection,
     Cycle(Opt),
+    CosmeticCycle(CosmeticCategory),
+    CosmeticToggle(CosmeticToggle),
+    CosmeticPalette,
+    CosmeticApplyCollection,
+    CosmeticApplyLoadout,
+    CosmeticSaveLoadout,
     Extra(crate::extras::Item),
     Key(&'static str),
     ResetKey(&'static str),
@@ -1578,12 +1885,65 @@ enum WKind {
         color: u32,
         centered: bool,
     },
+    /// The caption side of a setting row on the redesigned Main page.
+    MainLabel {
+        text: Text,
+        option: Opt,
+        section: MainSection,
+    },
     LanguageRow {
         label: Text,
         selected: bool,
         code: String,
     },
 }
+
+fn apply_cosmetic_action(act: &Act, settings: &mut Settings) -> bool {
+    use CosmeticCategory as Category;
+    use CosmeticToggle as Toggle;
+    let cosmetics = &mut settings.cosmetics;
+    match act {
+        Act::CosmeticCycle(category) => {
+            if *category == Category::LoadoutPresets {
+                let slot = (cosmetics.active_loadout() + 1) % 3;
+                cosmetics.select_loadout(slot);
+                cosmetics.set_selection(*category, slot as u8);
+            } else {
+                cosmetics.cycle_selection(*category, 1);
+            }
+            true
+        }
+        Act::CosmeticToggle(kind) => {
+            match kind {
+                Toggle::Enabled => cosmetics.enabled = !cosmetics.enabled,
+                Toggle::ReducedEffects => cosmetics.reduced_effects = !cosmetics.reduced_effects,
+                Toggle::Animated => cosmetics.animated = !cosmetics.animated,
+                Toggle::HideInFirstPerson => {
+                    cosmetics.hide_in_first_person = !cosmetics.hide_in_first_person;
+                }
+            }
+            true
+        }
+        Act::CosmeticPalette => {
+            cosmetics.palette = (cosmetics.palette + 1) % 4;
+            true
+        }
+        Act::CosmeticApplyCollection => {
+            cosmetics.apply_collection(usize::from(cosmetics.selection(Category::Collections)));
+            true
+        }
+        Act::CosmeticApplyLoadout => {
+            cosmetics.apply_loadout(cosmetics.active_loadout());
+            true
+        }
+        Act::CosmeticSaveLoadout => {
+            cosmetics.save_loadout(cosmetics.active_loadout());
+            true
+        }
+        _ => false,
+    }
+}
+
 struct Widget {
     x: f32,
     y: f32,
@@ -1600,6 +1960,7 @@ struct Widget {
 #[derive(Clone, Debug, PartialEq)]
 enum FocusId {
     Search,
+    MainOption(Opt),
     Slider(Opt),
     Cycle(Opt),
     Act(Act),
@@ -1607,8 +1968,14 @@ enum FocusId {
     Index(usize),
 }
 
-fn focus_id(i: usize, wd: &Widget) -> FocusId {
+fn focus_id(page: Page, i: usize, wd: &Widget) -> FocusId {
     match &wd.kind {
+        WKind::MainLabel { option, .. } if page == Page::Main => FocusId::MainOption(*option),
+        WKind::Slider { opt, .. } if page == Page::Main => FocusId::MainOption(*opt),
+        WKind::Button {
+            act: Act::Cycle(opt),
+            ..
+        } if page == Page::Main => FocusId::MainOption(*opt),
         WKind::Slider { opt, .. } => FocusId::Slider(*opt),
         WKind::Button {
             act: Act::Cycle(opt),
@@ -1622,6 +1989,15 @@ fn focus_id(i: usize, wd: &Widget) -> FocusId {
 
 fn matches_focus(id: &FocusId, i: usize, wd: &Widget) -> bool {
     match (id, &wd.kind) {
+        (FocusId::MainOption(a), WKind::MainLabel { option, .. }) => a == option,
+        (FocusId::MainOption(a), WKind::Slider { opt, .. }) => a == opt,
+        (
+            FocusId::MainOption(a),
+            WKind::Button {
+                act: Act::Cycle(opt),
+                ..
+            },
+        ) => a == opt,
         (FocusId::Slider(a), WKind::Slider { opt, .. }) => a == opt,
         (
             FocusId::Cycle(a),
@@ -1787,6 +2163,8 @@ pub struct OptionsUi {
     /// Splitscreen: another player's options. Language and resource packs are the whole
     /// process's (every player's text and textures), so they're P1's to change.
     pub split_guest: bool,
+    /// The tab selected on the redesigned Settings landing screen.
+    main_section: MainSection,
     /// The list's rows as last laid out: each row's top and bottom (GUI
     /// pixels), for the narration's row under the mouse.
     row_bands: Vec<[f32; 2]>,
@@ -1840,13 +2218,14 @@ impl Default for OptionsUi {
             size: (427.0, 240.0),
             framebuffer: [1280, 720],
             split_guest: false,
+            main_section: MainSection::General,
             row_bands: Vec::new(),
         }
     }
 }
-/// Volt Plus: all Volt+ Settings screens share the brighter Volt Graphics frosted slate &
-/// violet theme (ABGR layout matching `crate::hud::rgba(r, g, b, a)`), while `Page::Main`
-/// remains classic vanilla.
+/// Volt Graphics sub-pages use a brighter frosted-slate violet theme; the redesigned Main
+/// dashboard has its own lime-accented shell. Colors use the ABGR layout of
+/// `crate::hud::rgba(r, g, b, a)`.
 const fn volt_rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
     ((a as u32) << 24) | ((b as u32) << 16) | ((g as u32) << 8) | (r as u32)
 }
@@ -1861,6 +2240,14 @@ const GLASS_ACCENT_HI: u32 = volt_rgba(140, 118, 248, 255);
 const GLASS_ACCENT_EDGE: u32 = volt_rgba(180, 164, 255, 225);
 const GLASS_TEXT: u32 = volt_rgba(248, 247, 255, 255);
 const GLASS_MUTED: u32 = volt_rgba(182, 180, 200, 255);
+const MAIN_PANEL: u32 = volt_rgba(9, 12, 16, 224);
+const MAIN_SURFACE: u32 = volt_rgba(20, 24, 29, 224);
+const MAIN_SURFACE_ALT: u32 = volt_rgba(15, 19, 24, 212);
+const MAIN_EDGE: u32 = volt_rgba(255, 255, 255, 48);
+const MAIN_ACCENT: u32 = volt_rgba(152, 232, 62, 255);
+const MAIN_ACCENT_DIM: u32 = volt_rgba(120, 186, 48, 200);
+const MAIN_TEXT: u32 = volt_rgba(246, 248, 241, 255);
+const MAIN_MUTED: u32 = volt_rgba(179, 188, 177, 255);
 
 fn glass_plate(
     batch: &mut HudBatch,
@@ -2175,6 +2562,14 @@ fn tooltip_text(s: &Settings, wd: &Widget) -> Option<Text> {
     if let Act::Extra(item) = act {
         tip = Some(Text::literal(item.description()));
     }
+    if let Act::CosmeticCycle(category) = act {
+        tip = Some(Text::literal(category.description()));
+    }
+    if matches!(act, Act::CosmeticToggle(_) | Act::CosmeticPalette) {
+        tip = Some(Text::literal(
+            "Visual-only local choices. These settings do not change gameplay or server data.",
+        ));
+    }
     if let Act::Push(page) = act
         && let Some(text) = horizon_page_tooltip(*page)
     {
@@ -2351,11 +2746,25 @@ impl OptionsUi {
         let label = format!("{}: {}", item.caption(), item.value(&s.extras));
         button(0.0, 0.0, 150.0, Text::literal(label), Act::Extra(item))
     }
+    fn select_main_section(&mut self, section: MainSection) {
+        self.main_section = section;
+        self.scroll = 0.0;
+        self.settings_search.set_value("");
+        self.settings_search.focused = false;
+        self.focus = Some(FocusId::Act(Act::SelectMainSection(section)));
+        self.can_change_value = false;
+    }
+    fn sync_main_search_focus(&mut self) {
+        if self.page() == Page::Main {
+            self.settings_search.focused = self.focus == Some(FocusId::Search);
+        }
+    }
     fn settings_search_active(&self) -> bool {
         self.settings_search.focused
             && matches!(
                 self.page(),
-                Page::Video
+                Page::Main
+                    | Page::Video
                     | Page::Mods
                     | Page::Horizon
                     | Page::Controls
@@ -2488,6 +2897,11 @@ impl OptionsUi {
         self.data_pack_dir = None;
         self.focus = None;
         self.can_change_value = false;
+        self.main_section = MainSection::General;
+        if page == Page::Main {
+            self.settings_search.set_value("");
+            self.settings_search.focused = false;
+        }
         self.push(page);
         self.in_world = in_world;
         self.selected_key = None;
@@ -2500,7 +2914,9 @@ impl OptionsUi {
         self.can_change_value = false;
         if matches!(
             page,
-            Page::Video
+            Page::Main
+                | Page::Cosmetics
+                | Page::Video
                 | Page::Mods
                 | Page::Horizon
                 | Page::Controls
@@ -2559,6 +2975,7 @@ impl OptionsUi {
             Page::Video => "options.videoTitle",
             Page::Sound => "options.sounds.title",
             Page::Skin => "options.skinCustomisation.title",
+            Page::Cosmetics => "horizon.pages.cosmetics",
             Page::Online => "options.online.title",
             Page::Controls => "controls.title",
             Page::KeyBinds => "controls.keybinds.title",
@@ -2586,12 +3003,17 @@ impl OptionsUi {
         }
     }
     fn scrollbar_x(&self, width: f32) -> f32 {
-        (width / 2.0).floor()
-            + match self.page() {
-                Page::KeyBinds | Page::PadBinds => 178.0,
-                Page::Language => 118.0,
-                _ => 163.0,
-            }
+        if self.page() == Page::Main {
+            let geometry = main_geometry(width, self.size.1);
+            geometry.list_x + geometry.list_w - 7.0
+        } else {
+            (width / 2.0).floor()
+                + match self.page() {
+                    Page::KeyBinds | Page::PadBinds => 178.0,
+                    Page::Language => 118.0,
+                    _ => 163.0,
+                }
+        }
     }
     fn filter_option_rows(&self, rows: Vec<Row>) -> Vec<Row> {
         let query = self.settings_search.value.to_lowercase();
@@ -2667,6 +3089,95 @@ impl OptionsUi {
             );
             rows.push(Row::Buttons(widget, None));
         }
+        rows
+    }
+
+    fn cosmetics_rows(&self, s: &Settings) -> Vec<Row> {
+        use CosmeticCategory as Category;
+        use CosmeticToggle as Toggle;
+        let cosmetics = &s.cosmetics;
+        let toggle = |kind: Toggle, name: &str, enabled: bool| {
+            button(
+                0.0,
+                0.0,
+                150.0,
+                Text::literal(format!("{name}: {}", on_off(enabled).plain())),
+                Act::CosmeticToggle(kind),
+            )
+        };
+        let mut rows = vec![
+            Row::Note("Local-only appearance. Nothing here is sent to a server.".into()),
+            Row::Header("Cosmetics & Clarity"),
+            Row::Buttons(
+                toggle(Toggle::Enabled, "Cosmetics", cosmetics.enabled),
+                Some(toggle(
+                    Toggle::ReducedEffects,
+                    "Reduced Effects",
+                    cosmetics.reduced_effects,
+                )),
+            ),
+            Row::Buttons(
+                toggle(Toggle::Animated, "Animated", cosmetics.animated),
+                Some(toggle(
+                    Toggle::HideInFirstPerson,
+                    "Hide in First Person",
+                    cosmetics.hide_in_first_person,
+                )),
+            ),
+        ];
+        let palettes = ["Volt Green", "Aurora Blue", "Prism Violet", "Ember Orange"];
+        rows.push(Row::Buttons(
+            button(
+                0.0,
+                0.0,
+                310.0,
+                Text::literal(format!(
+                    "Palette: {}",
+                    palettes[usize::from(cosmetics.palette % palettes.len() as u8)]
+                )),
+                Act::CosmeticPalette,
+            ),
+            None,
+        ));
+        rows.push(Row::Header("Appearance"));
+        for category in Category::ALL {
+            let choice = category.choices()[usize::from(cosmetics.selection(category))];
+            let label = if category == Category::LoadoutPresets {
+                format!("{}: Loadout {}", category.label(), cosmetics.active_loadout() + 1)
+            } else {
+                format!("{}: {choice}", category.label())
+            };
+            rows.push(Row::Buttons(
+                button(0.0, 0.0, 310.0, Text::literal(label), Act::CosmeticCycle(category)),
+                None,
+            ));
+        }
+        rows.push(Row::Buttons(
+            button(
+                0.0,
+                0.0,
+                150.0,
+                Text::literal("Apply Collection"),
+                Act::CosmeticApplyCollection,
+            ),
+            Some(button(
+                0.0,
+                0.0,
+                150.0,
+                Text::literal("Apply Active Loadout"),
+                Act::CosmeticApplyLoadout,
+            )),
+        ));
+        rows.push(Row::Buttons(
+            button(
+                0.0,
+                0.0,
+                310.0,
+                Text::literal("Save Current Look to Active Loadout"),
+                Act::CosmeticSaveLoadout,
+            ),
+            None,
+        ));
         rows
     }
 
@@ -2852,6 +3363,7 @@ impl OptionsUi {
                 opts.push(Opt::MainHand);
                 pairs(&opts)
             }
+            Page::Cosmetics => self.cosmetics_rows(s),
             Page::Online => {
                 // OnlineOptionsScreen without the Xbox and friends-list parts.
                 let mut rows = vec![Row::Header("options.online.friends.header")];
@@ -3122,69 +3634,160 @@ impl OptionsUi {
         let mut rows = ListRows::default();
         let page = self.page();
         let cx = (w / 2.0).floor();
-        if matches!(page, Page::Video | Page::Controls | Page::KeyBinds) {
+        if page == Page::Main {
+            let geometry = main_geometry(w, h);
+            self.settings_search.x = geometry.search_x;
+            self.settings_search.y = geometry.search_y;
+            self.settings_search.width = geometry.search_w;
+            self.settings_search.height = geometry.search_h;
+        } else if matches!(page, Page::Video | Page::Controls | Page::KeyBinds) {
             self.settings_search.x = cx - 100.0;
             self.settings_search.y = 17.0;
+            self.settings_search.width = 200.0;
+            self.settings_search.height = 15.0;
         }
         let done = |y: f32| button(cx - 100.0, y, 200.0, tr("gui.done"), Act::Done);
         // (list top, list bottom, content height)
         let (mut top, mut bottom, mut content) = (33.0, h - 33.0, 0.0);
         match page {
             Page::Main => {
-                out.push(Widget {
-                    x: 0.0,
-                    y: 12.0,
-                    w,
-                    h: 9.0,
-                    kind: WKind::Text {
-                        text: tr("options.title"),
-                        color: u32::MAX,
-                        centered: true,
-                    },
-                    list: false,
-                    row: 0,
-                });
-                out.push(option_widget(s, Opt::Fov, cx - 154.0, 29.0, 150.0));
-                out.push(button(
-                    cx + 4.0,
-                    29.0,
-                    150.0,
-                    tr("options.online"),
-                    Act::Push(Page::Online),
-                ));
-                let entries = [
-                    ("options.skinCustomisation", Some(Page::Skin)),
-                    ("options.sounds", Some(Page::Sound)),
-                    ("options.video", Some(Page::Video)),
-                    ("options.controls", Some(Page::Controls)),
-                    (
-                        "options.language",
-                        (!self.split_guest).then_some(Page::Language),
-                    ),
-                    ("options.chat", Some(Page::Chat)),
-                    (
-                        "options.resourcepack",
-                        (!self.split_guest).then_some(Page::Packs),
-                    ),
-                    ("options.accessibility", Some(Page::Accessibility)),
-                    // Vanilla's Telemetry Data and Credits slots: Horizon's
-                    // settings and its mods, as a mod adds its button here.
-                    // Credits & Attribution (WinScreen's credits) follows them.
-                    ("horizon.pages.open.horizon_settings", Some(Page::Horizon)),
-                    ("horizon.pages.open.mods", Some(Page::Mods)),
-                    ("options.credits_and_attribution", Some(Page::Credits)),
-                ];
-                let rows = entries.len().div_ceil(2) as f32;
-                let gy = (61.0 + 30.0f32).min(h - 33.0 - rows * 24.0);
-                for (i, (key, page)) in entries.iter().enumerate() {
-                    let x = cx - 158.0 + 4.0 + (i % 2) as f32 * 158.0;
-                    let y = gy + (i / 2) as f32 * 24.0;
-                    let b = button(x, y, 150.0, tr(key), page.map_or(Act::None, Act::Push));
-                    out.push(if page.is_some() { b } else { inactive(b) });
+                let geometry = main_geometry(w, h);
+                let compact = geometry.panel_w < 600.0;
+                let tab_w = geometry.tabs_w / MainSection::ALL.len() as f32;
+                for (index, section) in MainSection::ALL.into_iter().enumerate() {
+                    let label = if compact {
+                        section.compact_label()
+                    } else {
+                        section.label()
+                    };
+                    out.push(button(
+                        geometry.tabs_x + index as f32 * tab_w + 1.0,
+                        geometry.tabs_y + 2.0,
+                        (tab_w - 2.0).max(1.0),
+                        Text::literal(label),
+                        Act::SelectMainSection(section),
+                    ));
                 }
-                out.push(done(h - 27.0));
-                top = 0.0;
-                bottom = 0.0;
+
+                top = geometry.list_y;
+                bottom = geometry.list_bottom;
+                let query = self.settings_search.value.trim().to_lowercase();
+                let sections: &[MainSection] = if query.is_empty() {
+                    std::slice::from_ref(&self.main_section)
+                } else {
+                    &MainSection::ALL
+                };
+                let entries: Vec<_> = sections
+                    .iter()
+                    .copied()
+                    .flat_map(|section| {
+                        main_entries(section, self.split_guest, s)
+                            .into_iter()
+                            .map(move |entry| (section, entry))
+                    })
+                    .filter(|(section, entry)| main_entry_matches(*section, *entry, s, &query))
+                    .collect();
+                let row_h = 30.0;
+                let mut y = top + 5.0 - self.scroll;
+                if entries.is_empty() {
+                    rows.begin(&out, y);
+                    out.push(Widget {
+                        x: geometry.list_x + 12.0,
+                        y: y + 4.0,
+                        w: (geometry.list_w - 24.0).max(1.0),
+                        h: 12.0,
+                        kind: WKind::Text {
+                            text: Text::literal("No settings match your search."),
+                            color: GLASS_MUTED,
+                            centered: false,
+                        },
+                        list: true,
+                        row: 0,
+                    });
+                    y += row_h;
+                    rows.end(&mut out, y);
+                } else {
+                    for (section, entry) in entries {
+                        let row_start = out.len();
+                        rows.begin(&out, y);
+                        match entry {
+                            MainEntry::Option(opt) => {
+                                let base_label = tr(opt.caption());
+                                let label = if query.is_empty() {
+                                    base_label
+                                } else {
+                                    Text::literal(format!(
+                                        "{}  ·  {}",
+                                        section.label(),
+                                        base_label.plain()
+                                    ))
+                                };
+                                let label_w = (geometry.list_w * 0.49).max(72.0);
+                                out.push(Widget {
+                                    x: geometry.list_x + 12.0,
+                                    y: y + 2.0,
+                                    w: (label_w - 16.0).max(1.0),
+                                    h: 20.0,
+                                    kind: WKind::MainLabel {
+                                        text: label,
+                                        option: opt,
+                                        section,
+                                    },
+                                    list: true,
+                                    row: 0,
+                                });
+                                let control_x = geometry.list_x + label_w;
+                                let control_w = (geometry.list_w - label_w - 12.0).max(1.0);
+                                let mut control =
+                                    option_widget(s, opt, control_x, y + 2.0, control_w);
+                                control.list = true;
+                                out.push(control);
+                            }
+                            MainEntry::Page(page, enabled) => {
+                                let widget = button(
+                                    geometry.list_x + 8.0,
+                                    y + 2.0,
+                                    (geometry.list_w - 16.0).max(1.0),
+                                    main_entry_label(entry),
+                                    Act::Push(page),
+                                );
+                                out.push(if enabled { widget } else { inactive(widget) });
+                            }
+                            MainEntry::ShaderOptions(enabled) => {
+                                let widget = button(
+                                    geometry.list_x + 8.0,
+                                    y + 2.0,
+                                    (geometry.list_w - 16.0).max(1.0),
+                                    main_entry_label(entry),
+                                    Act::ShaderOptions,
+                                );
+                                out.push(if enabled { widget } else { inactive(widget) });
+                            }
+                        }
+                        y += row_h;
+                        out[row_start..].iter_mut().for_each(|widget| widget.list = true);
+                        rows.end(&mut out, y);
+                    }
+                }
+                content = y + self.scroll - top + 2.0;
+
+                let done_w = 110.0;
+                let reset_w = 142.0;
+                let done_x = geometry.panel_x + geometry.panel_w - 12.0 - done_w;
+                let reset_x = done_x - 8.0 - reset_w;
+                let reset = button(
+                    reset_x,
+                    geometry.footer_y,
+                    reset_w,
+                    Text::literal("Reset to Defaults"),
+                    Act::ResetMainSection,
+                );
+                out.push(if main_section_changed(self.main_section, s) {
+                    reset
+                } else {
+                    inactive(reset)
+                });
+                out.push(button(done_x, geometry.footer_y, done_w, tr("gui.done"), Act::Done));
             }
             Page::Credits => {
                 // CreditsAndAttributionScreen: the title header, three 210-wide
@@ -3745,6 +4348,307 @@ impl OptionsUi {
     /// `ObjectSelectionList` ("Selected: <language>"), or the
     /// `ContainerObjectSelectionList` the rows' widgets belong to, with the row
     /// under the mouse (`getEntryAtPosition`: within the row's width).
+    fn main_widget_detail(
+        &self,
+        s: &Settings,
+        widgets: &[Widget],
+        wd: &Widget,
+    ) -> Option<(Text, Text)> {
+        let option_section = |opt: Opt| {
+            widgets
+                .iter()
+                .find_map(|candidate| match &candidate.kind {
+                    WKind::MainLabel {
+                        option, section, ..
+                    } if *option == opt => Some(*section),
+                    _ => None,
+                })
+                .unwrap_or(self.main_section)
+        };
+        let option_detail = |opt: Opt, section: MainSection| {
+            let key = opt.tooltip_key(s);
+            let context = if lang::has(&key) {
+                tr(&key).plain()
+            } else {
+                section.description().to_owned()
+            };
+            let description = Text::literal(format!(
+                "{context}\nCurrent value: {}",
+                option_value(opt, s)
+            ));
+            (tr(opt.caption()), description)
+        };
+        match &wd.kind {
+            WKind::MainLabel {
+                option, section, ..
+            } => Some(option_detail(*option, *section)),
+            WKind::Slider { opt, .. } => Some(option_detail(*opt, option_section(*opt))),
+            WKind::Button { act, .. } => match act {
+                Act::SelectMainSection(section) => Some((
+                    Text::literal(section.label()),
+                    Text::literal(section.description()),
+                )),
+                Act::Cycle(opt) => Some(option_detail(*opt, option_section(*opt))),
+                Act::Push(page) => {
+                    let title = tr(Self::title(*page));
+                    let description = horizon_page_tooltip(*page)
+                        .map(tr)
+                        .unwrap_or_else(|| Text::literal(match page {
+                            Page::Video => "Open the full display and graphics settings list.",
+                            Page::Sound => "Adjust the master volume, sound groups and subtitles.",
+                            Page::Skin => "Choose which parts of your skin are visible.",
+                            Page::Cosmetics => "Choose local-only appearance accents and loadouts.",
+                            Page::Online => "Choose how your game appears in multiplayer.",
+                            Page::Controls | Page::KeyBinds | Page::Mouse => {
+                                "Configure movement, mouse behavior and key bindings."
+                            }
+                            Page::Chat => "Adjust chat visibility, layout and message behavior.",
+                            Page::Accessibility => "Make menus and visual effects more comfortable.",
+                            Page::Language | Page::Font => {
+                                "Choose the language and text presentation used by the game."
+                            }
+                            Page::Packs => "Choose the resource packs used by this game.",
+                            Page::ShaderPacks => "Choose a shader pack to render the world.",
+                            Page::Graphics => "Adjust Horizon's simple graphics settings.",
+                            Page::GraphicsAdvanced => {
+                                "Detailed graphics controls for performance and image quality."
+                            }
+                            Page::GraphicsHdr => "Configure HDR output and calibration.",
+                            Page::Credits => "Credits and attribution for the people behind the game.",
+                            _ => "Open this settings page.",
+                        }));
+                    Some((title, description))
+                }
+                Act::ShaderOptions => Some((
+                    tr("horizon.pages.shader_options"),
+                    Text::literal("Configure the options exposed by the selected shader pack."),
+                )),
+                Act::ResetMainSection => Some((
+                    Text::literal("Reset to Defaults"),
+                    Text::literal(
+                        "Reset only the direct options in this tab. Other pages and companion settings stay unchanged.",
+                    ),
+                )),
+                Act::Done => Some((
+                    tr("gui.done"),
+                    Text::literal(
+                        "Return to the previous screen. Changes are saved through the normal options flow.",
+                    ),
+                )),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn draw_main_chrome(
+        &self,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        _s: &Settings,
+        widgets: &[Widget],
+        top: f32,
+        bottom: f32,
+        _content: f32,
+    ) {
+        let geometry = main_geometry(batch.width, batch.height);
+        let g = geometry;
+        batch.fill(atlas, g.panel_x, g.panel_y, g.panel_w, g.panel_h, MAIN_PANEL);
+        batch.fill(atlas, g.panel_x, g.panel_y, g.panel_w, 1.0, MAIN_EDGE);
+        batch.fill(atlas, g.panel_x, g.panel_y + g.panel_h - 1.0, g.panel_w, 1.0, MAIN_EDGE);
+        batch.fill(atlas, g.panel_x, g.panel_y, 1.0, g.panel_h, MAIN_EDGE);
+        batch.fill(atlas, g.panel_x + g.panel_w - 1.0, g.panel_y, 1.0, g.panel_h, MAIN_EDGE);
+        batch.fill(atlas, g.panel_x + 1.0, g.panel_y + 1.0, g.panel_w - 2.0, 2.0, MAIN_ACCENT_DIM);
+
+        let mark_x = g.panel_x + 12.0;
+        let mark_y = g.panel_y + 10.0;
+        batch.fill(atlas, mark_x, mark_y, 28.0, 28.0, MAIN_ACCENT);
+        ui::centered_text(
+            batch,
+            atlas,
+            &Text::literal("V+"),
+            mark_x + 1.0,
+            mark_y + 10.0,
+            26.0,
+            volt_rgba(18, 26, 13, 255),
+        );
+        batch.text_styled(
+            atlas,
+            &tr("horizon.pages.settings"),
+            mark_x + 37.0,
+            g.panel_y + 12.0,
+            MAIN_TEXT,
+            true,
+        );
+        batch.text_styled(
+            atlas,
+            &Text::literal(format!("VOLT CLIENT  •  {}", self.main_section.label().to_uppercase())),
+            mark_x + 37.0,
+            g.panel_y + 24.0,
+            MAIN_MUTED,
+            true,
+        );
+        batch.fill(
+            atlas,
+            g.panel_x + 12.0,
+            g.panel_y + 38.0,
+            g.panel_w - 24.0,
+            1.0,
+            MAIN_EDGE,
+        );
+
+        batch.fill(atlas, g.tabs_x, g.tabs_y, g.tabs_w, g.tabs_h, MAIN_SURFACE_ALT);
+        batch.fill(atlas, g.tabs_x, g.tabs_y, g.tabs_w, 1.0, MAIN_EDGE);
+        batch.fill(atlas, g.tabs_x, g.tabs_y + g.tabs_h - 1.0, g.tabs_w, 1.0, MAIN_EDGE);
+        batch.fill(atlas, g.list_x, top - 3.0, g.list_w, bottom - top + 6.0, MAIN_SURFACE);
+        batch.fill(atlas, g.list_x, top - 3.0, g.list_w, 1.0, MAIN_EDGE);
+        batch.fill(atlas, g.list_x, bottom + 2.0, g.list_w, 1.0, MAIN_EDGE);
+        batch.fill(atlas, g.list_x, top - 3.0, 2.0, bottom - top + 6.0, MAIN_ACCENT_DIM);
+        if g.has_details {
+            batch.fill(
+                atlas,
+                g.details_x,
+                top - 3.0,
+                g.details_w,
+                bottom - top + 6.0,
+                MAIN_SURFACE,
+            );
+            batch.fill(atlas, g.details_x, top - 3.0, g.details_w, 1.0, MAIN_EDGE);
+            batch.fill(atlas, g.details_x, bottom + 2.0, g.details_w, 1.0, MAIN_EDGE);
+            batch.fill(atlas, g.details_x, top - 3.0, 2.0, bottom - top + 6.0, MAIN_ACCENT_DIM);
+        }
+        let mut rows = Vec::new();
+        for widget in widgets.iter().filter(|widget| widget.list) {
+            if rows.contains(&widget.row) {
+                continue;
+            }
+            rows.push(widget.row);
+            let y = widget.y + widget.h + 4.0;
+            if y >= top && y < bottom {
+                batch.fill(
+                    atlas,
+                    g.list_x + 10.0,
+                    y,
+                    (g.list_w - 20.0).max(1.0),
+                    1.0,
+                    volt_rgba(255, 255, 255, 24),
+                );
+            }
+        }
+        batch.fill(
+            atlas,
+            g.panel_x + 12.0,
+            g.footer_y - 6.0,
+            g.panel_w - 24.0,
+            1.0,
+            MAIN_EDGE,
+        );
+        let hint = Text::literal("Changes apply immediately  •  Tab to navigate");
+        let hint_width = (g.panel_w - 292.0).max(1.0).min(360.0);
+        let hint = crate::settings_shell::fit(atlas, &hint.plain(), hint_width);
+        batch.text_styled(
+            atlas,
+            &Text::literal(hint.to_owned()),
+            g.panel_x + 14.0,
+            g.footer_y + 6.0,
+            MAIN_MUTED,
+            true,
+        );
+    }
+
+    fn draw_main_details(
+        &self,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        s: &Settings,
+        detail: Option<&(Text, Text)>,
+        geometry: MainGeometry,
+    ) {
+        let g = geometry;
+        if !g.has_details || g.details_w <= 32.0 {
+            return;
+        }
+        let x = g.details_x + 13.0;
+        let width = (g.details_w - 26.0).max(1.0);
+        let top = g.list_y + 10.0;
+        let (title, description) = detail.cloned().unwrap_or_else(|| {
+            (
+                Text::literal(self.main_section.label()),
+                Text::literal(self.main_section.description()),
+            )
+        });
+        batch.text_styled(
+            atlas,
+            &Text::literal("SETTINGS"),
+            x,
+            top,
+            MAIN_ACCENT,
+            true,
+        );
+        let title_lines = atlas.font.split(&title, width);
+        let mut y = top + 17.0;
+        for line in title_lines.iter().take(2) {
+            batch.text_styled(atlas, line, x, y, MAIN_TEXT, true);
+            y += 12.0;
+        }
+        let description_lines = atlas.font.split(&description, width);
+        y += 5.0;
+        for line in description_lines.iter().take(5) {
+            batch.text_styled(atlas, line, x, y, MAIN_MUTED, true);
+            y += 10.0;
+        }
+        let card_h = 58.0;
+        let card_y = g.list_bottom - card_h - 4.0;
+        let card_w = (g.details_w - 20.0).max(1.0);
+        batch.fill(atlas, g.details_x + 10.0, card_y, card_w, card_h, MAIN_SURFACE_ALT);
+        batch.fill(atlas, g.details_x + 10.0, card_y, card_w, 1.0, MAIN_EDGE);
+        batch.text_styled(
+            atlas,
+            &Text::literal("CURRENT VIEW"),
+            g.details_x + 18.0,
+            card_y + 7.0,
+            MAIN_MUTED,
+            true,
+        );
+        let values = [
+            ("RENDER", option_value(Opt::RenderDistance, s)),
+            ("SIMULATION", option_value(Opt::SimulationDistance, s)),
+            ("DETAIL", option_value(Opt::Preset, s)),
+        ];
+        let col_w = (card_w - 12.0) / 3.0;
+        for (index, (label, value)) in values.iter().enumerate() {
+            let col_x = g.details_x + 14.0 + index as f32 * col_w;
+            ui::centered_text(
+                batch,
+                atlas,
+                &Text::literal(*label),
+                col_x,
+                card_y + 22.0,
+                col_w,
+                MAIN_MUTED,
+            );
+            ui::centered_text(
+                batch,
+                atlas,
+                &Text::literal(value.clone()),
+                col_x,
+                card_y + 37.0,
+                col_w,
+                MAIN_TEXT,
+            );
+            if index < 2 {
+                batch.fill(
+                    atlas,
+                    col_x + col_w - 2.0,
+                    card_y + 20.0,
+                    1.0,
+                    30.0,
+                    MAIN_EDGE,
+                );
+            }
+        }
+    }
+
     fn narrate_list(
         &self,
         widgets: &[Widget],
@@ -3754,8 +4658,14 @@ impl OptionsUi {
         cursor: (f32, f32),
     ) {
         use crate::widgets::{ListKind, Narratable, Row as Narrated};
-        let rect = [0.0, top, w, bottom - top];
-        let in_list = cursor.1 >= top && cursor.1 < bottom;
+        let (left, width) = if self.page() == Page::Main {
+            let geometry = main_geometry(w, self.size.1);
+            (geometry.list_x, geometry.list_w)
+        } else {
+            (0.0, w)
+        };
+        let rect = [left, top, width, bottom - top];
+        let in_list = cursor.0 >= left && cursor.0 < left + width && cursor.1 >= top && cursor.1 < bottom;
         if self.page() == Page::Language {
             crate::widgets::narratable(|| {
                 let rows: Vec<(&Widget, &Text, bool)> = widgets
@@ -3794,7 +4704,12 @@ impl OptionsUi {
         } else {
             155.0
         };
-        let hovered_row = (in_list && (cursor.0 - (w / 2.0).floor()).abs() < half)
+        let in_row_area = if self.page() == Page::Main {
+            in_list
+        } else {
+            in_list && (cursor.0 - (w / 2.0).floor()).abs() < half
+        };
+        let hovered_row = in_row_area
             .then(|| {
                 self.row_bands
                     .iter()
@@ -3858,11 +4773,13 @@ impl OptionsUi {
         }
         // The page is its own screen (OptionsScreen, VideoSettingsScreen...).
         let page = self.page();
+        let screen_title = if page == Page::Main {
+            tr("horizon.pages.settings").plain()
+        } else {
+            tr(Self::title(page)).plain()
+        };
         crate::widgets::begin_screen(|| {
-            crate::widgets::ScreenInfo::new(
-                format!("options/{page:?}"),
-                tr(Self::title(page)).plain(),
-            )
+            crate::widgets::ScreenInfo::new(format!("options/{page:?}"), screen_title)
         });
         if self.page() == Page::HdrCalibration
             && let Some(c) = &self.calibration
@@ -3954,7 +4871,9 @@ impl OptionsUi {
             ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
         }
         let list = bottom > top;
-        if list && !black_overlay {
+        if page == Page::Main {
+            self.draw_main_chrome(batch, atlas, s, &widgets, top, bottom, content);
+        } else if list && !black_overlay {
             ui::list_background(batch, atlas, top, bottom, in_world);
         }
         let visible = |wd: &Widget| !wd.list || (wd.y < bottom && wd.y + wd.h > top);
@@ -3967,6 +4886,12 @@ impl OptionsUi {
             self.narrate_list(&widgets, list_key, (top, bottom), w, cursor);
         }
         let mut tooltip = None;
+        let mut main_detail = (page == Page::Main).then(|| {
+            (
+                Text::literal(self.main_section.label()),
+                Text::literal(self.main_section.description()),
+            )
+        });
         for (wd_idx, wd) in widgets.iter().enumerate() {
             if !visible(wd) {
                 continue;
@@ -3979,6 +4904,11 @@ impl OptionsUi {
             let hover = (ui::hovered(cursor, wd.x, wd.y, wd.w, wd.h)
                 && (!wd.list || cursor.1 >= top && cursor.1 < bottom))
                 || is_focused;
+            if page == Page::Main && hover {
+                if let Some(detail) = self.main_widget_detail(s, &widgets, wd) {
+                    main_detail = Some(detail);
+                }
+            }
             // A pack's option: its label within the widget (the name shortened), and on hover
             // the whole label when it was, then what the pack says of it.
             let shader = s.shader_options.as_ref();
@@ -4024,7 +4954,7 @@ impl OptionsUi {
                     tooltip = Some(lines);
                 }
             }
-            if hover && let Some(tip) = tooltip_text(s, wd) {
+            if page != Page::Main && hover && let Some(tip) = tooltip_text(s, wd) {
                 tooltip = Some(match &wd.kind {
                     // The duplicate keybinds tooltip keeps its own lines.
                     WKind::Button {
@@ -4039,7 +4969,8 @@ impl OptionsUi {
             }
             let restyled_plate = matches!(
                 page,
-                Page::NativeMod(_)
+                Page::Main
+                    | Page::NativeMod(_)
                     | Page::Graphics
                     | Page::GraphicsAdvanced
                     | Page::GraphicsHdr
@@ -4057,7 +4988,66 @@ impl OptionsUi {
             match &wd.kind {
                 WKind::Button { label, active, act } => {
                     let label = fitted.as_ref().map_or(label, |f| &f.0);
-                    if restyled_plate && *act == Act::Done {
+                    let main_value = match act {
+                        Act::Cycle(opt) if page == Page::Main => {
+                            Some(Text::literal(option_value(*opt, s)))
+                        }
+                        _ => None,
+                    };
+                    let visible_label = main_value.as_ref().unwrap_or(label);
+                    if page == Page::Main
+                        && let Act::SelectMainSection(section) = act
+                    {
+                        let selected = *section == self.main_section;
+                        let fill = if selected {
+                            volt_rgba(40, 56, 27, 248)
+                        } else if hover {
+                            volt_rgba(44, 51, 43, 245)
+                        } else {
+                            MAIN_SURFACE_ALT
+                        };
+                        batch.fill(atlas, wd.x, wd.y, wd.w, wd.h, fill);
+                        batch.fill(
+                            atlas,
+                            wd.x,
+                            wd.y,
+                            wd.w,
+                            1.0,
+                            if selected || hover { MAIN_ACCENT } else { MAIN_EDGE },
+                        );
+                        if selected {
+                            batch.fill(
+                                atlas,
+                                wd.x + 3.0,
+                                wd.y + wd.h - 2.0,
+                                wd.w - 6.0,
+                                2.0,
+                                MAIN_ACCENT,
+                            );
+                        }
+                        ui::centered_text(
+                            batch,
+                            atlas,
+                            label,
+                            wd.x + 2.0,
+                            wd.y + 6.0,
+                            wd.w - 4.0,
+                            if selected { MAIN_ACCENT } else { MAIN_TEXT },
+                        );
+                    } else if page == Page::Main && *act == Act::Done {
+                        let fill = if hover { volt_rgba(183, 248, 99, 255) } else { MAIN_ACCENT };
+                        batch.fill(atlas, wd.x, wd.y, wd.w, wd.h, fill);
+                        batch.fill(atlas, wd.x, wd.y, wd.w, 1.0, volt_rgba(220, 255, 177, 255));
+                        ui::centered_text(
+                            batch,
+                            atlas,
+                            label,
+                            wd.x + 2.0,
+                            wd.y + 6.0,
+                            wd.w - 4.0,
+                            volt_rgba(20, 28, 15, 255),
+                        );
+                    } else if restyled_plate && *act == Act::Done {
                         let plate = if !*active {
                             GLASS_PLATE_OFF
                         } else if hover {
@@ -4079,7 +5069,17 @@ impl OptionsUi {
                     } else {
                         ui::button(batch, atlas, wd.x, wd.y, wd.w, wd.h, label, *active, hover);
                         if restyled_plate {
-                            glass_button(batch, atlas, wd.x, wd.y, wd.w, wd.h, label, *active, hover);
+                            glass_button(
+                                batch,
+                                atlas,
+                                wd.x,
+                                wd.y,
+                                wd.w,
+                                wd.h,
+                                visible_label,
+                                *active,
+                                hover,
+                            );
                         }
                     }
                     crate::widgets::last_narratable(|n| {
@@ -4104,6 +5104,11 @@ impl OptionsUi {
                         dragging,
                     );
                     if restyled_plate {
+                        let display_label = if page == Page::Main {
+                            Text::literal(option_value(*opt, s))
+                        } else {
+                            label.clone()
+                        };
                         glass_slider(
                             batch,
                             atlas,
@@ -4111,7 +5116,7 @@ impl OptionsUi {
                             wd.y,
                             wd.w,
                             wd.h,
-                            label,
+                            &display_label,
                             shown,
                             hover || dragging,
                             true,
@@ -4188,6 +5193,30 @@ impl OptionsUi {
                         batch.text_styled(atlas, text, wd.x, wd.y, *color, true);
                     }
                 }
+                WKind::MainLabel { text, .. } => {
+                    let plain = text.plain();
+                    let fitted = crate::settings_shell::fit(atlas, &plain, (wd.w - 4.0).max(1.0));
+                    let label = Text::literal(fitted.to_owned());
+                    if is_focused {
+                        batch.fill(
+                            atlas,
+                            wd.x - 2.0,
+                            wd.y + 1.0,
+                            wd.w + 4.0,
+                            wd.h - 2.0,
+                            volt_rgba(49, 61, 38, 230),
+                        );
+                        batch.fill(atlas, wd.x - 2.0, wd.y + 1.0, 2.0, wd.h - 2.0, MAIN_ACCENT);
+                    }
+                    batch.text_styled(
+                        atlas,
+                        &label,
+                        wd.x,
+                        wd.y + 6.0,
+                        if hover { MAIN_TEXT } else { MAIN_MUTED },
+                        true,
+                    );
+                }
                 WKind::LanguageRow {
                     label, selected, ..
                 } => {
@@ -4222,13 +5251,38 @@ impl OptionsUi {
                 }
             }
             if wd.list && (wd.y < top || wd.y + wd.h > bottom) {
-                batch.clip_since(start, 0.0, top, w, bottom);
+                if page == Page::Main {
+                    let geometry = main_geometry(w, h);
+                    batch.clip_since(
+                        start,
+                        geometry.list_x,
+                        top,
+                        geometry.list_x + geometry.list_w,
+                        bottom,
+                    );
+                } else {
+                    batch.clip_since(start, 0.0, top, w, bottom);
+                }
             }
         }
         if list {
-            ui::separators(batch, atlas, top, bottom, in_world);
-            let sx = self.scrollbar_x(w);
-            ui::scrollbar(batch, atlas, sx, top, bottom, content, self.scroll);
+            if page == Page::Main {
+                let geometry = main_geometry(w, h);
+                if let Some((thumb_y, thumb_h)) =
+                    ui::scrollbar_thumb(top, bottom, content, self.scroll)
+                {
+                    let x = geometry.list_x + geometry.list_w - 7.0;
+                    batch.fill(atlas, x, top, 3.0, bottom - top, volt_rgba(255, 255, 255, 32));
+                    batch.fill(atlas, x - 1.0, thumb_y, 5.0, thumb_h, MAIN_ACCENT_DIM);
+                }
+                if geometry.has_details {
+                    self.draw_main_details(batch, atlas, s, main_detail.as_ref(), geometry);
+                }
+            } else {
+                ui::separators(batch, atlas, top, bottom, in_world);
+                let sx = self.scrollbar_x(w);
+                ui::scrollbar(batch, atlas, sx, top, bottom, content, self.scroll);
+            }
         }
         if self.page() == Page::Language {
             let mut search = self.language_search.clone();
@@ -4251,7 +5305,7 @@ impl OptionsUi {
             }
             self.language_search = search;
         }
-        if matches!(self.page(), Page::Video | Page::Controls | Page::KeyBinds) {
+        if matches!(self.page(), Page::Main | Page::Video | Page::Controls | Page::KeyBinds) {
             let mut search = self.settings_search.clone();
             if self.focus == Some(FocusId::Search) {
                 search.focused = true;
@@ -4669,7 +5723,8 @@ impl OptionsUi {
         self.size = size;
         self.framebuffer = framebuffer;
         let mut events = Vec::new();
-        if !drag && matches!(self.page(), Page::Video | Page::Controls | Page::KeyBinds) {
+        let page = self.page();
+        if !drag && matches!(page, Page::Main | Page::Video | Page::Controls | Page::KeyBinds) {
             let search = &mut self.settings_search;
             search.focused = ui::hovered((x, y), search.x, search.y, search.width, search.height);
             if search.focused {
@@ -4679,6 +5734,11 @@ impl OptionsUi {
                 self.scroll = 0.0;
                 events.push(Event::ButtonClick);
                 return events;
+            }
+            if page == Page::Main && self.focus == Some(FocusId::Search) {
+                self.focus = None;
+                self.can_change_value = false;
+                search.focused = false;
             }
         }
         if !drag && self.page() == Page::Language {
@@ -4784,6 +5844,41 @@ impl OptionsUi {
                 events.push(Event::ButtonClick);
                 events.push(Event::NativePackOptions(pack));
             }
+            let cosmetic = widgets.iter().find_map(|wd| match &wd.kind {
+                WKind::Button {
+                    active: true,
+                    act: Act::CosmeticCycle(category),
+                    ..
+                } if ui::hovered((x, y), wd.x, wd.y, wd.w, wd.h)
+                    && !(wd.list && (y < top || y >= bottom)) =>
+                {
+                    Some(*category)
+                }
+                _ => None,
+            });
+            if let Some(category) = cosmetic {
+                if category == CosmeticCategory::LoadoutPresets {
+                    let slot = (s.cosmetics.active_loadout() + 2) % 3;
+                    s.cosmetics.select_loadout(slot);
+                    s.cosmetics.set_selection(category, slot as u8);
+                } else {
+                    s.cosmetics.cycle_selection(category, -1);
+                }
+                events.extend([Event::ButtonClick, Event::Changed]);
+            } else if widgets.iter().any(|wd| {
+                matches!(
+                    &wd.kind,
+                    WKind::Button {
+                        active: true,
+                        act: Act::CosmeticPalette,
+                        ..
+                    }
+                ) && ui::hovered((x, y), wd.x, wd.y, wd.w, wd.h)
+                    && !(wd.list && (y < top || y >= bottom))
+            }) {
+                s.cosmetics.palette = (s.cosmetics.palette + 3) % 4;
+                events.extend([Event::ButtonClick, Event::Changed]);
+            }
             return events;
         }
         if ui::scrollbar_thumb(top, bottom, content, self.scroll).is_some()
@@ -4799,7 +5894,12 @@ impl OptionsUi {
             if wd.list && (y < top || y >= bottom) {
                 continue;
             }
-            self.focus = Some(focus_id(wd_idx, &wd));
+            if self.page() == Page::Main
+                && matches!(&wd.kind, WKind::Button { active: false, .. })
+            {
+                continue;
+            }
+            self.focus = Some(focus_id(self.page(), wd_idx, &wd));
             match wd.kind {
                 WKind::Button {
                     active: true, act, ..
@@ -4807,6 +5907,15 @@ impl OptionsUi {
                     self.can_change_value = false;
                     events.push(Event::ButtonClick);
                     match act {
+                        Act::SelectMainSection(section) => self.select_main_section(section),
+                        Act::ResetMainSection => {
+                            if main_section_changed(self.main_section, s) {
+                                reset_main_section(self.main_section, s, framebuffer);
+                                self.focus = Some(FocusId::Act(Act::Done));
+                                self.can_change_value = false;
+                                events.push(Event::Changed);
+                            }
+                        }
                         Act::Push(p) => {
                             if p == Page::ShaderPacks {
                                 events.push(Event::ListShaderPacks);
@@ -4816,6 +5925,16 @@ impl OptionsUi {
                         Act::Done => events.extend(self.back(s)),
                         Act::Cycle(opt) => {
                             events.extend(self.cycle_option(s, opt, right, framebuffer));
+                        }
+                        Act::CosmeticCycle(_)
+                        | Act::CosmeticToggle(_)
+                        | Act::CosmeticPalette
+                        | Act::CosmeticApplyCollection
+                        | Act::CosmeticApplyLoadout
+                        | Act::CosmeticSaveLoadout => {
+                            if apply_cosmetic_action(&act, s) {
+                                events.push(Event::Changed);
+                            }
                         }
                         Act::Extra(item) => {
                             if let Some(name) = item.key_name() {
@@ -4955,6 +6074,9 @@ impl OptionsUi {
                         options.set_position(&name, at);
                     }
                     self.shader_dragging = Some((name, at));
+                }
+                WKind::MainLabel { .. } => {
+                    self.can_change_value = false;
                 }
                 WKind::Slider { opt, .. } => {
                     self.can_change_value = true;
@@ -5201,6 +6323,21 @@ impl OptionsUi {
         if amount != 0.0 {
             let (widgets, _, _, _) = self.layout(s, size.0, size.1);
             match &self.focus {
+                Some(FocusId::MainOption(opt)) => {
+                    let opt = *opt;
+                    let width = widgets
+                        .iter()
+                        .find(|wd| matches!(&wd.kind, WKind::Slider { opt: found, .. } if *found == opt))
+                        .map_or(150.0, |wd| wd.w);
+                    return match opt.kind(s) {
+                        Kind::Slider(_) => self.step_slider_option(s, opt, amount > 0.0, width),
+                        Kind::Cycle => {
+                            let mut events = vec![Event::ButtonClick];
+                            events.extend(self.cycle_option(s, opt, amount > 0.0, framebuffer));
+                            events
+                        }
+                    };
+                }
                 Some(FocusId::Slider(opt)) => {
                     let opt = *opt;
                     let width = widgets
@@ -5304,6 +6441,18 @@ impl OptionsUi {
             self.volt_horizon
                 .scroll(s, size, &self.settings_search.value, amount);
             return;
+        }
+        if self.page() == Page::Main {
+            let geometry = main_geometry(size.0, size.1);
+            if !ui::hovered(
+                cursor,
+                geometry.list_x,
+                geometry.list_y,
+                geometry.list_w,
+                geometry.list_bottom - geometry.list_y,
+            ) {
+                return;
+            }
         }
         match &mut self.pack_screen {
             Some(p) if self.stack.last() == Some(&Page::Packs) => {
@@ -5793,7 +6942,9 @@ impl OptionsUi {
 
         // Gather focusables on the current page
         let (widgets, top, bottom, content) = self.layout(s, self.size.0, self.size.1);
-        let has_search = (self.page() == Page::Language) || self.settings_search_active();
+        let has_search = self.page() == Page::Main
+            || self.page() == Page::Language
+            || self.settings_search_active();
         let mut focusables: Vec<(FocusId, [f32; 4], bool)> = Vec::new();
         if has_search {
             let search = if self.page() == Page::Language {
@@ -5812,7 +6963,11 @@ impl OptionsUi {
                 WKind::Button { active: true, .. }
                 | WKind::Slider { .. }
                 | WKind::LanguageRow { .. } => {
-                    focusables.push((focus_id(i, wd), [wd.x, wd.y, wd.w, wd.h], wd.list));
+                    focusables.push((
+                        focus_id(self.page(), i, wd),
+                        [wd.x, wd.y, wd.w, wd.h],
+                        wd.list,
+                    ));
                 }
                 _ => {}
             }
@@ -5845,7 +7000,12 @@ impl OptionsUi {
             };
             let (next_id, rect, in_list) = &focusables[next_idx];
             self.focus = Some(next_id.clone());
-            self.can_change_value = matches!(next_id, FocusId::Slider(_));
+            self.can_change_value = match next_id {
+                FocusId::Slider(_) => true,
+                FocusId::MainOption(opt) => matches!(opt.kind(s), Kind::Slider(_)),
+                _ => false,
+            };
+            self.sync_main_search_focus();
             if *in_list {
                 if rect[1] < top {
                     self.scroll -= (top - rect[1]) + 4.0;
@@ -5861,8 +7021,9 @@ impl OptionsUi {
         if matches!(key, K::ArrowLeft | K::ArrowRight) {
             let forward = key == K::ArrowRight;
             // If focused on a slider and in can_change_value mode: adjust the slider value!
-            if let Some(FocusId::Slider(opt)) = self.focus
+            if let Some(FocusId::Slider(opt) | FocusId::MainOption(opt)) = self.focus
                 && self.can_change_value
+                && matches!(opt.kind(s), Kind::Slider(_))
             {
                 let width = widgets
                     .iter()
@@ -5884,6 +7045,7 @@ impl OptionsUi {
                         let (next_id, rect, in_list) = &focusables[next_idx];
                         self.focus = Some(next_id.clone());
                         self.can_change_value = false;
+                        self.sync_main_search_focus();
                         if *in_list {
                             if rect[1] < top {
                                 self.scroll -= (top - rect[1]) + 4.0;
@@ -5897,6 +7059,7 @@ impl OptionsUi {
             } else {
                 self.focus = Some(focusables[0].0.clone());
                 self.can_change_value = false;
+                self.sync_main_search_focus();
             }
             return Vec::new();
         }
@@ -5919,6 +7082,7 @@ impl OptionsUi {
                         let (next_id, rect, in_list) = &focusables[next_idx];
                         self.focus = Some(next_id.clone());
                         self.can_change_value = false;
+                        self.sync_main_search_focus();
                         if *in_list {
                             if rect[1] < top {
                                 self.scroll -= (top - rect[1]) + 4.0;
@@ -5936,13 +7100,37 @@ impl OptionsUi {
             } else {
                 self.focus = Some(focusables[0].0.clone());
                 self.can_change_value = false;
+                self.sync_main_search_focus();
             }
             return Vec::new();
         }
 
         // 4. Enter / Space selection keys
         if matches!(key, K::Enter | K::NumpadEnter | K::Space) {
+            if self.page() == Page::Main
+                && let Some(focused) = self.focus.as_ref()
+                && !focusables.iter().any(|(id, ..)| id == focused)
+            {
+                self.focus = None;
+                self.can_change_value = false;
+                self.sync_main_search_focus();
+                return Vec::new();
+            }
             match &self.focus {
+                Some(FocusId::MainOption(opt)) => {
+                    let opt = *opt;
+                    return match opt.kind(s) {
+                        Kind::Slider(_) => {
+                            self.can_change_value = !self.can_change_value;
+                            Vec::new()
+                        }
+                        Kind::Cycle => {
+                            let mut events = vec![Event::ButtonClick];
+                            events.extend(self.cycle_option(s, opt, shift, self.framebuffer));
+                            events
+                        }
+                    };
+                }
                 Some(FocusId::Slider(_)) => {
                     self.can_change_value = !self.can_change_value;
                     return Vec::new();
@@ -5953,9 +7141,21 @@ impl OptionsUi {
                     return events;
                 }
                 Some(FocusId::Act(act)) => {
-                    let mut events = vec![Event::ButtonClick];
                     let act = act.clone();
+                    if act == Act::ResetMainSection && !main_section_changed(self.main_section, s) {
+                        self.focus = None;
+                        self.can_change_value = false;
+                        return Vec::new();
+                    }
+                    let mut events = vec![Event::ButtonClick];
                     match act {
+                        Act::SelectMainSection(section) => self.select_main_section(section),
+                        Act::ResetMainSection => {
+                            reset_main_section(self.main_section, s, self.framebuffer);
+                            self.focus = Some(FocusId::Act(Act::Done));
+                            self.can_change_value = false;
+                            events.push(Event::Changed);
+                        }
                         Act::Push(p) => {
                             self.focus = None;
                             self.can_change_value = false;
@@ -5971,6 +7171,16 @@ impl OptionsUi {
                         }
                         Act::Cycle(opt) => {
                             events.extend(self.cycle_option(s, opt, shift, self.framebuffer));
+                        }
+                        Act::CosmeticCycle(_)
+                        | Act::CosmeticToggle(_)
+                        | Act::CosmeticPalette
+                        | Act::CosmeticApplyCollection
+                        | Act::CosmeticApplyLoadout
+                        | Act::CosmeticSaveLoadout => {
+                            if apply_cosmetic_action(&act, s) {
+                                events.push(Event::Changed);
+                            }
                         }
                         Act::Extra(item) => {
                             if let Some(name) = item.key_name() {
@@ -6658,16 +7868,17 @@ mod tests {
     }
 
     #[test]
-    fn main_page_uses_classic_vanilla_widgets_without_copper_overlay() {
+    fn main_page_draws_the_horizontal_settings_shell_with_lime_accents() {
         let atlas = atlas();
         let s = Settings::default();
         let mut ui = OptionsUi::default();
-        let mut batch = HudBatch::new([480, 270]);
+        let geometry = main_geometry(960.0, 540.0);
+        assert!(geometry.has_details, "a wide settings window gets the context panel");
+        let mut batch = HudBatch::new([960, 540]);
         ui.draw(&s, &mut batch, &atlas, (0.0, 0.0));
-        let copper_plate = crate::hud::rgb(horizon_theme::warm::ACCENT, 255);
         assert!(
-            !batch.vertices.iter().any(|v| v.color == copper_plate),
-            "Page::Main must use classic vanilla widgets rather than copper overlays"
+            batch.vertices.iter().any(|v| v.color == MAIN_ACCENT),
+            "Page::Main should draw the Volt lime accent in its new shell"
         );
     }
 
@@ -7082,6 +8293,57 @@ mod tests {
             vec![Event::ButtonClick, Event::Changed]
         );
         assert_eq!(s.gui_scale, 2);
+    }
+
+    #[test]
+    fn cosmetics_controls_are_local_cyclable_and_support_loadouts() {
+        use CosmeticCategory as Category;
+        use CosmeticToggle as Toggle;
+        let atlas = atlas();
+        let size = (854.0, 1200.0);
+        let mut settings = Settings::default();
+        let mut ui = OptionsUi::default();
+        ui.show(Page::Cosmetics);
+        let click_act = |ui: &mut OptionsUi, settings: &mut Settings, act: Act| {
+            let (widgets, _, _, _) = ui.layout(settings, size.0, size.1);
+            let widget = widgets
+                .iter()
+                .find(|w| matches!(&w.kind, WKind::Button { act: a, active: true, .. } if *a == act))
+                .expect("cosmetics control is visible");
+            ui.click(
+                settings,
+                &atlas,
+                widget.x + 2.0,
+                widget.y + 2.0,
+                size,
+                [1708, 2400],
+                false,
+                false,
+            )
+        };
+        assert_eq!(ui.page(), Page::Cosmetics);
+        assert_eq!(
+            click_act(&mut ui, &mut settings, Act::CosmeticCycle(Category::Wings)),
+            vec![Event::ButtonClick, Event::Changed]
+        );
+        assert_eq!(settings.cosmetics.selection(Category::Wings), 1);
+        assert_eq!(
+            click_act(&mut ui, &mut settings, Act::CosmeticToggle(Toggle::Enabled)),
+            vec![Event::ButtonClick, Event::Changed]
+        );
+        assert!(!settings.cosmetics.enabled);
+        click_act(&mut ui, &mut settings, Act::CosmeticToggle(Toggle::Enabled));
+        click_act(&mut ui, &mut settings, Act::CosmeticCycle(Category::Collections));
+        assert_eq!(settings.cosmetics.selection(Category::Collections), 1);
+        click_act(&mut ui, &mut settings, Act::CosmeticApplyCollection);
+        assert_eq!(settings.cosmetics.selection(Category::Wings), 2);
+        click_act(&mut ui, &mut settings, Act::CosmeticCycle(Category::LoadoutPresets));
+        assert_eq!(settings.cosmetics.active_loadout(), 1);
+        click_act(&mut ui, &mut settings, Act::CosmeticSaveLoadout);
+        click_act(&mut ui, &mut settings, Act::CosmeticCycle(Category::Wings));
+        assert_eq!(settings.cosmetics.selection(Category::Wings), 0);
+        click_act(&mut ui, &mut settings, Act::CosmeticApplyLoadout);
+        assert_eq!(settings.cosmetics.selection(Category::Wings), 2);
     }
 
     #[test]
@@ -7977,13 +9239,35 @@ mod tests {
                 })
                 .collect()
         };
-        // Vanilla's Options buttons, Horizon's two in the Telemetry and Credits slots, then
-        // Credits & Attribution (WinScreen's credits).
-        let main = pushes(&mut ui);
-        assert_eq!(
-            &main[main.len() - 3..],
-            [Page::Horizon, Page::Mods, Page::Credits]
-        );
+        // The redesigned landing page spreads the classic destinations across tabs.
+        let mut main = Vec::new();
+        for section in MainSection::ALL {
+            ui.main_section = section;
+            main.extend(pushes(&mut ui));
+        }
+        for page in [
+            Page::Skin,
+            Page::Cosmetics,
+            Page::Online,
+            Page::Video,
+            Page::Graphics,
+            Page::GraphicsAdvanced,
+            Page::Horizon,
+            Page::Mods,
+            Page::ShaderPacks,
+            Page::Packs,
+            Page::Controls,
+            Page::Mouse,
+            Page::Sound,
+            Page::Chat,
+            Page::Accessibility,
+            Page::Language,
+            Page::Font,
+            Page::Credits,
+            Page::GraphicsHdr,
+        ] {
+            assert!(main.contains(&page), "Main tabs should link to {page:?}");
+        }
         ui.push(Page::Horizon);
         assert_eq!(
             pushes(&mut ui),
@@ -8092,75 +9376,281 @@ mod tests {
     }
 
     #[test]
+    fn main_tabs_keep_keyboard_focus_and_search_state_synchronized() {
+        use winit::keyboard::KeyCode;
+        let atlas = atlas();
+        let mut s = Settings::default();
+        let mut ui = OptionsUi::default();
+        ui.size = (960.0, 540.0);
+
+        ui.key(&mut s, &atlas, KeyCode::Tab, None);
+        assert_eq!(ui.focus, Some(FocusId::Search));
+        assert!(ui.settings_search.focused);
+        assert!(ui.typing());
+        ui.settings_search.set_value("quality");
+        let size = ui.size;
+        let (filtered, ..) = ui.layout(&s, size.0, size.1);
+        assert!(filtered.iter().any(|wd| matches!(
+            &wd.kind,
+            WKind::MainLabel {
+                option: Opt::RenderDistance,
+                section: MainSection::Quality,
+                ..
+            }
+        )));
+
+        ui.key(&mut s, &atlas, KeyCode::Tab, None);
+        assert_eq!(
+            ui.focus,
+            Some(FocusId::Act(Act::SelectMainSection(MainSection::General)))
+        );
+        assert!(!ui.settings_search.focused);
+        assert!(!ui.typing());
+        ui.key(&mut s, &atlas, KeyCode::Tab, None);
+        assert_eq!(
+            ui.focus,
+            Some(FocusId::Act(Act::SelectMainSection(MainSection::Display)))
+        );
+
+        let events = ui.key(&mut s, &atlas, KeyCode::Enter, None);
+        assert!(events.contains(&Event::ButtonClick));
+        assert_eq!(ui.main_section, MainSection::Display);
+        assert_eq!(
+            ui.focus,
+            Some(FocusId::Act(Act::SelectMainSection(MainSection::Display))),
+            "activating a tab should retain focus there for further navigation"
+        );
+        assert!(ui.settings_search.value.is_empty());
+
+        ui.key(&mut s, &atlas, KeyCode::ArrowRight, None);
+        assert_eq!(
+            ui.focus,
+            Some(FocusId::Act(Act::SelectMainSection(MainSection::Quality)))
+        );
+        let events = ui.key(&mut s, &atlas, KeyCode::Space, None);
+        assert!(events.contains(&Event::ButtonClick));
+        assert_eq!(ui.main_section, MainSection::Quality);
+        assert_eq!(
+            ui.focus,
+            Some(FocusId::Act(Act::SelectMainSection(MainSection::Quality)))
+        );
+    }
+
+    #[test]
+    fn main_preset_slider_keyboard_steps_run_the_preset_apply_callback() {
+        use winit::keyboard::KeyCode;
+        let atlas = atlas();
+        let mut s = Settings::default();
+        s.graphics_preset = "fast".into();
+        apply_preset(&mut s);
+        let mut ui = OptionsUi::default();
+        ui.main_section = MainSection::Quality;
+        ui.size = (960.0, 540.0);
+        ui.focus = Some(FocusId::MainOption(Opt::Preset));
+        ui.can_change_value = true;
+
+        let events = ui.key(&mut s, &atlas, KeyCode::ArrowRight, None);
+
+        assert!(events.contains(&Event::Changed));
+        assert_eq!(s.graphics_preset, "fancy");
+        assert_eq!(s.render_distance, 16);
+        assert_eq!(s.simulation_distance, 12);
+    }
+
+    #[test]
+    fn main_quality_reset_restores_visible_defaults_without_touching_general_options() {
+        let defaults = Settings::default();
+        let mut s = Settings::default();
+        s.graphics_preset = "fast".into();
+        apply_preset(&mut s);
+        s.fov = 88.0;
+        let fov = s.fov;
+        assert!(main_section_changed(MainSection::Quality, &s));
+
+        reset_main_section(MainSection::Quality, &mut s, [1920, 1080]);
+
+        assert_eq!(s.graphics_preset, defaults.graphics_preset);
+        assert_eq!(s.fov, fov);
+        for &opt in MainSection::Quality.options() {
+            assert_eq!(
+                option_value(opt, &s),
+                option_value(opt, &defaults),
+                "{opt:?} should return to its displayed default"
+            );
+        }
+        assert!(!main_section_changed(MainSection::Quality, &s));
+    }
+
+    #[test]
+    fn main_search_click_focus_clears_when_a_tab_is_clicked() {
+        let atlas = atlas();
+        let size = (960.0, 540.0);
+        let mut s = Settings::default();
+        let mut ui = OptionsUi::default();
+        let _ = ui.layout(&s, size.0, size.1);
+        let search_at = (
+            ui.settings_search.x + 4.0,
+            ui.settings_search.y + ui.settings_search.height * 0.5,
+        );
+        ui.click(
+            &mut s,
+            &atlas,
+            search_at.0,
+            search_at.1,
+            size,
+            [1920, 1080],
+            false,
+            false,
+        );
+        assert_eq!(ui.focus, Some(FocusId::Search));
+        assert!(ui.settings_search.focused);
+        ui.type_text(&atlas, "render");
+        assert_eq!(ui.settings_search.value, "render");
+
+        let (widgets, ..) = ui.layout(&s, size.0, size.1);
+        let tab = widgets
+            .iter()
+            .find(|wd| matches!(
+                wd.kind,
+                WKind::Button {
+                    act: Act::SelectMainSection(MainSection::Advanced),
+                    ..
+                }
+            ))
+            .expect("Advanced tab");
+        let events = ui.click(
+            &mut s,
+            &atlas,
+            tab.x + tab.w * 0.5,
+            tab.y + tab.h * 0.5,
+            size,
+            [1920, 1080],
+            false,
+            false,
+        );
+        assert!(events.contains(&Event::ButtonClick));
+        assert_eq!(ui.main_section, MainSection::Advanced);
+        assert!(ui.settings_search.value.is_empty());
+        assert!(!ui.settings_search.focused);
+        assert!(!ui.typing());
+        assert_eq!(
+            ui.focus,
+            Some(FocusId::Act(Act::SelectMainSection(MainSection::Advanced)))
+        );
+    }
+
+    #[test]
+    fn main_reset_activates_by_pointer_and_keyboard_and_ignores_stale_focus() {
+        use winit::keyboard::KeyCode;
+        let atlas = atlas();
+        let size = (960.0, 540.0);
+        let framebuffer = [1920, 1080];
+        let mut s = Settings::default();
+        let defaults = Settings::default();
+        let mut ui = OptionsUi::default();
+        ui.size = size;
+        s.fov = 90.0;
+
+        let (widgets, ..) = ui.layout(&s, size.0, size.1);
+        let reset = widgets
+            .iter()
+            .find(|wd| matches!(wd.kind, WKind::Button { act: Act::ResetMainSection, .. }))
+            .expect("Reset to Defaults footer button");
+        let events = ui.click(
+            &mut s,
+            &atlas,
+            reset.x + reset.w * 0.5,
+            reset.y + reset.h * 0.5,
+            size,
+            framebuffer,
+            false,
+            false,
+        );
+        assert!(events.contains(&Event::Changed));
+        assert_eq!(s.fov, defaults.fov);
+        assert_eq!(
+            ui.focus,
+            Some(FocusId::Act(Act::Done)),
+            "focus moves to the next active footer action after reset"
+        );
+
+        let (widgets, ..) = ui.layout(&s, size.0, size.1);
+        let reset = widgets
+            .iter()
+            .find(|wd| matches!(wd.kind, WKind::Button { act: Act::ResetMainSection, .. }))
+            .expect("Reset to Defaults remains visible");
+        assert!(matches!(reset.kind, WKind::Button { active: false, .. }));
+        let events = ui.click(
+            &mut s,
+            &atlas,
+            reset.x + reset.w * 0.5,
+            reset.y + reset.h * 0.5,
+            size,
+            framebuffer,
+            false,
+            false,
+        );
+        assert!(events.is_empty(), "an inactive reset should not activate");
+
+        s.fov = 88.0;
+        ui.focus = Some(FocusId::Act(Act::ResetMainSection));
+        let events = ui.key(&mut s, &atlas, KeyCode::Enter, None);
+        assert!(events.contains(&Event::Changed));
+        assert_eq!(s.fov, defaults.fov);
+        assert_eq!(ui.focus, Some(FocusId::Act(Act::Done)));
+
+        ui.focus = Some(FocusId::Act(Act::ResetMainSection));
+        let events = ui.key(&mut s, &atlas, KeyCode::Enter, None);
+        assert!(events.is_empty(), "a stale, now-inactive reset must be ignored");
+        assert_eq!(ui.focus, None);
+    }
+
+    #[test]
     fn slider_keyboard_navigation_and_selection_toggle_parity() {
         use winit::keyboard::KeyCode;
         let atlas = atlas();
         let mut s = Settings::default();
         let mut ui = OptionsUi::default();
         ui.show(Page::Main);
+        let size = (480.0, 270.0);
         s.fov = 70.0;
 
-        // 1. Tab focuses the first interactive widget: FOV slider
-        ui.key(&mut s, &atlas, KeyCode::Tab, None);
-        assert_eq!(ui.focus, Some(FocusId::Slider(Opt::Fov)));
-        assert!(
-            ui.can_change_value,
-            "Tab onto slider enables can_change_value (Vanilla behavior)"
-        );
+        // Focus the FOV slider through the redesigned row, then use the same
+        // value-edit path as the classic options screen.
+        let (widgets, ..) = ui.layout(&s, size.0, size.1);
+        let slider = widgets
+            .iter()
+            .find(|wd| matches!(wd.kind, WKind::Slider { opt: Opt::Fov, .. }))
+            .expect("the General tab has a FOV slider");
+        let (x, y) = (slider.x + slider.w * 0.5, slider.y + slider.h * 0.5);
+        ui.click(&mut s, &atlas, x, y, size, [960, 540], false, false);
+        assert_eq!(ui.focus, Some(FocusId::MainOption(Opt::Fov)));
+        assert!(ui.can_change_value);
 
-        // 2. Right Arrow steps FOV up to 71
         let events = ui.key(&mut s, &atlas, KeyCode::ArrowRight, None);
         assert_eq!(s.fov, 71.0);
         assert!(events.contains(&Event::Changed));
-
-        // 3. Left Arrow steps FOV down back to 70, then 69
         ui.key(&mut s, &atlas, KeyCode::ArrowLeft, None);
         assert_eq!(s.fov, 70.0);
         ui.key(&mut s, &atlas, KeyCode::ArrowLeft, None);
         assert_eq!(s.fov, 69.0);
 
-        // 4. Space / Enter toggles can_change_value to false
         ui.key(&mut s, &atlas, KeyCode::Space, None);
-        assert!(
-            !ui.can_change_value,
-            "Space toggles can_change_value to false"
-        );
-
-        // 5. With can_change_value false, Left/Right arrow keys navigate focus instead of changing value!
+        assert!(!ui.can_change_value);
         ui.key(&mut s, &atlas, KeyCode::ArrowRight, None);
-        assert_eq!(
-            s.fov, 69.0,
-            "FOV must not change when can_change_value is false"
-        );
-        assert_ne!(
-            ui.focus,
-            Some(FocusId::Slider(Opt::Fov)),
-            "Focus moved to next widget horizontally"
-        );
+        assert_eq!(s.fov, 69.0, "a navigation arrow must not move the slider");
+        assert_ne!(ui.focus, Some(FocusId::MainOption(Opt::Fov)));
 
-        // 6. Navigate back to FOV slider with Left Arrow
-        ui.key(&mut s, &atlas, KeyCode::ArrowLeft, None);
-        assert_eq!(ui.focus, Some(FocusId::Slider(Opt::Fov)));
-        assert!(
-            !ui.can_change_value,
-            "Arrow navigation onto slider keeps can_change_value false"
-        );
-
-        // 7. Space toggles can_change_value back to true
+        ui.focus = Some(FocusId::MainOption(Opt::Fov));
+        ui.can_change_value = false;
         ui.key(&mut s, &atlas, KeyCode::Enter, None);
         assert!(ui.can_change_value);
         ui.key(&mut s, &atlas, KeyCode::ArrowRight, None);
         assert_eq!(s.fov, 70.0);
 
-        // 8. Escape closes the options page immediately, even while a slider
-        // is focused for value changes.
         let events = ui.key(&mut s, &atlas, KeyCode::Escape, None);
         assert!(!ui.can_change_value);
-        assert_eq!(
-            ui.page(),
-            Page::Main,
-            "Escape must close the options page from value edit"
-        );
+        assert_eq!(ui.page(), Page::Main);
         assert!(events.contains(&Event::Close));
     }
 
@@ -8188,13 +9678,16 @@ mod tests {
         ui.show(Page::Main);
         s.fov = 70.0;
         let size: (f32, f32) = (427.0, 240.0);
-        let cx = (size.0 / 2.0_f32).floor();
-
-        // Cursor over FOV slider (cx - 154.0, 29.0, 150.0, 20.0)
-        let cursor = (cx - 100.0, 35.0);
-        // In vanilla parity, mouse wheel over a slider does not change the slider value.
-        ui.wheel(&mut s, size, cursor, [854, 480], 1.0);
+        let (widgets, ..) = ui.layout(&s, size.0, size.1);
+        let fov = widgets
+            .iter()
+            .find(|wd| matches!(wd.kind, WKind::Slider { opt: Opt::Fov, .. }))
+            .expect("the General tab has a FOV slider");
+        let cursor = (fov.x + fov.w * 0.5, fov.y + fov.h * 0.5);
+        // Wheel input over the un-focused slider scrolls the Main list, not its value.
+        ui.wheel(&mut s, size, cursor, [854, 480], -1.0);
         assert_eq!(s.fov, 70.0);
+        assert!(ui.scroll > 0.0, "the Main list owns wheel scrolling");
 
         // Sound page: Master Volume slider
         ui.show(Page::Sound);

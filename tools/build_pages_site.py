@@ -157,11 +157,11 @@ def main() -> int:
 
     manifest = {
         "status": "pending_deploy",
-        "tag_name": "v1.2.3",
-        "version": "1.2.3",
-        "name": "Volt Plus Release",
+        "tag_name": "v1.2.4",
+        "version": "1.2.4",
+        "name": "Volt Launcher Plus 1.2.4",
         "published_at": "",
-        "notes": "Official signed Release APK builds (64-bit arm64-v8a, 32-bit armeabi-v7a, and Universal).",
+        "notes": "Official signed 1.2.4 APKs with local Volt Cosmetics, a redesigned Settings dashboard, and touch-ready Skin & Cape panels.",
         "assets": {},
     }
 

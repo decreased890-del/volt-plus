@@ -32,6 +32,7 @@
   "horizon.pages.controller_binds": "手柄按键绑定",
   "horizon.pages.extras": "Horizon 附加功能",
   "horizon.pages.settings": "Horizon 设置",
+  "horizon.pages.cosmetics": "Volt 外观",
   "horizon.pages.agent": "AI 代理",
   "horizon.pages.settings.tooltip": "Horizon 自带的设置：图形、手柄、附加功能和模组。",
   "horizon.pages.graphics.tooltip": "简单的图形设置：每一项都标明了它的开销。",

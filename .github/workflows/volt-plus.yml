@@ -337,11 +337,11 @@ jobs:
           for source, dest in [('LICENSE', 'LICENSE.txt'), ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')]:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({'commit': sha, 'abi': abi, 'profile': 'release',
-              'version': '1.2.3', 'channel': 'release',
+              'version': '1.2.4', 'channel': 'release',
               'package': 'vp.net.voltplus', 'experimental': False,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'}, indent=2) + '\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.2.3 build.\n\n'
+              summary.write(f'### Volt Plus APK: {abi}\n\nCommit: `{sha}`. Optimized release profile; official Release 1.2.4 build.\n\n'
                   'Download the APK artifact below. In-place updates require the same application ID, signing certificate and a lower installed version code.\n')
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -429,7 +429,7 @@ jobs:
           "$tools/apksigner" verify --verbose --print-certs "$apk"
           "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
           grep -q "package: name='vp.net.voltplus'" "$RUNNER_TEMP/apk-badging.txt"
-          grep -q "versionName='1.2.3'" "$RUNNER_TEMP/apk-badging.txt"
+          grep -q "versionName='1.2.4'" "$RUNNER_TEMP/apk-badging.txt"
           grep -q "arm64-v8a" "$RUNNER_TEMP/apk-badging.txt"
           grep -q "armeabi-v7a" "$RUNNER_TEMP/apk-badging.txt"
           cat "$RUNNER_TEMP/apk-badging.txt"
@@ -461,7 +461,7 @@ jobs:
               shutil.copyfile(source, out / dest)
           (out / 'BUILD.json').write_text(json.dumps({
               'commit': os.environ['GITHUB_SHA'], 'abi': 'universal', 'profile': 'release',
-              'version': '1.2.3', 'channel': 'release',
+              'version': '1.2.4', 'channel': 'release',
               'package': 'vp.net.voltplus', 'experimental': False,
               'sha256': digest,
               'run': f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}',
@@ -518,7 +518,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh run download "$GITHUB_RUN_ID" --pattern 'volt-plus-*' --dir apks --repo "$GITHUB_REPOSITORY"
-      - name: Prepare Release 1.2.3 assets and checksums
+      - name: Prepare Release 1.2.4 assets and checksums
         run: |
           python3 - <<'PY'
           import hashlib, os, shutil
@@ -545,19 +545,15 @@ jobs:
           shutil.copyfile('THIRD_PARTY_NOTICES.md', out / 'THIRD_PARTY_NOTICES.md')
 
           notes = "\n".join([
-              "## Volt Launcher Plus 1.2.3",
+              "## Volt Launcher Plus 1.2.4",
               "",
               "Official signed Android Release (`vp.net.voltplus`) for **Minecraft: Java Edition 26.3**, powered by the bundled **Rust** engine (`v0.9.1`).",
               "",
-              "### What's New in 1.2.3",
-              "- **Launcher UI Freeze Fix (Mali-G57 / Unisoc / HiOS & Low-End Android):** Fixed the launcher UI locking up after a couple of seconds or after tapping a single button (including on Tecno Spark 10C). The Android event loop now actually honors its adaptive `frame_ms` pacing instead of unconditionally busy-spinning `request_redraw()`, skipped frames no longer wipe the UI font/poster atlas and trigger an infinite reload-and-upload loop (nor submit patches to a lost device), Android surfaces initialize directly in `FIFO` to avoid a redundant `Immediate -> FIFO` double swapchain configure before frame 1, live wallpapers on 720p-class displays (including 8 GB models) cap readback to `960x540`, redundant `WindowManager.LayoutParams` and `Surface.setFrameRate` updates are skipped on focus/resume, direct touches restore focus if an OEM overlay drops `Focused(true)`, and stalled, lost, or panicking Vulkan launcher sessions now recover cleanly to OpenGL ES (including a post-frame-1 Vulkan startup guard for hard driver deadlocks).",
-              "- **Physical Keyboard Keybind Capture:** Fixed pressing a key on a physical keyboard failing to assign keybinds in both the launcher and in-game. In-game Volt Mods, Control Studio button bindings, and **Send Custom Input** now capture physical keys directly (including `Space`, `Backspace`, `Enter`, `Delete`, `Tab`, arrows, `F1–F12`, modifiers, and numpad keys) even while the hidden Android input mirror is open, the input mirror forwards captured hardware keys directly instead of dropping them (and initializes empty instead of with the preset save name), `F2` no longer fires a screenshot instead of binding in **Options → Key Binds**, and the launcher Control Studio keeps hardware key events active during key capture and routes arrows, `Tab`, and `Enter` directly to the keybind picker instead of menu navigation.",
-              "- **Control Studio Add Button Fixes:** Fixed the **Add** button in Control Studio silently failing to add buttons. Raised the in-game custom-button cap and layout sanitizer from `32` to `256` to match the launcher (preventing imported Pojav/Zalith/FCL layouts with 32+ buttons from truncating or blocking **Add**, and showing a status message if the 256 limit is reached), routed mouse clicks and drags into the Control Studio editor in both the launcher and in-game, aligned editor hit-testing with the rendered framebuffer dimensions, and scaled the floating editor toolbar on narrow/portrait viewports so **Add** and **Save** stay visible and tappable.",
-              "- **Touch Controls Isolation & Swipe Fixes:** Fixed multiple controls activating at once. Pass-through buttons (such as Attack, PRI, SEC, and Jump) now keep camera look instead of swiping onto neighboring buttons, untracked moved touches can no longer ghost-fire swipeable buttons, sliding between buttons clears the prior button's pending input and pass-through tracking within the same frame, lifting a finger on the in-game overlay no longer leaks an ignored pointer onto the next tap, tapping **Slide** in the HUD editor with nothing selected no longer enables swipeable on every button unless **All** is toggled, and FCL layout imports no longer merge `pressEvent`, `clickEvent`, and `longPressEvent` into a single tap.",
-              "- **In-Game Overlay Mods Turn Off Cleanly:** Turning off a built-in mod in the in-game Control Studio overlay now keeps it disabled—default and custom mod keybinds no longer re-enable disabled mods or swallow keypresses, **Entity Hitboxes** and **Chunk Borders** reset to `Never` instead of reappearing in the F3 overlay, **Toggle Sprint** clears any latched sprint state, **Zoom** / **Fullbright** / **Stopwatch** clear live blend and timer state on toggle-off and reset, menu blur refreshes immediately, and mod-synced settings (including entity shadows and clouds) restore cleanly and persist across restarts.",
-              "- **Dynamic Hybrid Native Mods (ARM64):** Enabled ABI-compatible dynamic-hybrid loading on `arm64-v8a` so compiled Rust API-only mods run directly inside the full Volt UI while keeping mixin-based mods behind explicit compatibility opt-in.",
-              "- **Visuals, Particles & Hand Animations:** Fixed mace smash / breeze gust particle rendering and first-person hand animations, and sharpened default far-chunk anisotropic filtering and mipmapping.",
-              "- **General Stability & Follow-Up Fixes:** Includes accumulated fixes since **1.2.1** covering AppleSkin overlay gating, zoom sensitivity scaling, FCL swipeable import flag handling, custom-layer visibility, shaders/2 GB RAM behavior, login and recorder reliability, and everything from **Volt Launcher Plus 1.2.1**.",
+              "### What's New in 1.2.4",
+              "- **Volt Cosmetics (local-only):** Adds 18 appearance categories, built-in collections, three saveable loadouts, color palettes, animation/reduced-effects controls, and a first-person visibility toggle. Lightweight avatar accents and armor tint are rendered client-side; selections stay in `volt-cosmetics.json` and are not sent to multiplayer servers or used to change gameplay.",
+              "- **Settings dashboard:** Adds searchable category tabs, contextual setting details, and scoped reset-to-defaults controls while preserving the existing options save flow.",
+              "- **Skin and Cape panels:** Adds responsive Android wardrobe panels with real skin-head thumbnails, local cape controls, touch/wheel scrolling, sync progress, and retry feedback.",
+              "- Includes all previously published **1.2.3** renderer recovery, launcher, controls, touch, and stability improvements.",
               "",
               "### Downloads",
               "- **`Volt-Plus-arm64-v8a.apk`** — Recommended for modern 64-bit Android devices",
@@ -577,18 +573,18 @@ jobs:
           assert 'starling' not in notes.lower(), 'Release notes must not mention the legacy name'
           Path('release-notes.md').write_text(notes + '\n', encoding='utf-8')
           PY
-      - name: Publish GitHub Release v1.2.3
+      - name: Publish GitHub Release v1.2.4
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view v1.2.3 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo '::error::Release v1.2.3 already exists; refusing to overwrite it.'
+          if gh release view v1.2.4 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo '::error::Release v1.2.4 already exists; refusing to overwrite it.'
             exit 1
           fi
-          gh release create v1.2.3 release-assets/* \
+          gh release create v1.2.4 release-assets/* \
             --target "$GITHUB_SHA" \
             --latest \
-            --title "Volt Launcher Plus 1.2.3" \
+            --title "Volt Launcher Plus 1.2.4" \
             --notes-file release-notes.md \
             --repo "$GITHUB_REPOSITORY"
 

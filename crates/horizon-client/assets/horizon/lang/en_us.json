@@ -33,6 +33,7 @@
   "horizon.pages.controller_binds": "Controller Binds",
   "horizon.pages.extras": "Horizon Extras",
   "horizon.pages.settings": "Volt+ Settings",
+  "horizon.pages.cosmetics": "Volt Cosmetics",
   "horizon.pages.agent": "AI Agent",
   "horizon.pages.split_profiles": "Who's playing?",
   "horizon.pages.settings.tooltip": "Horizon's own settings: graphics, controllers, extras and mods.",

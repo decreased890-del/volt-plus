@@ -1,5 +1,6 @@
 {
   "horizon.options.controller": "Геймпад",
+  "horizon.pages.cosmetics": "Косметика Volt",
   "horizon.options.vibration": "Вібрація",
   "horizon.options.adaptive_triggers": "Адаптивні тригери",
   "horizon.options.lightbar": "Світлова панель",

@@ -32,6 +32,7 @@
   "horizon.pages.controller_binds": "Назначения кнопок контроллера",
   "horizon.pages.extras": "Дополнения Horizon",
   "horizon.pages.settings": "Настройки Horizon",
+  "horizon.pages.cosmetics": "Косметика Volt",
   "horizon.pages.agent": "ИИ-агент",
   "horizon.pages.settings.tooltip": "Собственные настройки Horizon: графика, контроллеры, дополнения и моды.",
   "horizon.pages.graphics.tooltip": "Графика без лишнего: у каждой настройки написано, чего она стоит.",

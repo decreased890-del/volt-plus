@@ -30,6 +30,91 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+/// Emit a plain-colour cosmetic quad in the player's model space. These vertices use the same
+/// white atlas texel and player transform as the rest of the local avatar; they are never added to
+/// player metadata or sent to a server.
+fn player_cosmetic_quad(
+    out: &mut Vec<horizon_client::mesher::Vertex>,
+    transform: glam::Mat4,
+    points: [[f32; 3]; 4],
+    uv: [f32; 4],
+    color: u32,
+    light: u32,
+) {
+    let texcoords = [[uv[0], uv[3]], [uv[2], uv[3]], [uv[2], uv[1]], [uv[0], uv[1]]];
+    for (point, uv) in points.into_iter().zip(texcoords) {
+        out.push(horizon_client::mesher::Vertex {
+            normal: [0; 4],
+            pos: transform
+                .transform_point3(glam::Vec3::from_array(point))
+                .to_array(),
+            uv,
+            layer: 0,
+            color,
+            light,
+            glint_uv: [0.0, 0.0],
+        });
+    }
+}
+
+fn player_cosmetic_ring(
+    out: &mut Vec<horizon_client::mesher::Vertex>,
+    transform: glam::Mat4,
+    center: [f32; 3],
+    inner: f32,
+    outer: f32,
+    segments: usize,
+    rotation: f32,
+    uv: [f32; 4],
+    color: u32,
+    light: u32,
+) {
+    let segments = segments.max(3);
+    for i in 0..segments {
+        let a = rotation + std::f32::consts::TAU * i as f32 / segments as f32;
+        let b = rotation + std::f32::consts::TAU * (i + 1) as f32 / segments as f32;
+        let point = |radius: f32, angle: f32| {
+            [
+                center[0] + radius * angle.cos(),
+                center[1],
+                center[2] + radius * angle.sin(),
+            ]
+        };
+        player_cosmetic_quad(
+            out,
+            transform,
+            [point(outer, a), point(outer, b), point(inner, b), point(inner, a)],
+            uv,
+            color,
+            light,
+        );
+    }
+}
+
+fn player_cosmetic_cube(
+    out: &mut Vec<horizon_client::mesher::Vertex>,
+    transform: glam::Mat4,
+    center: [f32; 3],
+    half: [f32; 3],
+    uv: [f32; 4],
+    color: u32,
+    light: u32,
+) {
+    let [x, y, z] = center;
+    let [hx, hy, hz] = half;
+    let (x0, x1, y0, y1, z0, z1) = (x - hx, x + hx, y - hy, y + hy, z - hz, z + hz);
+    for face in [
+        [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]],
+        [[x1, y0, z1], [x0, y0, z1], [x0, y1, z1], [x1, y1, z1]],
+        [[x0, y0, z1], [x0, y0, z0], [x0, y1, z0], [x0, y1, z1]],
+        [[x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0]],
+        [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]],
+        [[x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0]],
+    ] {
+        player_cosmetic_quad(out, transform, face, uv, color, light);
+    }
+}
+
 /// `Level.clip` with `ClipContext.Block.VISUAL` and no fluids:
 /// `BlockBehaviour.getVisualShape` is the collision shape except for the
 /// blocks that override it.
@@ -718,7 +803,339 @@ impl Game<'_> {
             }
             self.mark_outline(&out[start..], color);
         }
+        self.player_cosmetics_geometry(m, camera, alpha as f32, packed, out, false);
     }
+    /// Render the local-only accents selected in the Volt Cosmetics page. Geometry is attached
+    /// to the player's interpolated model transform so it follows yaw, pose and inventory preview.
+    fn player_cosmetics_geometry(
+        &self,
+        m: &Mob,
+        camera: glam::DVec3,
+        alpha: f32,
+        light: u32,
+        out: &mut Vec<horizon_client::mesher::Vertex>,
+        preview: bool,
+    ) {
+        use horizon_client::cosmetics::CosmeticCategory as Category;
+        let cosmetics = &self.settings.cosmetics;
+        if !cosmetics.enabled
+            || self.own_invisible()
+            || (!preview
+                && cosmetics.hide_in_first_person
+                && self.camera_type.first_person())
+        {
+            return;
+        }
+        let Some(white) = self.gui.atlas.sprites.get("horizon/white").copied() else {
+            return;
+        };
+        let uv = [white.u0, white.v0, white.u1, white.v1];
+        let transform = horizon_client::mobs::render::base_transform(m, alpha, camera);
+        let palette = cosmetics.palette_rgb();
+        let primary = horizon_client::mobs::render::abgr(palette);
+        let accent_rgb = match cosmetics.palette % 4 {
+            0 => 0xD7FF9A,
+            1 => 0xC7F4FF,
+            2 => 0xE8D5FF,
+            _ => 0xFFE1C4,
+        };
+        let accent = horizon_client::mobs::render::abgr(accent_rgb);
+        let phase = if cosmetics.animated && !cosmetics.reduced_effects {
+            (m.age as f32 + alpha) * 0.08
+        } else {
+            0.0
+        };
+        let selection = |category| cosmetics.selection(category);
+
+        // Wings: two light, tapered panels; the aurora variant adds a second feather facet.
+        let wings = selection(Category::Wings);
+        if wings > 0 {
+            let flap = if cosmetics.animated && !cosmetics.reduced_effects {
+                phase.sin() * 0.035
+            } else {
+                0.0
+            };
+            for side in [-1.0, 1.0] {
+                let wing = [
+                    [side * 0.07, 1.48, 0.13],
+                    [side * 0.30, 1.57, 0.15],
+                    [side * 0.52, 1.85 + flap, 0.19],
+                    [side * 0.46, 1.18, 0.18],
+                ];
+                player_cosmetic_quad(out, transform, wing, uv, primary, light);
+                if wings > 1 && !cosmetics.reduced_effects {
+                    player_cosmetic_quad(
+                        out,
+                        transform,
+                        [
+                            [side * 0.28, 1.52, 0.14],
+                            [side * 0.39, 1.59, 0.16],
+                            [side * 0.49, 1.79 + flap, 0.19],
+                            [side * 0.37, 1.28, 0.19],
+                        ],
+                        uv,
+                        accent,
+                        light,
+                    );
+                }
+            }
+        }
+
+        // Headwear: a segmented halo, a visor band, or a compact crown.
+        match selection(Category::HeadwearAndFaceItems) {
+            1 => player_cosmetic_ring(
+                out,
+                transform,
+                [0.0, 1.96, 0.0],
+                0.15,
+                0.19,
+                if cosmetics.reduced_effects { 6 } else { 12 },
+                phase * 0.3,
+                uv,
+                accent,
+                light,
+            ),
+            2 => {
+                for z in [-0.14, 0.14] {
+                    player_cosmetic_quad(
+                        out,
+                        transform,
+                        [
+                            [-0.18, 1.64, z],
+                            [0.18, 1.64, z],
+                            [0.18, 1.73, z],
+                            [-0.18, 1.73, z],
+                        ],
+                        uv,
+                        primary,
+                        light,
+                    );
+                }
+            }
+            3 => {
+                player_cosmetic_cube(
+                    out,
+                    transform,
+                    [0.0, 1.79, 0.0],
+                    [0.19, 0.055, 0.15],
+                    uv,
+                    primary,
+                    light,
+                );
+                for x in [-0.12, 0.0, 0.12] {
+                    player_cosmetic_cube(
+                        out,
+                        transform,
+                        [x, 1.89, 0.0],
+                        [0.035, 0.075, 0.035],
+                        uv,
+                        accent,
+                        light,
+                    );
+                }
+            }
+            _ => {}
+        }
+
+        // Back accessories are independent of vanilla capes and elytra.
+        match selection(Category::BackAccessories) {
+            1 => player_cosmetic_cube(
+                out,
+                transform,
+                [0.0, 1.31, 0.18],
+                [0.14, 0.16, 0.08],
+                uv,
+                primary,
+                light,
+            ),
+            2 => player_cosmetic_ring(
+                out,
+                transform,
+                [0.0, 1.29, 0.12],
+                0.28,
+                0.32,
+                if cosmetics.reduced_effects { 6 } else { 12 },
+                phase,
+                uv,
+                accent,
+                light,
+            ),
+            3 => player_cosmetic_quad(
+                out,
+                transform,
+                [
+                    [-0.18, 1.55, 0.12],
+                    [0.18, 1.55, 0.12],
+                    [0.15, 0.93, 0.18],
+                    [-0.15, 0.93, 0.18],
+                ],
+                uv,
+                primary,
+                light,
+            ),
+            _ => {}
+        }
+
+        // Wrist wraps sit on both arms; the Arc Swing choice adds a restrained chest-level ring.
+        let wraps = selection(Category::HandsAndSwingEffects);
+        if wraps > 0 {
+            let wrap_color = if wraps == 2 { accent } else { primary };
+            for side in [-1.0, 1.0] {
+                player_cosmetic_cube(
+                    out,
+                    transform,
+                    [side * 0.31, 1.02, 0.0],
+                    [0.075, 0.055, 0.075],
+                    uv,
+                    wrap_color,
+                    light,
+                );
+            }
+            if wraps > 2 {
+                player_cosmetic_ring(
+                    out,
+                    transform,
+                    [0.0, 1.13, 0.0],
+                    0.27,
+                    0.30,
+                    if cosmetics.reduced_effects { 6 } else { 10 },
+                    phase,
+                    uv,
+                    accent,
+                    light,
+                );
+            }
+        }
+
+        // A small follower stays beside the player and has no entity, hitbox or AI of its own.
+        let pet = selection(Category::Pets);
+        if pet > 0 {
+            let pet_color = match selection(Category::PetCustomization) {
+                1 => horizon_client::mobs::render::abgr(0x63D6FF),
+                2 => horizon_client::mobs::render::abgr(0xC38AFF),
+                3 => horizon_client::mobs::render::abgr(0xFFAD5C),
+                _ => primary,
+            };
+            let angle = if cosmetics.animated && !cosmetics.reduced_effects {
+                phase
+            } else {
+                0.0
+            };
+            let center = if pet == 1 {
+                [0.43 * angle.cos(), 1.18 + angle.sin() * 0.035, 0.16 + 0.10 * angle.sin()]
+            } else {
+                [0.40, 0.23, 0.08]
+            };
+            player_cosmetic_cube(
+                out,
+                transform,
+                center,
+                [0.07, 0.07, 0.07],
+                uv,
+                pet_color,
+                light,
+            );
+        }
+
+        // A short ribbon, underfoot accents, and an aura are simple quads rather than particle
+        // systems, keeping the local feature inexpensive on mobile devices.
+        if selection(Category::Trails) > 0 {
+            let sway = if cosmetics.animated && !cosmetics.reduced_effects {
+                phase.sin() * 0.035
+            } else {
+                0.0
+            };
+            player_cosmetic_quad(
+                out,
+                transform,
+                [
+                    [-0.10, 0.92, 0.17],
+                    [0.10, 0.92, 0.17],
+                    [0.08 + sway, 0.25, 0.48],
+                    [-0.08 + sway, 0.25, 0.48],
+                ],
+                uv,
+                accent,
+                light,
+            );
+        }
+        if selection(Category::FootstepsJumpLanding) > 0 {
+            player_cosmetic_ring(
+                out,
+                transform,
+                [0.0, 0.035, 0.0],
+                0.21,
+                0.28,
+                if cosmetics.reduced_effects { 6 } else { 10 },
+                0.0,
+                uv,
+                accent,
+                light,
+            );
+        }
+        if selection(Category::Auras) > 0 {
+            let pulse = if cosmetics.animated && !cosmetics.reduced_effects {
+                phase.sin() * 0.025
+            } else {
+                0.0
+            };
+            player_cosmetic_ring(
+                out,
+                transform,
+                [0.0, 0.19, 0.0],
+                0.34,
+                0.40 + pulse,
+                if cosmetics.reduced_effects { 6 } else { 14 },
+                phase * 0.2,
+                uv,
+                primary,
+                light,
+            );
+        }
+        if selection(Category::EmoteProps) > 0 {
+            let center = if selection(Category::EmoteProps) == 1 {
+                [-0.27, 1.72, 0.02]
+            } else {
+                [0.26, 1.52, 0.04]
+            };
+            player_cosmetic_cube(
+                out,
+                transform,
+                center,
+                [0.055, 0.055, 0.055],
+                uv,
+                accent,
+                light,
+            );
+        }
+        // The expression choice is a preview flair, not a persistent emote or network animation.
+        if preview && selection(Category::Emotes) > 0 {
+            player_cosmetic_cube(
+                out,
+                transform,
+                [0.0, 2.08, -0.02],
+                [0.045, 0.045, 0.045],
+                uv,
+                accent,
+                light,
+            );
+        }
+        if selection(Category::PosesAndProfileFlair) > 0 {
+            player_cosmetic_ring(
+                out,
+                transform,
+                [0.0, 2.02, 0.0],
+                0.055,
+                0.075,
+                if cosmetics.reduced_effects { 6 } else { 8 },
+                phase,
+                uv,
+                accent,
+                light,
+            );
+        }
+    }
+
     /// `extractEntityInInventoryFollowsMouse`: the player in the box
     /// `[x0, x1) x [y0, y1)`, `size` pixels per block, turned toward the
     /// cursor; drawn with a depth buffer and back-face culling.
@@ -797,6 +1214,7 @@ impl Game<'_> {
         self.shoulder_parrots_geometry(&m, camera, 1.0, 240 | 240 << 8, &mut verts);
         self.held_item_geometry(&m, camera, 1.0, 240 | 240 << 8, false, &mut verts);
         self.head_item_geometry(&m, camera, 1.0, 240 | 240 << 8, false, &mut verts);
+        self.player_cosmetics_geometry(&m, camera, 1.0, 240 | 240 << 8, &mut verts, true);
         let height = if m.extra.crouching { 1.5 } else { 1.8 };
         // PictureInPictureRenderer: the box centre, (size, size, -size);
         // then the translation and Rz(pi) * Rx(y_angle * 20 degrees).

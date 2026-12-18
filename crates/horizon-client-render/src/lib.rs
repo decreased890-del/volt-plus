@@ -22,6 +22,7 @@ pub mod chunk;
 pub mod chunk_map;
 pub mod clouds;
 pub mod collisions;
+pub mod cosmetics;
 pub mod command_block;
 pub mod containers;
 pub mod crash;

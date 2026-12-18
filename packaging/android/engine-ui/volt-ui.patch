@@ -689,10 +689,135 @@ index 2a167b4d..5a7bda6b 100644
          music_layers.tick(&layers, &mut HookedSounds(self));
          self.client.music_layers = music_layers;
 diff --git a/crates/sunrise-client-gameplay/src/game/interface/options.rs b/crates/sunrise-client-gameplay/src/game/interface/options.rs
-index 719d0b2a..bd38b0b9 100644
+index 719d0b2a..d9499eef 100644
 --- a/crates/sunrise-client-gameplay/src/game/interface/options.rs
 +++ b/crates/sunrise-client-gameplay/src/game/interface/options.rs
-@@ -623,7 +623,7 @@ impl crate::game::ClientGame<'_> {
+@@ -365,19 +365,35 @@ impl crate::game::ClientGame<'_> {
+             &self.client.gui.atlas,
+         );
+         self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Background);
+-        self.client.chat_ui.options.draw_contents(
+-            &self.client.settings,
+-            batch,
+-            &self.client.gui.atlas,
+-            cursor,
+-        );
+         #[cfg(target_os = "android")]
+-        self.draw_wardrobe_preview(batch);
+-        self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Foreground);
+-        self.client
++        let satin_drawn = self
++            .client
+             .chat_ui
+             .options
+-            .draw_overlays(batch, &self.client.gui.atlas, cursor);
++            .android_satin_page()
++            && self.draw_android_satin_options(batch, cursor);
++        #[cfg(not(target_os = "android"))]
++        let satin_drawn = false;
++        if !satin_drawn {
++            self.client.chat_ui.options.draw_contents(
++                &self.client.settings,
++                batch,
++                &self.client.gui.atlas,
++                cursor,
++            );
++            #[cfg(target_os = "android")]
++            self.draw_wardrobe_preview(batch);
++        } else {
++            #[cfg(target_os = "android")]
++            self.draw_wardrobe_preview(batch);
++        }
++        self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Foreground);
++        if !satin_drawn {
++            self.client
++                .chat_ui
++                .options
++                .draw_overlays(batch, &self.client.gui.atlas, cursor);
++        }
+     }
+     /// HDR calibration's test picture to the renderer, full screen while it runs: the
+     /// window goes fullscreen for it and back after, as it was (maximized, say).
+@@ -433,6 +449,40 @@ impl crate::game::ClientGame<'_> {
+         pressed: bool,
+         right: bool,
+     ) -> Result<bool> {
++        #[cfg(target_os = "android")]
++        if self.client.chat_ui.options.android_satin_page() {
++            let cursor = self.client.cursor;
++            self.update_android_satin_space(cursor);
++            if !pressed {
++                if right {
++                    return Ok(false);
++                }
++                let mut ui = std::mem::take(&mut self.client.chat_ui.options);
++                let (events, handled) = ui.android_satin_release().unwrap_or((Vec::new(), true));
++                self.client.chat_ui.options = ui;
++                self.handle_option_events(events)?;
++                return Ok(handled);
++            }
++            let size = self.gui_size();
++            let framebuffer = self.client.renderer.0.as_ref().map_or([1280, 720], |r| {
++                [r.config.width as i32, r.config.height as i32]
++            });
++            let mut ui = std::mem::take(&mut self.client.chat_ui.options);
++            ui.shift = self.client.modifiers.shift_key();
++            let result = ui.android_satin_click(
++                &mut self.client.settings,
++                &self.client.gui.atlas,
++                size,
++                cursor,
++                framebuffer,
++                right,
++            );
++            self.client.chat_ui.options = ui;
++            if let Some((events, handled)) = result {
++                self.handle_option_events(events)?;
++                return Ok(handled);
++            }
++        }
+         if !pressed {
+             if right {
+                 return Ok(false);
+@@ -466,6 +516,19 @@ impl crate::game::ClientGame<'_> {
+         Ok(handled)
+     }
+     pub(in crate::game::client_side) fn options_drag(&mut self) -> Result<bool> {
++        #[cfg(target_os = "android")]
++        if self.client.chat_ui.options.android_satin_page() {
++            let cursor = self.client.cursor;
++            self.update_android_satin_space(cursor);
++            let mut ui = std::mem::take(&mut self.client.chat_ui.options);
++            let handled = ui.android_satin_drag(
++                &self.client.settings,
++                &self.client.gui.atlas,
++                cursor,
++            );
++            self.client.chat_ui.options = ui;
++            return Ok(handled);
++        }
+         let size = self.gui_size();
+         let framebuffer = self.client.renderer.0.as_ref().map_or([1280, 720], |r| {
+             [r.config.width as i32, r.config.height as i32]
+@@ -546,6 +609,17 @@ impl crate::game::ClientGame<'_> {
+         amount: f32,
+         finger: bool,
+     ) -> Result<bool> {
++        #[cfg(target_os = "android")]
++        if self.client.chat_ui.options.android_satin_page() {
++            let cursor = self.client.cursor;
++            self.update_android_satin_space(cursor);
++            let size = self.gui_size();
++            let mut ui = std::mem::take(&mut self.client.chat_ui.options);
++            let handled =
++                ui.android_satin_scroll_at(&self.client.settings, size, cursor, amount);
++            self.client.chat_ui.options = ui;
++            return Ok(handled);
++        }
+         let framebuffer = self.client.renderer.0.as_ref().map_or([1280, 720], |r| {
+             [r.config.width as i32, r.config.height as i32]
+         });
+@@ -623,7 +697,7 @@ impl crate::game::ClientGame<'_> {
                  Event::SliderDrag => {
                      #[cfg(target_os = "android")]
                      self.mobile_options_apply(false);
@@ -701,7 +826,7 @@ index 719d0b2a..bd38b0b9 100644
                  }
                  // Options.createSoundSliderOptionInstance: the preview plays
                  // only without a level (on the title screen's options).
-@@ -913,7 +913,7 @@ impl crate::game::ClientGame<'_> {
+@@ -913,7 +987,7 @@ impl crate::game::ClientGame<'_> {
          let vsync = self.effective_vsync();
          let s = &self.client.settings;
          if let Some(r) = self.client.renderer.0.as_mut() {
@@ -710,6 +835,718 @@ index 719d0b2a..bd38b0b9 100644
              r.improved_transparency = s.improved_transparency;
              r.set_present_mode(vsync, s.sunrise.present_mode);
              r.animated_textures = s.sunrise.animated_textures;
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/options/starling.rs b/crates/sunrise-client-gameplay/src/game/interface/options/starling.rs
+index 2d15fd9b..2555da48 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/options/starling.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/options/starling.rs
+@@ -37,7 +37,707 @@ pub(super) fn menu_frame_cap(limit: i32, has_screen: bool) -> i32 {
+     }
+ }
+
++#[cfg(target_os = "android")]
++fn satin_color(rgb: u32, alpha: u8) -> u32 {
++    sunrise_client::ui_theme::color::hex(rgb, alpha)
++}
++
++#[cfg(target_os = "android")]
++fn satin_fit(
++    ui: &sunrise_client::ui_theme::Ui<'_>,
++    face: sunrise_client::ui_theme::Face,
++    size: f32,
++    text: &str,
++    width: f32,
++) -> String {
++    if ui.measure(face, size, text) <= width {
++        return text.to_owned();
++    }
++    let mut out = String::new();
++    for ch in text.chars() {
++        let mut candidate = out.clone();
++        candidate.push(ch);
++        candidate.push('…');
++        if ui.measure(face, size, &candidate) > width {
++            break;
++        }
++        out.push(ch);
++    }
++    format!("{}…", out.trim_end())
++}
++
++#[cfg(target_os = "android")]
++fn satin_text(
++    ui: &mut sunrise_client::ui_theme::Ui<'_>,
++    face: sunrise_client::ui_theme::Face,
++    size: f32,
++    x: f32,
++    y: f32,
++    color: u32,
++    text: &str,
++    width: f32,
++) {
++    let text = satin_fit(ui, face, size, text, width.max(0.0));
++    ui.text(face, size, x, y, color, &text);
++}
++
++#[cfg(target_os = "android")]
++fn satin_button(
++    ui: &mut sunrise_client::ui_theme::Ui<'_>,
++    rect: [f32; 4],
++    label: &str,
++    primary: bool,
++    enabled: bool,
++    selected: bool,
++) {
++    use sunrise_client::ui_theme::Face;
++    let hover = ui.cursor.0 >= rect[0]
++        && ui.cursor.0 < rect[0] + rect[2]
++        && ui.cursor.1 >= rect[1]
++        && ui.cursor.1 < rect[1] + rect[3];
++    let bg = if primary {
++        if enabled { 0xDDE3EB } else { 0x77818F }
++    } else if selected {
++        0x173024
++    } else if hover && enabled {
++        0x222936
++    } else {
++        0x151A22
++    };
++    let border = if primary { 0xF5F8FC } else if selected { 0x4ADE80 } else { 0x3E4756 };
++    ui.rounded(rect[0], rect[1], rect[2], rect[3], 8.0, satin_color(bg, 255));
++    ui.border(rect[0], rect[1], rect[2], rect[3], 8.0, satin_color(border, if enabled { 230 } else { 150 }));
++    let text_color = if primary { 0x0B0E12 } else if enabled { 0xE8EDF3 } else { 0xA6AFBC };
++    let size = if rect[2] < 130.0 { 10.5 } else { 11.5 };
++    let text = satin_fit(ui, Face::Semibold, size, label, rect[2] - 16.0);
++    ui.text_centered(Face::Semibold, size, rect[0] + rect[2] * 0.5, rect[1] + (rect[3] - size * 1.45) * 0.5, satin_color(text_color, 255), &text);
++}
++
++#[cfg(target_os = "android")]
++fn satin_pill(
++    ui: &mut sunrise_client::ui_theme::Ui<'_>,
++    rect: [f32; 4],
++    label: &str,
++    fg: u32,
++    bg: u32,
++    border: u32,
++) {
++    use sunrise_client::ui_theme::Face;
++    ui.rounded(rect[0], rect[1], rect[2], rect[3], rect[3] * 0.5, satin_color(bg, 255));
++    ui.border(rect[0], rect[1], rect[2], rect[3], rect[3] * 0.5, satin_color(border, 220));
++    let text = satin_fit(ui, Face::Medium, 10.0, label, rect[2] - 12.0);
++    ui.text_centered(Face::Medium, 10.0, rect[0] + rect[2] * 0.5, rect[1] + (rect[3] - 14.5) * 0.5, satin_color(fg, 255), &text);
++}
++
++#[cfg(target_os = "android")]
++fn satin_scrollbar(ui: &mut sunrise_client::ui_theme::Ui<'_>, layout: &sunrise_client::options_ui::SatinLayout) {
++    if let Some(track) = layout.scrollbar_track {
++        ui.rounded(track[0], track[1], track[2], track[3], 2.0, satin_color(0x202733, 220));
++    }
++    if let Some(thumb) = layout.scrollbar_thumb {
++        ui.rounded(thumb[0] - 1.0, thumb[1], thumb[2] + 2.0, thumb[3], 2.5, satin_color(0xAAB4C2, 235));
++    }
++}
++
++#[cfg(target_os = "android")]
++fn satin_mod_icon(bytes: &[u8]) -> Option<(u64, std::sync::Arc<[u8]>)> {
++    use std::hash::{Hash, Hasher};
++    static ICONS: std::sync::OnceLock<
++        std::sync::Mutex<std::collections::HashMap<u64, Option<std::sync::Arc<[u8]>>>>,
++    > = std::sync::OnceLock::new();
++    let mut hasher = std::collections::hash_map::DefaultHasher::new();
++    bytes.hash(&mut hasher);
++    let key = hasher.finish() ^ 0x4D4F_4449_434F_4E;
++    let cache = ICONS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
++    let mut cache = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
++    let image = cache
++        .entry(key)
++        .or_insert_with(|| sunrise_client::pack_screen::load_icon(bytes))
++        .clone()?;
++    Some((key, image))
++}
++
++#[cfg(target_os = "android")]
++fn satin_layer_name(index: usize) -> &'static str {
++    [
++        "Cape",
++        "Jacket",
++        "Left Sleeve",
++        "Right Sleeve",
++        "Left Pants",
++        "Right Pants",
++        "Hat",
++        "Main Hand",
++    ][index]
++}
++
++#[cfg(target_os = "android")]
++fn draw_android_satin_screen(
++    ui: &mut sunrise_client::ui_theme::Ui<'_>,
++    layout: &sunrise_client::options_ui::SatinLayout,
++    settings: &sunrise_client::settings::Settings,
++    skin: Option<&sunrise_client::options_ui::SatinSkinView>,
++    compile: Option<&(String, f32, u64)>,
++) {
++    use sunrise_client::ui_theme::Face;
++    let is_skin = skin.is_some();
++    let c = |rgb, alpha| satin_color(rgb, alpha);
++    ui.fill(0.0, 0.0, ui.w, ui.h, c(0x05070A, 122));
++    ui.rounded(layout.card[0] + 3.0, layout.card[1] + 6.0, layout.card[2], layout.card[3], 16.0, c(0x000000, 155));
++    ui.rounded(layout.card[0], layout.card[1], layout.card[2], layout.card[3], 14.0, c(0x0E1217, 252));
++    ui.border(layout.card[0], layout.card[1], layout.card[2], layout.card[3], 14.0, c(0x556070, 230));
++    ui.fill(layout.card[0] + 18.0, layout.card[1] + 1.0, layout.card[2] - 36.0, 1.0, c(0xAAB4C2, 92));
++    ui.fill(layout.card[0] + 16.0, layout.header[1] + layout.header[3] + 7.0, layout.card[2] - 32.0, 1.0, c(0x272E3A, 255));
++
++    let badge = [layout.header[0], layout.header[1] + 5.0, 36.0, 30.0];
++    ui.rounded(badge[0], badge[1], badge[2], badge[3], 8.0, c(0x171C24, 255));
++    ui.border(badge[0], badge[1], badge[2], badge[3], 8.0, c(0x596475, 235));
++    ui.text_centered(Face::Semibold, 13.0, badge[0] + badge[2] * 0.5, badge[1] + 6.0, c(0xF3F6FA, 255), "V+");
++    let title = if is_skin {
++        if layout.card[2] < 360.0 {
++            "Skin"
++        } else {
++            "Skin Customization"
++        }
++    } else {
++        "Mods"
++    };
++    let title_x = badge[0] + 48.0;
++    let title_w = layout.tabs.map_or(layout.header[2] - 52.0, |tabs| tabs[0][0] - title_x - 10.0);
++    satin_text(ui, Face::Semibold, if is_skin { if layout.card[2] < 600.0 { 16.0 } else { 22.0 } } else { 24.0 }, title_x, layout.header[1] + 2.0, c(0xF3F6FA, 255), title, title_w);
++    if let Some(view) = skin {
++        let player = view.profile_name.as_deref().unwrap_or(&view.saved_name);
++        let line = if view.profile_name.is_some() {
++            format!("Playing as {player}")
++        } else {
++            "Offline profile · name used for offline worlds".to_owned()
++        };
++        let subtitle_width = layout.tabs.map_or(layout.header[2] - 230.0, |tabs| {
++            (tabs[0][0] - title_x - 10.0).max(20.0)
++        });
++        satin_text(
++            ui,
++            Face::Regular,
++            11.0,
++            badge[0] + 48.0,
++            layout.header[1] + 29.0,
++            c(0x8C97A7, 255),
++            &line,
++            subtitle_width,
++        );
++        if let Some(tabs) = layout.tabs {
++            for (index, rect) in tabs.iter().enumerate() {
++                let selected = view.capes == (index == 1);
++                ui.rounded(rect[0], rect[1], rect[2], rect[3], 8.0, c(if selected { 0x282F39 } else { 0x11161E }, 255));
++                ui.border(rect[0], rect[1], rect[2], rect[3], 8.0, c(if selected { 0x8F9AA9 } else { 0x303846 }, 235));
++                ui.text_centered(Face::Medium, 11.5, rect[0] + rect[2] * 0.5, rect[1] + 8.0, c(if selected { 0xF3F6FA } else { 0xA4AEBC }, 255), if index == 0 { "Skins" } else { "Capes" });
++            }
++        }
++    } else {
++        let count = settings.mods.installed.len();
++        let enabled = settings.mods.installed.iter().enumerate().filter(|(i, _)| settings.mods.is_on(*i)).count();
++        let pill_w = if layout.card[2] < 600.0 { 126.0 } else { 156.0 };
++        let pill = [layout.card[0] + layout.card[2] - pill_w - 18.0, layout.header[1] + 5.0, pill_w, 26.0];
++        satin_pill(ui, pill, &format!("{count} mods · {enabled} on"), 0xD2D8E1, 0x171C24, 0x3E4756);
++        satin_text(ui, Face::Regular, 10.0, pill[0] + 2.0, pill[1] + 30.0, c(0x8C97A7, 255), "Android · Native runtime", pill_w - 4.0);
++    }
++
++    if is_skin {
++        if let Some(preview) = layout.preview {
++            ui.rounded(preview[0], preview[1], preview[2], preview[3], 12.0, c(0x090C10, 255));
++            ui.border(preview[0], preview[1], preview[2], preview[3], 12.0, c(0x2B3340, 255));
++            let glow_w = preview[2] * 0.56;
++            ui.rounded(preview[0] + (preview[2] - glow_w) * 0.5, preview[1] + 10.0, glow_w, preview[3] * 0.66, 90.0, c(0x202936, 64));
++            ui.fill(preview[0] + 12.0, preview[1] + preview[3] - 26.0, preview[2] - 24.0, 1.0, c(0x272E3A, 200));
++        }
++        if let (Some(toggle), Some(view)) = (layout.auto_rotate, skin) {
++            let active = view.auto_rotate;
++            ui.rounded(toggle[0], toggle[1], toggle[2], toggle[3], 8.0, c(0x11161E, 255));
++            ui.border(toggle[0], toggle[1], toggle[2], toggle[3], 8.0, c(0x303846, 230));
++            ui.text(Face::Medium, 11.0, toggle[0] + 11.0, toggle[1] + 8.0, c(0xC2CAD6, 255), "Auto-rotate");
++            let sw = [toggle[0] + toggle[2] - 46.0, toggle[1] + 7.0, 36.0, 16.0];
++            ui.rounded(sw[0], sw[1], sw[2], sw[3], 8.0, c(if active { 0x286B45 } else { 0x343C49 }, 255));
++            ui.rounded(if active { sw[0] + 19.0 } else { sw[0] + 3.0 }, sw[1] + 3.0, 10.0, 10.0, 6.0, c(0xEAF1F5, 255));
++            ui.text(Face::Regular, 9.0, sw[0] - 38.0, sw[1] + 1.0, c(0x8C97A7, 255), if active { "ON" } else { "OFF" });
++        }
++    }
++
++    let start = ui.batch.vertices.len();
++    if let Some(view) = skin {
++        draw_satin_skin_content(ui, layout, view);
++    } else {
++        draw_satin_mod_content(ui, layout, settings, compile);
++    }
++    let dp_x = ui.w / ui.batch.width.max(1.0);
++    let dp_y = ui.h / ui.batch.height.max(1.0);
++    ui.batch.clip_since(
++        start,
++        layout.scroll_view[0] / dp_x,
++        layout.scroll_view[1] / dp_y,
++        (layout.scroll_view[0] + layout.scroll_view[2]) / dp_x,
++        (layout.scroll_view[1] + layout.scroll_view[3]) / dp_y,
++    );
++    satin_scrollbar(ui, layout);
++    ui.fill(layout.card[0] + 16.0, layout.footer[1] - 7.0, layout.card[2] - 32.0, 1.0, c(0x272E3A, 255));
++
++    if let Some(view) = skin {
++        if let Some(rect) = layout.footer_skin_folder {
++            satin_button(ui, rect, if rect[2] < 95.0 { "Skins" } else { "Open Skin Folder" }, false, true, false);
++        }
++        if let Some(rect) = layout.footer_wardrobe_folder {
++            satin_button(ui, rect, if rect[2] < 105.0 { "Wardrobe" } else { "Open Wardrobe Folder" }, false, true, false);
++        }
++        if let Some(rect) = layout.footer_retry {
++            satin_button(ui, rect, "Retry sync", false, !view.sync_saving, false);
++        }
++        let label = if view.sync_saving { "Saving…" } else if view.sync_pending && !view.sync_failed { "Sync & Done" } else if view.sync_failed && view.sync_pending && layout.footer_retry.is_none() { "Retry sync" } else { "Done" };
++        satin_button(ui, layout.footer_done, label, true, !view.sync_saving, false);
++    } else {
++        if let Some(rect) = layout.footer_skin_folder {
++            satin_button(
++                ui,
++                rect,
++                if rect[2] < 95.0 { "Mods" } else { "Open Folder" },
++                false,
++                true,
++                false,
++            );
++        }
++        if let Some(rect) = layout.footer_browse {
++            satin_button(ui, rect, "Browse", false, true, false);
++        }
++        satin_button(ui, layout.footer_done, "Done", true, true, false);
++    }
++    ui.fill(layout.footer[0], layout.footer[1] + layout.footer[3] + 2.0, layout.footer[2], 1.0, c(0x10151C, 255));
++}
++
++#[cfg(target_os = "android")]
++fn draw_satin_mod_content(
++    ui: &mut sunrise_client::ui_theme::Ui<'_>,
++    layout: &sunrise_client::options_ui::SatinLayout,
++    settings: &sunrise_client::settings::Settings,
++    compile: Option<&(String, f32, u64)>,
++) {
++    use sunrise_client::ui_theme::Face;
++    let c = |rgb, alpha| satin_color(rgb, alpha);
++    if let Some(banner) = layout.native_banner {
++        ui.rounded(banner[0], banner[1], banner[2], banner[3], 10.0, c(0x090C10, 255));
++        ui.border(banner[0], banner[1], banner[2], banner[3], 10.0, c(0x2B3340, 255));
++        ui.text(Face::Semibold, 10.0, banner[0] + 12.0, banner[1] + 9.0, c(0xAAB4C2, 255), "NATIVE GAME");
++        if let Some((status, fraction, elapsed)) = compile {
++            let timer = format!("{:02}:{:02}", elapsed / 60, elapsed % 60);
++            satin_text(ui, Face::Semibold, 11.5, banner[0] + banner[2] - 176.0, banner[1] + 7.0, c(0xF3F6FA, 255), &format!("Compiling · {timer}"), 162.0);
++            let track = [banner[0] + 12.0, banner[1] + 30.0, banner[2] - 24.0, 7.0];
++            ui.rounded(track[0], track[1], track[2], track[3], 4.0, c(0x181E27, 255));
++            ui.border(track[0], track[1], track[2], track[3], 4.0, c(0x687385, 190));
++            let width = (track[2] - 2.0).max(0.0) * fraction.clamp(0.0, 1.0);
++            if width > 0.0 {
++                ui.rounded(track[0] + 1.0, track[1] + 1.0, width, track[3] - 2.0, 3.0, c(0xBCC4D0, 255));
++            }
++            let pct = format!("{}%", (fraction * 100.0).round() as u32);
++            satin_text(ui, Face::Regular, 9.0, banner[0] + banner[2] - 44.0, banner[1] + 40.0, c(0x8C97A7, 255), &pct, 32.0);
++            satin_text(ui, Face::Regular, 10.0, banner[0] + 12.0, banner[1] + 39.0, c(0xC2CAD6, 255), status, banner[2] - 68.0);
++        } else {
++            ui.text(Face::Regular, 10.0, banner[0] + banner[2] - 150.0, banner[1] + 9.0, c(0x8C97A7, 255), "Build controls");
++        }
++        for (rect, warning, text) in &layout.native_lines {
++            satin_text(ui, Face::Regular, 10.5, rect[0], rect[1], c(if *warning { 0xE46368 } else { 0xAEB8C5 }, 255), text, rect[2]);
++        }
++        if let Some(game) = &settings.mods.native_game {
++            for (index, rect) in layout.native_buttons.iter().enumerate() {
++                let Some((label, act)) = game.buttons.get(index) else { continue };
++                let primary = matches!(act, sunrise_client::mod_list::NativeGameAct::Compile | sunrise_client::mod_list::NativeGameAct::CompileOnGithub);
++                satin_button(ui, *rect, label, primary, true, false);
++            }
++        }
++    }
++    if let Some(empty) = layout.mods_empty {
++        ui.rounded(empty[0], empty[1], empty[2], empty[3], 10.0, c(0x11161E, 255));
++        ui.border(empty[0], empty[1], empty[2], empty[3], 10.0, c(0x303846, 235));
++        ui.text(Face::Semibold, 14.0, empty[0] + 14.0, empty[1] + 12.0, c(0xE8EDF3, 255), "No mods installed");
++        ui.text(Face::Regular, 10.5, empty[0] + 14.0, empty[1] + 37.0, c(0x8C97A7, 255), "Drop native mod files into the mods folder, then refresh.");
++    }
++    for (index, row) in layout.mod_rows.iter().enumerate() {
++        let Some(installed) = settings.mods.installed.get(index) else { continue };
++        let on = settings.mods.is_on(index);
++        let locked = installed.dev || installed.id.is_empty();
++        ui.rounded(row.row[0], row.row[1], row.row[2], row.row[3] - 6.0, 9.0, c(if index % 2 == 0 { 0x11161E } else { 0x0F141B }, 255));
++        ui.border(row.row[0], row.row[1], row.row[2], row.row[3] - 6.0, 9.0, c(0x2B3340, 230));
++        let tile = [row.row[0] + 10.0, row.row[1] + 9.0, 42.0, 42.0];
++        ui.rounded(tile[0], tile[1], tile[2], tile[3], 9.0, c(0x1C232D, 255));
++        ui.border(tile[0], tile[1], tile[2], tile[3], 9.0, c(0x475263, 235));
++        let icon = settings
++            .mods
++            .info
++            .get(&installed.id)
++            .and_then(|info| info.icon.as_deref())
++            .and_then(satin_mod_icon);
++        let drew_icon = icon.is_some_and(|(key, image)| {
++            ui.image_tinted(
++                tile[0] + 3.0,
++                tile[1] + 3.0,
++                tile[2] - 6.0,
++                tile[3] - 6.0,
++                key,
++                sunrise_client::hud::PACK_ICON_SIZE,
++                sunrise_client::hud::PACK_ICON_SIZE,
++                image.as_ref(),
++                0xFFFF_FFFF,
++            )
++        });
++        if !drew_icon {
++            let initial = installed
++                .title
++                .chars()
++                .next()
++                .map(|ch| ch.to_uppercase().collect::<String>())
++                .unwrap_or_else(|| "M".to_owned());
++            ui.text_centered(Face::Semibold, 17.0, tile[0] + 21.0, tile[1] + 10.0, c(0xDDE3EB, 255), &initial);
++        }
++        satin_text(ui, Face::Semibold, 13.0, row.title[0], row.title[1], c(0xD8DEE7, 255), &installed.title, row.title[2]);
++        let sub = if installed.id.is_empty() { "Built-in module" } else { &installed.id };
++        satin_text(ui, Face::Regular, 9.5, row.subtitle[0], row.subtitle[1], c(0x98A3B2, 255), sub, row.subtitle[2]);
++        let in_next = settings.mods.native_game.as_ref().is_some_and(|game| game.next.iter().any(|id| id == &installed.id));
++        let (status, status_fg, status_bg, status_edge) = if installed.dev {
++            ("Dev", 0xD9C2FF, 0x241D32, 0x5C4A79)
++        } else if installed.problem.as_deref() == Some(sunrise_client::mod_list::NOT_BUILT) {
++            if installed.native.is_none() {
++                ("Not built", 0xAEB8C5, 0x1A2029, 0x3E4756)
++            } else if on && !in_next {
++                ("⚠ Not compiled", 0xF0A4A6, 0x301A1D, 0x7C3B42)
++            } else {
++                ("Next start", 0xF1C56D, 0x2B2417, 0x69502A)
++            }
++        } else if installed.problem.is_some() {
++            ("Stopped", 0xF0A4A6, 0x301A1D, 0x7C3B42)
++        } else if installed.native.is_some() {
++            ("Ready", 0x8BE0A8, 0x10241A, 0x25623F)
++        } else {
++            ("Ready", 0xC2CAD6, 0x1A2029, 0x3E4756)
++        };
++        satin_pill(ui, row.status, status, status_fg, status_bg, status_edge);
++        if let Some(settings_rect) = row.settings {
++            satin_button(ui, settings_rect, "Settings", false, true, false);
++        }
++        let toggle_label = if locked {
++            "LOCKED"
++        } else if on {
++            "ON"
++        } else {
++            "OFF"
++        };
++        satin_button(ui, row.toggle, toggle_label, false, !locked, on && !locked);
++    }
++}
++
++#[cfg(target_os = "android")]
++fn draw_satin_head(
++    ui: &mut sunrise_client::ui_theme::Ui<'_>,
++    file: &str,
++    rect: [f32; 4],
++    thumbnail: Option<&[u32; 64]>,
++) {
++    let mut drew = false;
++    if let Some(pixels) = thumbnail {
++        use std::hash::{Hash, Hasher};
++        let mut rgba = Vec::with_capacity(8 * 8 * 4);
++        for pixel in pixels {
++            rgba.extend_from_slice(&[
++                (*pixel & 0xff) as u8,
++                ((*pixel >> 8) & 0xff) as u8,
++                ((*pixel >> 16) & 0xff) as u8,
++                ((*pixel >> 24) & 0xff) as u8,
++            ]);
++        }
++        let mut hasher = std::collections::hash_map::DefaultHasher::new();
++        file.hash(&mut hasher);
++        let key = hasher.finish() ^ 0x534B_494E_4845_4144;
++        drew = ui.image_tinted(rect[0], rect[1], rect[2], rect[3], key, 8, 8, &rgba, 0xFFFF_FFFF);
++    }
++    if !drew {
++        use sunrise_client::ui_theme::Face;
++        ui.rounded(rect[0], rect[1], rect[2], rect[3], 5.0, satin_color(0x242C37, 255));
++        ui.text_centered(Face::Semibold, 9.0, rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.38, satin_color(0xC2CAD6, 255), "SKIN");
++    }
++}
++
++#[cfg(target_os = "android")]
++fn draw_satin_layers(
++    ui: &mut sunrise_client::ui_theme::Ui<'_>,
++    layout: &sunrise_client::options_ui::SatinLayout,
++    view: &sunrise_client::options_ui::SatinSkinView,
++) {
++    use sunrise_client::ui_theme::Face;
++    let c = |rgb, alpha| satin_color(rgb, alpha);
++    if let Some(rect) = layout.body_heading {
++        ui.text(Face::Semibold, 9.5, rect[0], rect[1] + 1.0, c(0x8C97A7, 255), "BODY LAYERS");
++        ui.fill(rect[0] + 92.0, rect[1] + 8.0, (rect[2] - 92.0).max(0.0), 1.0, c(0x272E3A, 255));
++    }
++    for (index, rect) in layout.body_layers.iter().enumerate() {
++        let active = view.layers.get(index).copied().unwrap_or(false);
++        let bg = if active { 0x112219 } else { 0x11161E };
++        let edge = if active { 0x25623F } else { 0x303846 };
++        ui.rounded(rect[0], rect[1], rect[2], rect[3], 7.0, c(bg, 255));
++        ui.border(rect[0], rect[1], rect[2], rect[3], 7.0, c(edge, 230));
++        let check = [rect[0] + 9.0, rect[1] + 9.0, 15.0, 15.0];
++        ui.rounded(check[0], check[1], check[2], check[3], 4.0, c(if active { 0x4ADE80 } else { 0x252C36 }, 255));
++        ui.border(check[0], check[1], check[2], check[3], 4.0, c(if active { 0x4ADE80 } else { 0x4A5565 }, 255));
++        if active {
++            ui.text_centered(Face::Semibold, 10.0, check[0] + 7.5, check[1] + 1.0, c(0x0B1710, 255), "✓");
++        }
++        let label = if index == 7 {
++            if active { "Main Hand · Left" } else { "Main Hand · Right" }
++        } else {
++            satin_layer_name(index)
++        };
++        satin_text(ui, Face::Medium, 10.0, rect[0] + 31.0, rect[1] + 10.0, c(if active { 0xD8E9DD } else { 0xAEB8C5 }, 255), label, rect[2] - 38.0);
++    }
++}
++
++#[cfg(target_os = "android")]
++fn draw_satin_skin_content(
++    ui: &mut sunrise_client::ui_theme::Ui<'_>,
++    layout: &sunrise_client::options_ui::SatinLayout,
++    view: &sunrise_client::options_ui::SatinSkinView,
++) {
++    use sunrise_client::own_skin::{CapeChoice, Cloud, Upload};
++    use sunrise_client::ui_theme::Face;
++    let c = |rgb, alpha| satin_color(rgb, alpha);
++    let note = |ui: &mut sunrise_client::ui_theme::Ui<'_>, rect: [f32; 4], text: &str, warning: bool| {
++        ui.rounded(rect[0], rect[1], rect[2], rect[3], 7.0, c(if warning { 0x261619 } else { 0x11161E }, 255));
++        if warning {
++            ui.border(rect[0], rect[1], rect[2], rect[3], 7.0, c(0x7C3B42, 225));
++        }
++        satin_text(ui, Face::Regular, 10.0, rect[0] + 9.0, rect[1] + 7.0, c(if warning { 0xF0A4A6 } else { 0xAAB4C2 }, 255), text, rect[2] - 18.0);
++    };
++    if let Some(rect) = layout.skin_name {
++        ui.rounded(rect[0], rect[1], rect[2], rect[3], 8.0, c(0x090C10, 255));
++        ui.border(rect[0], rect[1], rect[2], rect[3], 8.0, c(if view.warning.is_some() { 0x9B454C } else { 0x4A5565 }, 255));
++        ui.text(Face::Medium, 8.5, rect[0] + 10.0, rect[1] + 4.0, c(0x8792A2, 255), "OFFLINE NAME");
++    }
++    if let Some(rect) = layout.skin_name_note {
++        note(ui, rect, "Used for offline worlds · 3–16 letters, digits or _", false);
++    }
++    if let (Some(rect), Some(warning)) = (layout.skin_warning, view.warning.as_deref()) {
++        note(ui, rect, warning, true);
++    }
++
++    if view.capes {
++        let selected_account = matches!(&view.cape_choice, CapeChoice::Account);
++        let selected_hidden = matches!(&view.cape_choice, CapeChoice::Hidden);
++        if let Some(rect) = layout.cape_base.first() {
++            satin_button(ui, *rect, "Account Cape", false, true, selected_account);
++        }
++        if let Some(rect) = layout.cape_base.get(1) {
++            satin_button(ui, *rect, "Hide", false, true, selected_hidden);
++        }
++        if let Some(rect) = layout.cape_import {
++            satin_button(ui, rect, "Import Cape…", false, true, false);
++        }
++        for (i, rect) in layout.cape_local_cards.iter().enumerate() {
++            let Some((id, title)) = view.local_capes.get(i) else { continue };
++            let active = matches!(&view.cape_choice, CapeChoice::Local(chosen) if chosen == id);
++            satin_button(ui, *rect, title, false, true, active);
++        }
++        if let Some(rect) = layout.cape_local_note {
++            note(ui, rect, if view.local_capes.is_empty() { "No local capes yet · Import a cape image to add one." } else { "Local capes are saved in your Wardrobe folder." }, false);
++        }
++        match &view.cloud {
++            Cloud::Microsoft(_) if view.account_busy => {
++                if let Some(rect) = layout.cape_cloud_notes.first() {
++                    note(ui, *rect, "Loading Microsoft account capes…", false);
++                }
++            }
++            Cloud::Microsoft(_) if view.account_capes.is_none() => {
++                if let Some(rect) = layout.cape_cloud_action {
++                    satin_button(ui, rect, "Fetch Microsoft Capes", false, true, false);
++                }
++            }
++            Cloud::Microsoft(_) => {
++                let capes = view.account_capes.as_deref().unwrap_or_default();
++                if capes.is_empty() {
++                    if let Some(rect) = layout.cape_cloud_notes.first() {
++                        note(ui, *rect, "No capes were found on this Microsoft account.", false);
++                    }
++                }
++                if let Some(rect) = layout.cape_remove {
++                    let pending_remove = view.pending_cape.as_ref().is_some_and(Option::is_none);
++                    satin_button(ui, rect, "Remove Account Cape", false, true, pending_remove);
++                }
++                for (index, rect) in layout.account_capes.iter().enumerate() {
++                    let Some(cape) = capes.get(index) else { continue };
++                    let pending = view.pending_cape.as_ref().and_then(Option::as_ref) == Some(&cape.id);
++                    let label = if pending {
++                        format!("Pending sync · {}", cape.name)
++                    } else if cape.active {
++                        format!("Active · {}", cape.name)
++                    } else {
++                        format!("Activate · {}", cape.name)
++                    };
++                    satin_button(ui, *rect, &label, false, !cape.active || view.pending_cape.is_some(), pending || cape.active);
++                }
++                if view.pending_cape.is_some()
++                    && let Some(rect) = layout.cape_cloud_notes.first()
++                {
++                    note(ui, *rect, "This account cape will sync when you finish.", false);
++                }
++            }
++            Cloud::Ely => {
++                if let Some(rect) = layout.cape_cloud_action {
++                    satin_button(ui, rect, "Open Ely.by Capes", false, true, false);
++                }
++                if let Some(rect) = layout.cape_cloud_notes.first() {
++                    note(ui, *rect, "Ely.by capes are managed on the Ely.by website.", false);
++                }
++            }
++            Cloud::Local => {
++                if let Some(rect) = layout.cape_cloud_notes.first() {
++                    note(ui, *rect, "Account capes need a linked Microsoft or Ely.by profile.", false);
++                }
++            }
++        }
++        draw_satin_layers(ui, layout, view);
++        return;
++    }
++
++    if let Some(rect) = layout.skin_actions.first() {
++        let label = if matches!(&view.cloud, Cloud::Local) { "Default" } else { "Account" };
++        satin_button(ui, *rect, label, false, true, view.choice_file.is_none());
++    }
++    if let Some(rect) = layout.skin_actions.get(1) {
++        satin_button(ui, *rect, if view.slim { "Model: Slim" } else { "Model: Classic" }, false, view.choice_file.is_some(), false);
++    }
++    if let Some(rect) = layout.skin_actions.get(2) {
++        satin_button(ui, *rect, "Import Skin…", false, true, false);
++    }
++    if let Some(rect) = layout.skin_actions.get(3) {
++        satin_button(ui, *rect, if view.elyby { "Ely.by Skins · On" } else { "Ely.by Skins · Off" }, false, true, view.elyby);
++    }
++    if let Some(rect) = layout.skin_heading {
++        ui.text(Face::Semibold, 9.5, rect[0], rect[1] + 1.0, c(0x8C97A7, 255), "SAVED SKINS");
++        ui.fill(rect[0] + 88.0, rect[1] + 8.0, (rect[2] - 88.0).max(0.0), 1.0, c(0x272E3A, 255));
++    }
++    if let Some(rect) = layout.skin_empty {
++        ui.rounded(rect[0], rect[1], rect[2], rect[3], 8.0, c(0x11161E, 255));
++        ui.border(rect[0], rect[1], rect[2], rect[3], 8.0, c(0x303846, 235));
++        ui.text(Face::Medium, 11.0, rect[0] + 11.0, rect[1] + 8.0, c(0xC2CAD6, 255), "No saved skins yet");
++        ui.text(Face::Regular, 9.5, rect[0] + 11.0, rect[1] + 26.0, c(0x8C97A7, 255), "Import a PNG skin or add one to the skins folder.");
++    }
++    for (index, rect) in layout.skin_cards.iter().enumerate() {
++        let Some(card) = view.skin_cards.get(index) else { continue };
++        draw_satin_skin_card(ui, *rect, card);
++    }
++    if let Some(rect) = layout.skin_cloud_action {
++        match &view.cloud {
++            Cloud::Microsoft(upload) => {
++                let label = match upload {
++                    Upload::Sending => "Uploading Skin…",
++                    _ => "Upload Skin to Account",
++                };
++                satin_button(ui, rect, label, false, view.choice_file.is_some() && !matches!(upload, Upload::Sending), false);
++            }
++            Cloud::Ely => satin_button(ui, rect, "Open Ely.by Skins", false, true, false),
++            Cloud::Local => {}
++        }
++    }
++    if let Some(rect) = layout.skin_cloud_notes.first() {
++        let (text, warning) = match &view.cloud {
++            Cloud::Microsoft(Upload::Failed(why)) => (lang::get_or(why, why), true),
++            Cloud::Microsoft(Upload::Sent) => ("Your Microsoft profile skin was uploaded.".to_owned(), false),
++            Cloud::Microsoft(Upload::Sending) => ("Upload in progress…".to_owned(), false),
++            Cloud::Microsoft(_) if view.pending_skin_upload => ("This skin will upload when you choose Sync & Done.".to_owned(), false),
++            Cloud::Microsoft(_) if view.choice_file.is_none() => ("Choose a saved skin before uploading.".to_owned(), false),
++            Cloud::Microsoft(_) => ("Upload this skin to the Microsoft profile used by your account.".to_owned(), false),
++            Cloud::Ely => ("Ely.by skins are managed on the Ely.by website.".to_owned(), false),
++            Cloud::Local => ("Local skins are used in this game only · PNG files in the skins folder.".to_owned(), false),
++        };
++        note(ui, *rect, &text, warning);
++    }
++    draw_satin_layers(ui, layout, view);
++}
++
++#[cfg(target_os = "android")]
++fn draw_satin_skin_card(
++    ui: &mut sunrise_client::ui_theme::Ui<'_>,
++    rect: [f32; 4],
++    card: &sunrise_client::options_ui::SatinSkinCard,
++) {
++    use sunrise_client::ui_theme::Face;
++    let c = |rgb, alpha| satin_color(rgb, alpha);
++    ui.rounded(rect[0], rect[1], rect[2], rect[3], 9.0, c(if card.active { 0x10241A } else { 0x11161E }, 255));
++    ui.border(rect[0], rect[1], rect[2], rect[3], 9.0, c(if card.active { 0x4ADE80 } else { 0x303846 }, 240));
++    let image_size = (rect[3] - 18.0).clamp(28.0, 48.0);
++    let image = [rect[0] + 9.0, rect[1] + (rect[3] - image_size) * 0.5, image_size, image_size];
++    draw_satin_head(ui, &card.file, image, card.thumbnail.as_ref());
++    let text_x = image[0] + image[2] + 9.0;
++    let text_w = (rect[0] + rect[2] - text_x - 6.0).max(20.0);
++    satin_text(ui, Face::Medium, 10.5, text_x, rect[1] + 14.0, c(0xE5EAF1, 255), &card.title, text_w);
++    if card.active {
++        let check = [rect[0] + rect[2] - 23.0, rect[1] + 5.0, 16.0, 16.0];
++        ui.rounded(check[0], check[1], check[2], check[3], 8.0, c(0x4ADE80, 255));
++        ui.text_centered(Face::Semibold, 9.0, check[0] + 8.0, check[1] + 1.0, c(0x0A1710, 255), "✓");
++    }
++}
++
+ impl crate::game::ClientGame<'_> {
++    #[cfg(target_os = "android")]
++    pub(super) fn draw_android_satin_options(
++        &mut self,
++        batch: &mut HudBatch,
++        cursor: (f32, f32),
++    ) -> bool {
++        use sunrise_client::ui_theme::Ui;
++        if !self.client.chat_ui.options.android_satin_page() {
++            return false;
++        }
++        let compile = self.native_compile_progress();
++        let gui_size = (batch.width, batch.height);
++        let mut ui = Ui::new(&self.client.gui.atlas, batch, cursor);
++        let dp_size = (ui.w, ui.h);
++        let layout = {
++            let settings = &self.client.settings;
++            let options = &mut self.client.chat_ui.options;
++            options.set_android_satin_space(gui_size, dp_size);
++            options.android_satin_layout(settings, dp_size)
++        };
++        let Some(layout) = layout else {
++            ui.finish();
++            return false;
++        };
++        let settings = &self.client.settings;
++        let skin = (self.client.chat_ui.options.page() == Page::Skin)
++            .then(|| self.client.chat_ui.options.android_satin_skin_view(settings));
++        draw_android_satin_screen(&mut ui, &layout, settings, skin.as_ref(), compile.as_ref());
++        ui.finish();
++        if let Some(rect) = layout.skin_name {
++            self.client.chat_ui.options.draw_android_satin_name(
++                batch,
++                &self.client.gui.atlas,
++                rect,
++                layout.scroll_view,
++            );
++        }
++        true
++    }
++
++    #[cfg(target_os = "android")]
++    pub(super) fn update_android_satin_space(&mut self, cursor: (f32, f32)) {
++        use sunrise_client::ui_theme::Ui;
++        let framebuffer = self.client.renderer.0.as_ref().map_or([1280, 720], |r| {
++            [r.config.width, r.config.height]
++        });
++        let mut batch = self.interface_batch(framebuffer);
++        let gui_size = (batch.width, batch.height);
++        let dp_size = {
++            let ui = Ui::new(&self.client.gui.atlas, &mut batch, cursor);
++            (ui.w, ui.h)
++        };
++        self.client
++            .chat_ui
++            .options
++            .set_android_satin_space(gui_size, dp_size);
++    }
++
+     /// One of the game's folders (packs, shader packs, mods) in the file manager. On a phone the
+     /// Files app shows it through Starling's own provider, wherever the game keeps it. A folder it
+     /// can't show from the app's private files gets the offer of the Starling folder instead.
 diff --git a/crates/sunrise-client-gameplay/src/game/interface/perspective.rs b/crates/sunrise-client-gameplay/src/game/interface/perspective.rs
 index 838b479d..df156f48 100644
 --- a/crates/sunrise-client-gameplay/src/game/interface/perspective.rs
@@ -3183,7 +4020,7 @@ index 4b396a08..16aead17 100644
 +        let agent = ICON_AGENT.get_or_init(|| {
 +            ureq::AgentBuilder::new()
 +                .resolver(PreferIpv4Resolver)
-+                .user_agent("volt-plus/1.2.3")
++                .user_agent("volt-plus/1.2.4")
 +                .timeout_connect(Duration::from_secs(4))
 +                .timeout_read(Duration::from_secs(6))
 +                .build()
@@ -3973,7 +4810,7 @@ index 4b396a08..16aead17 100644
          if let Some(project) = &card.removing {
              draw_confirm(&mut ui, &project.title, &mut drawn);
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs b/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
-index 66538118..9a4e0b22 100644
+index 66538118..c873ec18 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/native_builds.rs
 @@ -69,10 +69,203 @@ const ID: &str = "starling-native-builds";
@@ -4843,7 +5680,7 @@ index 66538118..9a4e0b22 100644
      pub(super) fn draw_native_builds(&self, batch: &mut HudBatch) {
          let Some(stage) = self.client.native_builds.stage.clone() else {
              return;
-@@ -2275,354 +2662,760 @@ impl crate::game::ClientGame<'_> {
+@@ -2275,354 +2662,770 @@ impl crate::game::ClientGame<'_> {
              )
          };
          let current = chosen();
@@ -5307,9 +6144,7 @@ index 66538118..9a4e0b22 100644
 +                content_h += 10.0;
 +            }
 +            content_h += danger_h;
-         }
--        if !danger_lines.is_empty() {
--            ty += 8.0;
++        }
 +        if safety_h > 0.0 {
 +            if !body_lines.is_empty() || danger_h > 0.0 || show_bar {
 +                content_h += 10.0;
@@ -5321,12 +6156,14 @@ index 66538118..9a4e0b22 100644
 +        if !list_rows.is_empty() {
 +            btn_h_total += list_rows.len() as f32 * (row_h + 6.0) + 4.0;
          }
+-        if !danger_lines.is_empty() {
+-            ty += 8.0;
++        if primary.is_some() {
++            btn_h_total += pri_h + gap;
+         }
 -        for line in &lines {
 -            ui.text(Face::Regular, 13.0, x + pad, ty, color::MUTED, line);
 -            ty += 19.0;
-+        if primary.is_some() {
-+            btn_h_total += pri_h + gap;
-+        }
 +        if !secondary.is_empty() {
 +            btn_h_total += sec_h + gap;
 +        }
@@ -5585,61 +6422,78 @@ index 66538118..9a4e0b22 100644
      }
  
 -    /// The water over the screen while the build goes on: what it says, and a way out of it.
-+    /// Live compiling progress modal (replaces the fishing/mining waiting minigames).
-     fn draw_compiling(&self, batch: &mut HudBatch) {
+-    fn draw_compiling(&self, batch: &mut HudBatch) {
 -        let status = {
-+        let (status, phase, frac, elapsed_secs) = {
-             let s = self
-                 .client
-                 .native_builds
-                 .shared
-                 .lock()
-                 .unwrap_or_else(PoisonError::into_inner);
+-            let s = self
+-                .client
+-                .native_builds
+-                .shared
+-                .lock()
+-                .unwrap_or_else(PoisonError::into_inner);
 -            match s.building_since {
 -                Some(since) => {
 -                    let seconds = since.elapsed().as_secs();
 -                    format!("Compiling: {}:{:02}", seconds / 60, seconds % 60)
-+            let elapsed = s.started_at.map_or(0, |t| t.elapsed().as_secs());
-+            let phase_secs = s.phase_since.map_or(0.0, |t| t.elapsed().as_secs_f32());
-+            let computed = match s.phase {
-+                0 => s
-+                    .progress
-+                    .max(0.04 + 0.14 * (1.0 - (-phase_secs / 6.0).exp()))
-+                    .min(0.18),
-+                1 => s
-+                    .progress
-+                    .max(0.20 + 0.14 * (1.0 - (-phase_secs / 35.0).exp()))
-+                    .min(0.34),
-+                2 => {
-+                    let jobs_n = s.jobs_total.max(1) as f32;
-+                    let slice = 0.40 / jobs_n;
-+                    let job_base = 0.36 + (s.jobs_done as f32).min(jobs_n) * slice;
-+                    let tau = if s.via_github { 165.0 } else { 95.0 };
-+                    let smooth = job_base + slice * 0.92 * (1.0 - (-phase_secs / tau).exp());
-+                    s.progress.max(smooth).min(0.76)
-                 }
+-                }
 -                None => s.status.clone(),
--            }
-+                _ => {
-+                    let file_f = if s.total > 0 {
-+                        (s.done as f32 / s.total as f32).clamp(0.0, 1.0)
-+                    } else {
-+                        0.0
-+                    };
-+                    let overall = if s.dl_count > 0 {
-+                        (s.dl_index as f32 + file_f) / s.dl_count as f32
-+                    } else {
-+                        file_f
-+                    };
-+                    s.progress.max(0.78 + overall.clamp(0.0, 1.0) * 0.19).min(1.0)
-+                }
-+            };
-+            let label = if s.status.is_empty() {
-+                "Preparing native mod build...".to_owned()
-+            } else {
-+                s.status.clone()
-+            };
-+            (label, s.phase.min(3), computed.clamp(0.0, 1.0), elapsed)
++    /// Live compiling progress modal (replaces the fishing/mining waiting minigames).
++    /// Live native-build progress for the compact in-game Mods panel. It reads the exact shared
++    /// milestones and elapsed timer used by the full compile screen.
++    fn native_compile_progress_state(&self) -> Option<(String, u8, f32, u64)> {
++        let s = self
++            .client
++            .native_builds
++            .shared
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner);
++        if !s.compiling {
++            return None;
++        }
++        let elapsed = s.started_at.map_or(0, |started| started.elapsed().as_secs());
++        let phase_secs = s.phase_since.map_or(0.0, |started| started.elapsed().as_secs_f32());
++        let computed = match s.phase {
++            0 => s.progress.max(0.04 + 0.14 * (1.0 - (-phase_secs / 6.0).exp())).min(0.18),
++            1 => s.progress.max(0.20 + 0.14 * (1.0 - (-phase_secs / 35.0).exp())).min(0.34),
++            2 => {
++                let jobs_n = s.jobs_total.max(1) as f32;
++                let slice = 0.40 / jobs_n;
++                let job_base = 0.36 + (s.jobs_done as f32).min(jobs_n) * slice;
++                let tau = if s.via_github { 165.0 } else { 95.0 };
++                s.progress
++                    .max(job_base + slice * 0.92 * (1.0 - (-phase_secs / tau).exp()))
++                    .min(0.76)
+             }
++            _ => {
++                let file_f = if s.total > 0 {
++                    (s.done as f32 / s.total as f32).clamp(0.0, 1.0)
++                } else {
++                    0.0
++                };
++                let overall = if s.dl_count > 0 {
++                    (s.dl_index as f32 + file_f) / s.dl_count as f32
++                } else {
++                    file_f
++                };
++                s.progress.max(0.78 + overall.clamp(0.0, 1.0) * 0.19).min(1.0)
++            }
++        }
++        .clamp(0.0, 1.0);
++        let label = if s.status.is_empty() {
++            "Preparing native mod build...".to_owned()
++        } else {
++            s.status.clone()
++        };
++        Some((label, s.phase.min(3), computed, elapsed))
++    }
++
++    pub(in crate::game) fn native_compile_progress(&self) -> Option<(String, f32, u64)> {
++        self.native_compile_progress_state()
++            .map(|(label, _phase, progress, elapsed)| (label, progress, elapsed))
++    }
++
++    fn draw_compiling(&self, batch: &mut HudBatch) {
++        let Some((status, phase, frac, elapsed_secs)) = self.native_compile_progress_state() else {
++            return;
          };
 -        let now = Instant::now();
 -        let card = &self.client.native_builds;
@@ -5766,7 +6620,7 @@ index 66538118..9a4e0b22 100644
 +            py + 12.0,
 +            vm::TEXT_PRI,
 +            &pct_text,
-         );
++        );
 +
 +        draw_satin_bar(&mut ui, px + 18.0, py + 44.0, pw - 36.0, 14.0, frac);
 +        draw_step_row(&mut ui, px + 18.0, py + 72.0, pw - 36.0, phase);
@@ -5798,7 +6652,7 @@ index 66538118..9a4e0b22 100644
 +            vm::TEXT_PRI,
 +            12.2,
 +            "Hide",
-+        );
+         );
 +
          ui.finish();
 -        *self.client.native_builds.buttons.borrow_mut() =
@@ -5859,7 +6713,7 @@ index 66538118..9a4e0b22 100644
          self.native_builds_press(at);
          true
      }
-@@ -2682,17 +3475,35 @@ impl crate::game::ClientGame<'_> {
+@@ -2682,17 +3485,35 @@ impl crate::game::ClientGame<'_> {
              }
              Act::StopUsing => {
                  let _ = std::fs::remove_file(dir().join("current"));
@@ -5896,7 +6750,7 @@ index 66538118..9a4e0b22 100644
                  let card = &mut self.client.native_builds;
                  card.on_github = github;
                  card.stage = Some(Stage::Compiling);
-@@ -2702,9 +3513,23 @@ impl crate::game::ClientGame<'_> {
+@@ -2702,9 +3523,23 @@ impl crate::game::ClientGame<'_> {
                      if s.compiling {
                          return;
                      }
@@ -5921,7 +6775,7 @@ index 66538118..9a4e0b22 100644
                  }
                  let _ = std::thread::Builder::new()
                      .name("native mod compile".into())
-@@ -2751,3 +3576,362 @@ fn for_build(bundle: &sunrise_mod_package::index::native::Bundle) -> Result<Vec<
+@@ -2751,3 +3586,362 @@ fn for_build(bundle: &sunrise_mod_package::index::native::Bundle) -> Result<Vec<
      }
      Ok(zip.finish().map_err(|e| e.to_string())?.into_inner())
  }
@@ -6298,7 +7152,7 @@ index 0a725276..9bd39bb3 100644
              .0
              .as_ref()
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/own_skin/wardrobe.rs b/crates/sunrise-client-gameplay/src/game/starling/own_skin/wardrobe.rs
-index fe41a66b..bbe54bb4 100644
+index fe41a66b..51e1ab21 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/own_skin/wardrobe.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/own_skin/wardrobe.rs
 @@ -31,6 +31,9 @@ pub(super) struct Wardrobe {
@@ -6311,7 +7165,17 @@ index fe41a66b..bbe54bb4 100644
      uploaded: bool,
      account_worker: Option<(Option<String>, Receiver<Result<AccountCapes, String>>)>,
      account_image: Option<Vec<u8>>,
-@@ -407,7 +410,14 @@ impl crate::game::ClientGame<'_> {
+@@ -47,7 +50,8 @@ impl crate::game::ClientGame<'_> {
+             .client
+             .chat_ui
+             .options
+-            .wardrobe_preview_rect(batch.width, batch.height)
++            .android_satin_preview_rect_gui()
++            .or_else(|| self.client.chat_ui.options.wardrobe_preview_rect(batch.width, batch.height))
+         else {
+             return;
+         };
+@@ -407,7 +411,14 @@ impl crate::game::ClientGame<'_> {
          self.client.chat_ui.options.discard_wardrobe_changes();
          self.client.chat_ui.options.wardrobe_account_busy =
              self.client.own_skin.wardrobe.account_worker.is_some();
@@ -6327,7 +7191,7 @@ index fe41a66b..bbe54bb4 100644
          let image = Self::cape_image(&choice).ok().flatten();
          self.set_wardrobe_cape(key, choice, image);
          true
-@@ -419,14 +429,43 @@ impl crate::game::ClientGame<'_> {
+@@ -419,14 +430,43 @@ impl crate::game::ClientGame<'_> {
          choice: CapeChoice,
          image: Option<Vec<u8>>,
      ) {
@@ -6372,7 +7236,7 @@ index fe41a66b..bbe54bb4 100644
      pub(in crate::game) fn choose_own_cape(&mut self, choice: CapeChoice) {
          let key = sunrise_client::accounts::player_key();
          let result = Self::cape_image(&choice).and_then(|image| {
-@@ -467,6 +506,26 @@ impl crate::game::ClientGame<'_> {
+@@ -467,6 +507,26 @@ impl crate::game::ClientGame<'_> {
              CapeChoice::Account => account.or_else(|| self.account_cape_preview()),
              CapeChoice::Hidden => None,
              CapeChoice::Local(_) => {
@@ -6399,7 +7263,7 @@ index fe41a66b..bbe54bb4 100644
                  if !self.client.own_skin.wardrobe.uploaded || !self.show_skin(LOCAL_CAPE) {
                      let image = self.client.own_skin.wardrobe.cape_image.clone()?;
                      self.store_skin(LOCAL_CAPE.into(), image);
-@@ -507,12 +566,64 @@ impl crate::game::ClientGame<'_> {
+@@ -507,12 +567,64 @@ impl crate::game::ClientGame<'_> {
          let CapeChoice::Local(id) = choice else {
              return Ok(None);
          };
@@ -6542,7 +7406,7 @@ index a882536d..59ed997a 100644
              None,
          ),
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
-index 530d3d0b..4323d513 100644
+index 530d3d0b..fa8066c3 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
 @@ -140,7 +140,7 @@ pub(super) fn save_custom_buttons(buttons: Vec<sunrise_client::settings::CustomB
@@ -6574,6 +7438,31 @@ index 530d3d0b..4323d513 100644
              }
          }
          let gui_scale =
+@@ -1353,7 +1357,7 @@ impl crate::game::ClientGame<'_> {
+
+     /// Whether a finger landing at window pixel `p` is on a scrollbar's track, which it should
+     /// drag like a held mouse instead of scrolling the list.
+-    pub(super) fn on_scrollbar(&self, p: [f32; 2]) -> bool {
++    pub(super) fn on_scrollbar(&mut self, p: [f32; 2]) -> bool {
+         let batch = self.interface_batch(self.touch_size());
+         let (x, y) = self.interface_point(p, batch.scale);
+         // A custom button's canvas: a finger paints, it doesn't scroll.
+@@ -1371,6 +1375,15 @@ impl crate::game::ClientGame<'_> {
+         if self.on_title_player((x, y)) {
+             return true;
+         }
++        if self.client.screen == Screen::Options
++            && self.client.chat_ui.options.android_satin_scrollbar_at(
++                &self.client.settings,
++                (batch.width, batch.height),
++                (x, y),
++            )
++        {
++            return true;
++        }
+         if self.client.screen == Screen::Creative {
+             let (ox, oy) = Self::creative_origin(&batch);
+             return self
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/update_offer.rs b/crates/sunrise-client-gameplay/src/game/starling/update_offer.rs
 index 8eb0c509..40f8753c 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/update_offer.rs
@@ -9111,7 +10000,7 @@ index 8ffb9b16..660e73b9 100644
      let mut out = String::new();
      fn put(out: &mut String, key: &str, value: &str) {
 diff --git a/crates/sunrise-client-render/src/options_ui.rs b/crates/sunrise-client-render/src/options_ui.rs
-index 4a77ce10..3e7f943f 100644
+index 4a77ce10..156b3246 100644
 --- a/crates/sunrise-client-render/src/options_ui.rs
 +++ b/crates/sunrise-client-render/src/options_ui.rs
 @@ -411,16 +411,16 @@ impl Opt {
@@ -9156,7 +10045,31 @@ index 4a77ce10..3e7f943f 100644
              }
              Opt::TouchButtonScale => s.touch.button_scale = (0.5 + v * 1.5) as f32,
  
-@@ -4199,8 +4199,13 @@ impl OptionsUi {
+@@ -2239,6 +2239,12 @@ pub struct OptionsUi {
+     /// game's options on a phone (`offer_catalog`). The menus before the game can't show it.
+     catalog_buttons: bool,
+     skin: SkinPage,
++    /// Android's satin options use dp for their custom renderer and keep the input transform here
++    /// so touch routing, the text editor and the 3D preview share it.
++    satin_dp_per_gui: (f32, f32),
++    satin_size_dp: (f32, f32),
++    satin_preview_dp: Option<[f32; 4]>,
++    satin_name_dragging: bool,
+     /// The page layout's revision: every change to an input the layout reads
+     /// (the page, the scroll, the search text, a setting's shown value) bumps
+     /// it, so the layout is made again once and not on every draw or click.
+@@ -2341,6 +2347,10 @@ impl Default for OptionsUi {
+             skin_cloud: Default::default(),
+             catalog_buttons: false,
+             skin: SkinPage::default(),
++            satin_dp_per_gui: (1.0, 1.0),
++            satin_size_dp: (427.0, 240.0),
++            satin_preview_dp: None,
++            satin_name_dragging: false,
+             rev: 0,
+             layout_cache: None,
+             gated: false,
+@@ -4199,8 +4209,13 @@ impl OptionsUi {
          {
              let v = ui::slider_value(wd.x, wd.w, x);
              self.slider_value = Some((opt, v as f32, Instant::now()));
@@ -9172,6 +10085,17 @@ index 4a77ce10..3e7f943f 100644
              return (true, events);
          }
          (false, events)
+@@ -5030,6 +5045,10 @@ impl OptionsUi {
+         cursor: (f32, f32),
+         amount: f32,
+     ) {
++        if self.android_satin_page() {
++            self.android_satin_scroll_at(s, size, cursor, amount);
++            return;
++        }
+         if self.resource_error.is_some() {
+             return;
+         }
 diff --git a/crates/sunrise-client-render/src/options_ui/shell_pages.rs b/crates/sunrise-client-render/src/options_ui/shell_pages.rs
 index ec1f8b09..2f7d1aff 100644
 --- a/crates/sunrise-client-render/src/options_ui/shell_pages.rs
@@ -9188,7 +10112,7 @@ index ec1f8b09..2f7d1aff 100644
      /// needs here: drawing, clicks, the wheel, keys and typing all go through them, so no input
      /// path can miss one.
 diff --git a/crates/sunrise-client-render/src/options_ui/starling.rs b/crates/sunrise-client-render/src/options_ui/starling.rs
-index 9b9586a6..4af42f34 100644
+index 9b9586a6..8e1b55b8 100644
 --- a/crates/sunrise-client-render/src/options_ui/starling.rs
 +++ b/crates/sunrise-client-render/src/options_ui/starling.rs
 @@ -42,6 +42,7 @@ pub(super) fn with_diagnostics(
@@ -9199,6 +10123,1189 @@ index 9b9586a6..4af42f34 100644
          all.push(("starling.diagnostics.title", Some(Page::Diagnostics)));
      }
      all
+@@ -338,6 +339,100 @@ pub(super) struct SkinPage {
+     pub(super) actions: Vec<SkinAction>,
+ }
+
++/// The two Android-only satin-obsidian options panels. Their geometry is in dp; input stays in
++/// GUI pixels and is mapped through the same transform the gameplay renderer uses.
++pub type SatinRect = [f32; 4];
++
++#[derive(Clone, Debug)]
++pub struct SatinModRow {
++    pub row: SatinRect,
++    pub title: SatinRect,
++    pub subtitle: SatinRect,
++    pub status: SatinRect,
++    pub settings: Option<SatinRect>,
++    pub toggle: SatinRect,
++}
++
++#[derive(Clone, Debug)]
++pub struct SatinSkinCard {
++    pub file: String,
++    pub title: String,
++    pub active: bool,
++    /// The front head, decoded from the real skin PNG and drawn at 8 by 8 texels.
++    pub thumbnail: Option<[u32; 64]>,
++}
++
++#[derive(Clone, Debug)]
++pub struct SatinSkinView {
++    pub profile_name: Option<String>,
++    pub saved_name: String,
++    pub warning: Option<String>,
++    pub choice_file: Option<String>,
++    pub slim: bool,
++    pub elyby: bool,
++    pub auto_rotate: bool,
++    pub capes: bool,
++    pub wardrobe_enabled: bool,
++    pub skin_cards: Vec<SatinSkinCard>,
++    pub cape_choice: crate::own_skin::CapeChoice,
++    pub local_capes: Vec<(String, String)>,
++    pub cloud: crate::own_skin::Cloud,
++    pub account_capes: Option<Vec<AccountCape>>,
++    pub account_busy: bool,
++    pub pending_cape: Option<Option<String>>,
++    pub pending_skin_upload: bool,
++    pub sync_pending: bool,
++    pub sync_saving: bool,
++    pub sync_failed: bool,
++    pub layers: [bool; 8],
++}
++
++/// All hit targets for one Android options frame. Draw, hit-test, scroll and preview all use this
++/// one calculation; list rectangles already include the current scroll offset.
++#[derive(Clone, Debug)]
++pub struct SatinLayout {
++    pub card: SatinRect,
++    pub header: SatinRect,
++    pub body: SatinRect,
++    pub footer: SatinRect,
++    pub scroll_view: SatinRect,
++    pub content_height: f32,
++    pub scrollbar_track: Option<SatinRect>,
++    pub scrollbar_thumb: Option<SatinRect>,
++    pub native_banner: Option<SatinRect>,
++    pub native_lines: Vec<(SatinRect, bool, String)>,
++    pub native_buttons: Vec<SatinRect>,
++    pub mod_rows: Vec<SatinModRow>,
++    pub mods_empty: Option<SatinRect>,
++    pub preview: Option<SatinRect>,
++    pub auto_rotate: Option<SatinRect>,
++    pub tabs: Option<[SatinRect; 2]>,
++    pub skin_name: Option<SatinRect>,
++    pub skin_name_note: Option<SatinRect>,
++    pub skin_warning: Option<SatinRect>,
++    pub skin_actions: Vec<SatinRect>,
++    pub skin_heading: Option<SatinRect>,
++    pub skin_cards: Vec<SatinRect>,
++    pub skin_empty: Option<SatinRect>,
++    pub skin_cloud_action: Option<SatinRect>,
++    pub skin_cloud_notes: Vec<SatinRect>,
++    pub cape_base: Vec<SatinRect>,
++    pub cape_import: Option<SatinRect>,
++    pub cape_local_cards: Vec<SatinRect>,
++    pub cape_local_note: Option<SatinRect>,
++    pub cape_cloud_action: Option<SatinRect>,
++    pub cape_remove: Option<SatinRect>,
++    pub account_capes: Vec<SatinRect>,
++    pub cape_cloud_notes: Vec<SatinRect>,
++    pub body_heading: Option<SatinRect>,
++    pub body_layers: Vec<SatinRect>,
++    pub footer_skin_folder: Option<SatinRect>,
++    pub footer_wardrobe_folder: Option<SatinRect>,
++    pub footer_browse: Option<SatinRect>,
++    pub footer_retry: Option<SatinRect>,
++    pub footer_done: SatinRect,
++}
++
+ impl Default for SkinPage {
+     fn default() -> Self {
+         let mut name = ui::EditBox::new(0.0, 0.0, 270.0, 20.0);
+@@ -615,6 +710,9 @@ impl OptionsUi {
+     /// any row but a slider's. Sliders keep their sideways drag, and the pages with drags of their
+     /// own (packs, the canvas, calibration, split screen) are left as they are.
+     pub fn list_button_at(&mut self, s: &Settings, size: (f32, f32), cursor: (f32, f32)) -> bool {
++        if self.android_satin_page() {
++            return self.android_satin_button_at(s, size, cursor);
++        }
+         if self.resource_error.is_some() || self.painting() {
+             return false;
+         }
+@@ -638,6 +736,9 @@ impl OptionsUi {
+     /// Whether `cursor` is on a slider of the settings shell's pages, which a finger takes only
+     /// moving clearly sideways (touch.rs, `prefer_slider`).
+     pub fn list_slider_at(&mut self, s: &Settings, size: (f32, f32), cursor: (f32, f32)) -> bool {
++        if self.android_satin_page() {
++            return false;
++        }
+         if self.resource_error.is_some() || self.painting() {
+             return false;
+         }
+@@ -886,6 +987,11 @@ impl OptionsUi {
+     }
+
+     pub fn wardrobe_preview_at(&self, size: (f32, f32), cursor: (f32, f32)) -> bool {
++        if self.page() == Page::Skin && self.wardrobe_enabled {
++            return self
++                .android_satin_preview_rect_gui()
++                .is_some_and(|[x, y, w, h]| ui::hovered(cursor, x, y, w, h));
++        }
+         self.wardrobe_preview_rect(size.0, size.1)
+             .is_some_and(|[x0, y0, x1, y1]| ui::hovered(cursor, x0, y0, x1 - x0, y1 - y0))
+     }
+@@ -1216,3 +1322,1049 @@ impl OptionsUi {
+         self.catalog_buttons = ON_A_PHONE;
+     }
+ }
++
++fn satin_rect(x: f32, y: f32, w: f32, h: f32) -> SatinRect {
++    [x, y, w.max(0.0), h.max(0.0)]
++}
++fn satin_shift(mut rect: SatinRect, dy: f32) -> SatinRect {
++    rect[1] += dy;
++    rect
++}
++fn satin_inside(rect: SatinRect, (x, y): (f32, f32)) -> bool {
++    x >= rect[0] && x < rect[0] + rect[2] && y >= rect[1] && y < rect[1] + rect[3]
++}
++fn satin_scrollbar(view: SatinRect, content: f32, scroll: f32) -> (Option<SatinRect>, Option<SatinRect>) {
++    if content <= view[3] + 1.0 || view[3] <= 0.0 {
++        return (None, None);
++    }
++    let track = satin_rect(view[0] + view[2] - 4.0, view[1] + 2.0, 3.0, view[3] - 4.0);
++    let thumb_h = (track[3] * track[3] / content).clamp(25.0, track[3]);
++    let max_scroll = (content - view[3]).max(1.0);
++    let thumb_y = track[1] + (track[3] - thumb_h) * (scroll / max_scroll).clamp(0.0, 1.0);
++    (Some(track), Some(satin_rect(track[0], thumb_y, track[2], thumb_h)))
++}
++
++impl OptionsUi {
++    /// Keep the custom Android pages in step with Ui::new's GUI-to-dp transform.
++    pub fn set_android_satin_space(&mut self, gui: (f32, f32), dp: (f32, f32)) {
++        self.satin_size_dp = dp;
++        self.satin_dp_per_gui = (
++            (dp.0 / gui.0.max(1.0)).clamp(0.25, 8.0),
++            (dp.1 / gui.1.max(1.0)).clamp(0.25, 8.0),
++        );
++    }
++
++    pub fn android_satin_page(&self) -> bool {
++        matches!(self.page(), Page::NativeGame) || self.page() == Page::Skin && self.wardrobe_enabled
++    }
++
++    fn satin_to_dp(&self, (x, y): (f32, f32)) -> (f32, f32) {
++        (x * self.satin_dp_per_gui.0, y * self.satin_dp_per_gui.1)
++    }
++
++    fn satin_to_gui_rect(&self, rect: SatinRect) -> SatinRect {
++        [
++            rect[0] / self.satin_dp_per_gui.0,
++            rect[1] / self.satin_dp_per_gui.1,
++            rect[2] / self.satin_dp_per_gui.0,
++            rect[3] / self.satin_dp_per_gui.1,
++        ]
++    }
++
++    /// Skin Customization data for the Android panel, including the real decoded 8x8 head texels.
++    pub fn android_satin_skin_view(&self, settings: &Settings) -> SatinSkinView {
++        let skin_dir = crate::logging::player_dir().join(crate::own_skin::DIR);
++        let skin_cards = self
++            .skin
++            .files
++            .iter()
++            .map(|file| {
++                let decoded = {
++                    let mut cache = self.skin.thumbnails.borrow_mut();
++                    cache
++                        .entry(file.clone())
++                        .or_insert_with(|| crate::own_skin::thumbnail(&skin_dir, file))
++                        .clone()
++                };
++                SatinSkinCard {
++                    file: file.clone(),
++                    title: self
++                        .wardrobe_skin_titles
++                        .get(file)
++                        .cloned()
++                        .unwrap_or_else(|| crate::own_skin::shown_name(file).to_owned()),
++                    active: self.skin.choice.file.as_deref() == Some(file.as_str()),
++                    thumbnail: decoded.map(|thumb| thumb[0]),
++                }
++            })
++            .collect();
++        SatinSkinView {
++            profile_name: self.profile_name.clone(),
++            saved_name: self.skin.saved.clone(),
++            warning: self.skin.warning.clone(),
++            choice_file: self.skin.choice.file.clone(),
++            slim: self.skin.choice.slim,
++            elyby: self.skin.elyby,
++            auto_rotate: self.skin.auto_rotate_since.is_some(),
++            capes: self.skin.capes,
++            wardrobe_enabled: self.wardrobe_enabled,
++            skin_cards,
++            cape_choice: self.wardrobe_cape.clone(),
++            local_capes: self.wardrobe_capes.clone(),
++            cloud: self.skin_cloud.clone(),
++            account_capes: self.wardrobe_account_capes.clone(),
++            account_busy: self.wardrobe_account_busy,
++            pending_cape: self.pending_account_cape.clone(),
++            pending_skin_upload: self.pending_skin_upload,
++            sync_pending: self.wardrobe_sync_pending(),
++            sync_saving: self.wardrobe_saving(),
++            sync_failed: self.wardrobe_sync_failed,
++            layers: std::array::from_fn(|i| {
++                if i < MODEL_PART_KEYS.len() {
++                    settings.file.bool(MODEL_PART_KEYS[i])
++                } else {
++                    settings.main_hand_left
++                }
++            }),
++        }
++    }
++
++    /// The Android Mods and Skin panels' shared geometry. `size` and returned rectangles are dp.
++    pub fn android_satin_layout(
++        &mut self,
++        settings: &Settings,
++        size: (f32, f32),
++    ) -> Option<SatinLayout> {
++        let page = self.page();
++        if page != Page::NativeGame && !(page == Page::Skin && self.wardrobe_enabled) {
++            return None;
++        }
++        self.satin_size_dp = size;
++        let (sw, sh) = (size.0.max(320.0), size.1.max(300.0));
++        let skin = page == Page::Skin;
++        let base_w = if skin { 1060.0 } else { 880.0 };
++        let base_h = if skin { 636.0 } else { 620.0 };
++        let panel_w = base_w.min(sw - 24.0).max(280.0);
++        let panel_h = base_h.min(sh - 20.0).max(220.0);
++        let card = satin_rect((sw - panel_w) * 0.5, (sh - panel_h) * 0.5, panel_w, panel_h);
++        let header = satin_rect(card[0] + 20.0, card[1] + 14.0, card[2] - 40.0, 48.0);
++        let footer = satin_rect(card[0] + 16.0, card[1] + card[3] - 54.0, card[2] - 32.0, 40.0);
++        let body = satin_rect(
++            card[0] + 14.0,
++            header[1] + header[3] + 7.0,
++            card[2] - 28.0,
++            (footer[1] - (header[1] + header[3]) - 12.0).max(120.0),
++        );
++        let mut layout = SatinLayout {
++            card,
++            header,
++            body,
++            footer,
++            scroll_view: satin_rect(0.0, 0.0, 0.0, 0.0),
++            content_height: 0.0,
++            scrollbar_track: None,
++            scrollbar_thumb: None,
++            native_banner: None,
++            native_lines: Vec::new(),
++            native_buttons: Vec::new(),
++            mod_rows: Vec::new(),
++            mods_empty: None,
++            preview: None,
++            auto_rotate: None,
++            tabs: None,
++            skin_name: None,
++            skin_name_note: None,
++            skin_warning: None,
++            skin_actions: Vec::new(),
++            skin_heading: None,
++            skin_cards: Vec::new(),
++            skin_empty: None,
++            skin_cloud_action: None,
++            skin_cloud_notes: Vec::new(),
++            cape_base: Vec::new(),
++            cape_import: None,
++            cape_local_cards: Vec::new(),
++            cape_local_note: None,
++            cape_cloud_action: None,
++            cape_remove: None,
++            account_capes: Vec::new(),
++            cape_cloud_notes: Vec::new(),
++            body_heading: None,
++            body_layers: Vec::new(),
++            footer_skin_folder: None,
++            footer_wardrobe_folder: None,
++            footer_browse: None,
++            footer_retry: None,
++            footer_done: satin_rect(card[0] + card[2] - 112.0, footer[1] + 2.0, 94.0, 34.0),
++        };
++
++        if page == Page::NativeGame {
++            let scroll = satin_rect(body[0] + 8.0, body[1] + 3.0, body[2] - 16.0, body[3] - 6.0);
++            layout.scroll_view = scroll;
++            let content_x = scroll[0] + 1.0;
++            let content_w = (scroll[2] - 11.0).max(180.0);
++            let mut y = scroll[1] + 4.0;
++            let native = settings.mods.native_game.as_ref();
++            if let Some(native) = native {
++                let max_chars = (content_w / 7.0).floor().clamp(38.0, 132.0) as usize;
++                let lines: Vec<(String, bool)> = native
++                    .lines
++                    .iter()
++                    .flat_map(|(text, warning)| {
++                        wrap_words(text, max_chars)
++                            .into_iter()
++                            .map(|line| (line, *warning))
++                            .collect::<Vec<_>>()
++                    })
++                    .collect();
++                let button_rows = native.buttons.len().div_ceil(2);
++                let banner_h = 52.0 + lines.len() as f32 * 16.0 + button_rows as f32 * 40.0;
++                let banner = satin_rect(content_x, y, content_w, banner_h.max(74.0));
++                layout.native_banner = Some(banner);
++                let mut line_y = banner[1] + 49.0;
++                for (text, warning) in lines {
++                    layout.native_lines.push((
++                        satin_rect(banner[0] + 12.0, line_y, banner[2] - 24.0, 15.0),
++                        warning,
++                        text,
++                    ));
++                    line_y += 16.0;
++                }
++                let buttons_y = banner[1] + 48.0 + native.lines.iter().map(|(line, _)| {
++                    wrap_words(line, max_chars).len() as f32 * 16.0
++                }).sum::<f32>() + 5.0;
++                for pair in 0..button_rows {
++                    for col in 0..2 {
++                        let index = pair * 2 + col;
++                        if index >= native.buttons.len() {
++                            break;
++                        }
++                        let gap = 8.0;
++                        let bw = (content_w - 24.0 - gap) * 0.5;
++                        layout.native_buttons.push(satin_rect(
++                            banner[0] + 12.0 + col as f32 * (bw + gap),
++                            buttons_y + pair as f32 * 38.0,
++                            bw,
++                            32.0,
++                        ));
++                    }
++                }
++                y += banner[3] + 9.0;
++            }
++            if settings.mods.installed.is_empty() {
++                layout.mods_empty = Some(satin_rect(content_x + 10.0, y + 10.0, content_w - 20.0, 68.0));
++                y += 92.0;
++            } else {
++                let compact_rows = content_w < 560.0;
++                for installed in &settings.mods.installed {
++                    let row_height = if compact_rows { 78.0 } else { 62.0 };
++                    let row_step = if compact_rows { 84.0 } else { 68.0 };
++                    let row = satin_rect(content_x, y, content_w, row_height);
++                    let has_settings = installed
++                        .native
++                        .as_ref()
++                        .is_some_and(|native| !native.settings.is_empty());
++                    let (title, subtitle, status, settings_rect, toggle) = if compact_rows {
++                        let action_x = row[0] + row[2] - 70.0;
++                        let settings_rect = has_settings
++                            .then(|| satin_rect(action_x, row[1] + 9.0, 60.0, 26.0));
++                        let toggle = satin_rect(action_x, row[1] + 44.0, 60.0, 26.0);
++                        let text_w = (row[2] - 148.0).max(40.0);
++                        let status_w = (row[2] - 140.0).clamp(42.0, 132.0);
++                        (
++                            satin_rect(row[0] + 62.0, row[1] + 9.0, text_w, 19.0),
++                            satin_rect(row[0] + 62.0, row[1] + 30.0, text_w, 15.0),
++                            satin_rect(row[0] + 62.0, row[1] + 54.0, status_w, 18.0),
++                            settings_rect,
++                            toggle,
++                        )
++                    } else {
++                        let toggle = satin_rect(row[0] + row[2] - 76.0, row[1] + 15.0, 66.0, 32.0);
++                        let settings_rect = has_settings.then(|| {
++                            satin_rect(row[0] + row[2] - 154.0, row[1] + 17.0, 68.0, 28.0)
++                        });
++                        let status_w = 104.0;
++                        let status_x = settings_rect.map_or(toggle[0], |r| r[0]) - 8.0 - status_w;
++                        let status = satin_rect(status_x, row[1] + 18.0, status_w, 25.0);
++                        let title_w = (status_x - row[0] - 70.0).max(60.0);
++                        (
++                            satin_rect(row[0] + 62.0, row[1] + 10.0, title_w, 20.0),
++                            satin_rect(row[0] + 62.0, row[1] + 34.0, title_w, 16.0),
++                            status,
++                            settings_rect,
++                            toggle,
++                        )
++                    };
++                    layout.mod_rows.push(SatinModRow {
++                        row,
++                        title,
++                        subtitle,
++                        status,
++                        settings: settings_rect,
++                        toggle,
++                    });
++                    y += row_step;
++                }
++            }
++            layout.content_height = (y - scroll[1] + 6.0).max(scroll[3]);
++            self.scroll = self.scroll.clamp(0.0, (layout.content_height - scroll[3]).max(0.0));
++            let dy = -self.scroll;
++            layout.native_banner = layout.native_banner.map(|r| satin_shift(r, dy));
++            layout.native_lines = layout.native_lines.into_iter().map(|(r, warning, text)| (satin_shift(r, dy), warning, text)).collect();
++            layout.native_buttons = layout.native_buttons.into_iter().map(|r| satin_shift(r, dy)).collect();
++            layout.mod_rows = layout.mod_rows.into_iter().map(|mut row| {
++                row.row = satin_shift(row.row, dy);
++                row.title = satin_shift(row.title, dy);
++                row.subtitle = satin_shift(row.subtitle, dy);
++                row.status = satin_shift(row.status, dy);
++                row.settings = row.settings.map(|r| satin_shift(r, dy));
++                row.toggle = satin_shift(row.toggle, dy);
++                row
++            }).collect();
++            layout.mods_empty = layout.mods_empty.map(|r| satin_shift(r, dy));
++            (layout.scrollbar_track, layout.scrollbar_thumb) = satin_scrollbar(scroll, layout.content_height, self.scroll);
++            let y = footer[1] + 2.0;
++            if card[2] < 600.0 {
++                layout.footer_skin_folder = Some(satin_rect(card[0] + 16.0, y, 66.0, 34.0));
++                if self.catalog_buttons {
++                    layout.footer_browse = Some(satin_rect(card[0] + 88.0, y, 70.0, 34.0));
++                }
++            } else {
++                layout.footer_skin_folder = Some(satin_rect(card[0] + 18.0, y, 116.0, 34.0));
++                if self.catalog_buttons {
++                    layout.footer_browse = Some(satin_rect(card[0] + 142.0, y, 92.0, 34.0));
++                }
++            }
++        } else {
++            let tab_w = if card[2] < 600.0 { 64.0 } else { 80.0 };
++            let tabs_w = tab_w * 2.0 + 4.0;
++            let tabs_x = card[0] + card[2] - tabs_w - 20.0;
++            let tabs_y = card[1] + 22.0;
++            layout.tabs = Some([
++                satin_rect(tabs_x, tabs_y, tab_w, 30.0),
++                satin_rect(tabs_x + tab_w + 4.0, tabs_y, tab_w, 30.0),
++            ]);
++            let narrow = sw < 900.0 || sw / sh < 1.12 || body[2] < 700.0;
++            if narrow {
++                let preview_h = (body[3] * 0.34)
++                    .clamp(64.0, 188.0)
++                    .min((body[3] - 86.0).max(48.0));
++                layout.preview = Some(satin_rect(
++                    body[0] + 8.0,
++                    body[1] + 7.0,
++                    body[2] - 16.0,
++                    preview_h,
++                ));
++                layout.auto_rotate = Some(satin_rect(
++                    body[0] + 14.0,
++                    body[1] + preview_h + 9.0,
++                    body[2] - 28.0,
++                    30.0,
++                ));
++                layout.scroll_view = satin_rect(
++                    body[0] + 8.0,
++                    body[1] + preview_h + 46.0,
++                    body[2] - 16.0,
++                    (body[3] - preview_h - 46.0).max(40.0),
++                );
++            } else {
++                let left_w = (body[2] * 0.33).clamp(240.0, 332.0);
++                let divider_x = body[0] + left_w + 9.0;
++                layout.preview = Some(satin_rect(body[0] + 5.0, body[1] + 8.0, left_w - 18.0, body[3] - 48.0));
++                layout.auto_rotate = Some(satin_rect(body[0] + 12.0, body[1] + body[3] - 36.0, left_w - 28.0, 28.0));
++                layout.scroll_view = satin_rect(divider_x + 12.0, body[1] + 4.0, body[2] - left_w - 32.0, body[3] - 8.0);
++            }
++            let view = self.android_satin_skin_view(settings);
++            let scroll = layout.scroll_view;
++            let content_x = scroll[0] + 2.0;
++            let content_w = (scroll[2] - 12.0).max(150.0);
++            let gap = 8.0;
++            let half_w = ((content_w - gap) * 0.5).max(66.0);
++            let mut y = scroll[1] + 6.0;
++            if view.profile_name.is_none() {
++                layout.skin_name = Some(satin_rect(content_x, y, content_w, 38.0));
++                layout.skin_name_note = Some(satin_rect(content_x + 1.0, y + 40.0, content_w - 2.0, 18.0));
++                y += 64.0;
++            }
++            if view.warning.is_some() {
++                layout.skin_warning = Some(satin_rect(content_x, y, content_w, 34.0));
++                y += 40.0;
++            }
++            if view.capes {
++                layout.cape_base = vec![
++                    satin_rect(content_x, y, half_w, 38.0),
++                    satin_rect(content_x + half_w + gap, y, half_w, 38.0),
++                ];
++                y += 46.0;
++                layout.cape_import = Some(satin_rect(content_x, y, content_w, 36.0));
++                y += 44.0;
++                if view.local_capes.is_empty() {
++                    layout.cape_local_note = Some(satin_rect(content_x, y, content_w, 30.0));
++                    y += 34.0;
++                } else {
++                    let columns = if content_w < 300.0 { 1 } else { 2 };
++                    let card_w = if columns == 1 { content_w } else { half_w };
++                    for i in 0..view.local_capes.len() {
++                        let row = i / columns;
++                        let col = i % columns;
++                        layout.cape_local_cards.push(satin_rect(
++                            content_x + col as f32 * (half_w + gap),
++                            y + row as f32 * 48.0,
++                            card_w,
++                            42.0,
++                        ));
++                    }
++                    y += view.local_capes.len().div_ceil(columns) as f32 * 48.0;
++                    layout.cape_local_note = Some(satin_rect(content_x, y, content_w, 30.0));
++                    y += 34.0;
++                }
++                match &view.cloud {
++                    crate::own_skin::Cloud::Microsoft(_) => {
++                        if view.account_busy {
++                            layout.cape_cloud_notes.push(satin_rect(content_x, y, content_w, 30.0));
++                            y += 36.0;
++                        } else if let Some(capes) = &view.account_capes {
++                            let has_active = capes.iter().any(|cape| cape.active);
++                            if capes.is_empty() {
++                                layout.cape_cloud_notes.push(satin_rect(content_x, y, content_w, 30.0));
++                                y += 36.0;
++                            }
++                            if has_active || view.pending_cape.is_some() {
++                                layout.cape_remove = Some(satin_rect(content_x, y, content_w, 36.0));
++                                y += 43.0;
++                            }
++                            for _ in capes {
++                                layout.account_capes.push(satin_rect(content_x, y, content_w, 40.0));
++                                y += 46.0;
++                            }
++                            if view.pending_cape.is_some() {
++                                layout.cape_cloud_notes.push(satin_rect(content_x, y, content_w, 30.0));
++                                y += 36.0;
++                            }
++                        } else {
++                            layout.cape_cloud_action = Some(satin_rect(content_x, y, content_w, 36.0));
++                            y += 43.0;
++                        }
++                    }
++                    crate::own_skin::Cloud::Ely => {
++                        layout.cape_cloud_action = Some(satin_rect(content_x, y, content_w, 36.0));
++                        y += 43.0;
++                        layout.cape_cloud_notes.push(satin_rect(content_x, y, content_w, 30.0));
++                        y += 36.0;
++                    }
++                    crate::own_skin::Cloud::Local => {
++                        layout.cape_cloud_notes.push(satin_rect(content_x, y, content_w, 30.0));
++                        y += 36.0;
++                    }
++                }
++                layout.body_heading = Some(satin_rect(content_x, y, content_w, 18.0));
++                y += 26.0;
++                let columns = if content_w < 300.0 { 1 } else { 2 };
++                let layer_w = if columns == 1 { content_w } else { half_w };
++                for i in 0..8 {
++                    let row = i / columns;
++                    let col = i % columns;
++                    layout.body_layers.push(satin_rect(
++                        content_x + col as f32 * (half_w + gap),
++                        y + row as f32 * 40.0,
++                        layer_w,
++                        34.0,
++                    ));
++                }
++                y += 8_usize.div_ceil(columns) as f32 * 40.0;
++            } else {
++                layout.skin_actions = vec![
++                    satin_rect(content_x, y, half_w, 38.0),
++                    satin_rect(content_x + half_w + gap, y, half_w, 38.0),
++                    satin_rect(content_x, y + 46.0, half_w, 38.0),
++                    satin_rect(content_x + half_w + gap, y + 46.0, half_w, 38.0),
++                ];
++                y += 94.0;
++                layout.skin_heading = Some(satin_rect(content_x, y, content_w, 18.0));
++                y += 26.0;
++                if view.skin_cards.is_empty() {
++                    layout.skin_empty = Some(satin_rect(content_x, y, content_w, 48.0));
++                    y += 56.0;
++                } else {
++                    let columns = if content_w < 300.0 { 1 } else { 2 };
++                    let card_w = if columns == 1 { content_w } else { half_w };
++                    for i in 0..view.skin_cards.len() {
++                        let row = i / columns;
++                        let col = i % columns;
++                        layout.skin_cards.push(satin_rect(
++                            content_x + col as f32 * (half_w + gap),
++                            y + row as f32 * 76.0,
++                            card_w,
++                            68.0,
++                        ));
++                    }
++                    y += view.skin_cards.len().div_ceil(columns) as f32 * 76.0;
++                }
++                match &view.cloud {
++                    crate::own_skin::Cloud::Microsoft(upload) => {
++                        layout.skin_cloud_action = Some(satin_rect(content_x, y, content_w, 36.0));
++                        y += 42.0;
++                        let note_h = if matches!(upload, crate::own_skin::Upload::Failed(_)) { 38.0 } else { 30.0 };
++                        layout.skin_cloud_notes.push(satin_rect(content_x, y, content_w, note_h));
++                        y += note_h + 4.0;
++                    }
++                    crate::own_skin::Cloud::Ely => {
++                        layout.skin_cloud_action = Some(satin_rect(content_x, y, content_w, 36.0));
++                        y += 42.0;
++                        layout.skin_cloud_notes.push(satin_rect(content_x, y, content_w, 30.0));
++                        y += 36.0;
++                    }
++                    crate::own_skin::Cloud::Local => {
++                        layout.skin_cloud_notes.push(satin_rect(content_x, y, content_w, 30.0));
++                        y += 36.0;
++                    }
++                }
++                layout.body_heading = Some(satin_rect(content_x, y, content_w, 18.0));
++                y += 26.0;
++                let columns = if content_w < 300.0 { 1 } else { 2 };
++                let layer_w = if columns == 1 { content_w } else { half_w };
++                for i in 0..8 {
++                    let row = i / columns;
++                    let col = i % columns;
++                    layout.body_layers.push(satin_rect(
++                        content_x + col as f32 * (half_w + gap),
++                        y + row as f32 * 40.0,
++                        layer_w,
++                        34.0,
++                    ));
++                }
++                y += 8_usize.div_ceil(columns) as f32 * 40.0;
++            }
++            layout.content_height = (y - scroll[1] + 6.0).max(scroll[3]);
++            self.scroll = self.scroll.clamp(0.0, (layout.content_height - scroll[3]).max(0.0));
++            let dy = -self.scroll;
++            layout.skin_name = layout.skin_name.map(|r| satin_shift(r, dy));
++            layout.skin_name_note = layout.skin_name_note.map(|r| satin_shift(r, dy));
++            layout.skin_warning = layout.skin_warning.map(|r| satin_shift(r, dy));
++            layout.skin_actions = layout.skin_actions.into_iter().map(|r| satin_shift(r, dy)).collect();
++            layout.skin_heading = layout.skin_heading.map(|r| satin_shift(r, dy));
++            layout.skin_cards = layout.skin_cards.into_iter().map(|r| satin_shift(r, dy)).collect();
++            layout.skin_empty = layout.skin_empty.map(|r| satin_shift(r, dy));
++            layout.skin_cloud_action = layout.skin_cloud_action.map(|r| satin_shift(r, dy));
++            layout.skin_cloud_notes = layout.skin_cloud_notes.into_iter().map(|r| satin_shift(r, dy)).collect();
++            layout.cape_base = layout.cape_base.into_iter().map(|r| satin_shift(r, dy)).collect();
++            layout.cape_import = layout.cape_import.map(|r| satin_shift(r, dy));
++            layout.cape_local_cards = layout.cape_local_cards.into_iter().map(|r| satin_shift(r, dy)).collect();
++            layout.cape_local_note = layout.cape_local_note.map(|r| satin_shift(r, dy));
++            layout.cape_cloud_action = layout.cape_cloud_action.map(|r| satin_shift(r, dy));
++            layout.cape_remove = layout.cape_remove.map(|r| satin_shift(r, dy));
++            layout.account_capes = layout.account_capes.into_iter().map(|r| satin_shift(r, dy)).collect();
++            layout.cape_cloud_notes = layout.cape_cloud_notes.into_iter().map(|r| satin_shift(r, dy)).collect();
++            layout.body_heading = layout.body_heading.map(|r| satin_shift(r, dy));
++            layout.body_layers = layout.body_layers.into_iter().map(|r| satin_shift(r, dy)).collect();
++            (layout.scrollbar_track, layout.scrollbar_thumb) = satin_scrollbar(scroll, layout.content_height, self.scroll);
++            let y = footer[1] + 2.0;
++            if card[2] < 600.0 {
++                layout.footer_skin_folder = Some(satin_rect(card[0] + 14.0, y, 72.0, 34.0));
++                layout.footer_wardrobe_folder = Some(satin_rect(card[0] + 92.0, y, 84.0, 34.0));
++            } else {
++                layout.footer_skin_folder = Some(satin_rect(card[0] + 16.0, y, 116.0, 34.0));
++                layout.footer_wardrobe_folder = Some(satin_rect(card[0] + 140.0, y, 138.0, 34.0));
++            }
++            let view = self.android_satin_skin_view(settings);
++            if view.sync_failed && view.sync_pending && card[2] >= 600.0 {
++                layout.footer_retry = Some(satin_rect(card[0] + card[2] - 222.0, y, 98.0, 34.0));
++            }
++            if let Some(name) = layout.skin_name {
++                let gui = self.satin_to_gui_rect(name);
++                self.skin.name.x = gui[0] + 9.0 / self.satin_dp_per_gui.0;
++                self.skin.name.y = gui[1] + 16.0 / self.satin_dp_per_gui.1;
++                self.skin.name.width = (gui[2] - 18.0 / self.satin_dp_per_gui.0).max(60.0);
++                self.skin.name.height = 18.0 / self.satin_dp_per_gui.1;
++                self.skin.name.bordered = false;
++            }
++        }
++        self.satin_preview_dp = layout.preview;
++        Some(layout)
++    }
++
++    fn android_satin_hit(layout: &SatinLayout, point: (f32, f32)) -> bool {
++        let mut rects = Vec::new();
++        rects.extend(layout.native_buttons.iter().copied());
++        for row in &layout.mod_rows {
++            rects.push(row.toggle);
++            rects.push(row.status);
++            if let Some(settings) = row.settings {
++                rects.push(settings);
++            }
++        }
++        rects.extend(layout.skin_actions.iter().copied());
++        rects.extend(layout.skin_cards.iter().copied());
++        rects.extend(layout.cape_base.iter().copied());
++        rects.extend(layout.cape_local_cards.iter().copied());
++        rects.extend(layout.account_capes.iter().copied());
++        rects.extend(layout.body_layers.iter().copied());
++        for r in [
++            layout.footer_skin_folder,
++            layout.footer_wardrobe_folder,
++            layout.footer_browse,
++            layout.footer_retry,
++            Some(layout.footer_done),
++            layout.skin_name,
++            layout.skin_name_note,
++            layout.auto_rotate,
++            layout.cape_import,
++            layout.cape_cloud_action,
++            layout.cape_remove,
++            layout.skin_cloud_action,
++        ]
++        .into_iter()
++        .flatten()
++        {
++            rects.push(r);
++        }
++        if let Some(tabs) = layout.tabs {
++            rects.extend(tabs);
++        }
++        rects.into_iter().any(|r| satin_inside(r, point))
++    }
++
++    /// Android custom-page touch routing: a button begins as a tap, a scroll bar as a drag.
++    pub fn android_satin_button_at(
++        &mut self,
++        settings: &Settings,
++        _size: (f32, f32),
++        cursor: (f32, f32),
++    ) -> bool {
++        if !self.android_satin_page() {
++            return false;
++        }
++        let point = self.satin_to_dp(cursor);
++        let dp_size = self.satin_size_dp;
++        self.android_satin_layout(settings, dp_size)
++            .is_some_and(|layout| Self::android_satin_hit(&layout, point))
++    }
++
++    pub fn android_satin_scrollbar_at(
++        &mut self,
++        settings: &Settings,
++        _size: (f32, f32),
++        cursor: (f32, f32),
++    ) -> bool {
++        if !self.android_satin_page() {
++            return false;
++        }
++        let point = self.satin_to_dp(cursor);
++        let dp_size = self.satin_size_dp;
++        self.android_satin_layout(settings, dp_size)
++            .is_some_and(|layout| {
++                layout.scrollbar_track.is_some_and(|r| satin_inside(r, point))
++            })
++    }
++
++    /// Handle a press on either custom Android page. Returning `None` leaves the ordinary options
++    /// widget tree in charge; the custom screen consumes empty-space taps as well as its controls.
++    pub fn android_satin_click(
++        &mut self,
++        settings: &mut Settings,
++        atlas: &HudAtlas,
++        _gui_size: (f32, f32),
++        cursor: (f32, f32),
++        framebuffer: [i32; 2],
++        right: bool,
++    ) -> Option<(Vec<Event>, bool)> {
++        if !self.android_satin_page() {
++            return None;
++        }
++        let point = self.satin_to_dp(cursor);
++        let dp_size = self.satin_size_dp;
++        let mut layout = self.android_satin_layout(settings, dp_size)?;
++        let mut events = Vec::new();
++        if right {
++            if self.page() == Page::Skin {
++                self.commit_name();
++            }
++            events.extend(self.done(settings));
++            return Some((events, true));
++        }
++
++        // The offline alias remains a real EditBox: native IME, selection, shortcuts and validation
++        // continue through OptionsUi's existing text-input path.
++        if self.page() == Page::Skin
++            && let Some(name) = layout.skin_name
++            && satin_inside(name, point)
++        {
++            self.skin.name.focused = true;
++            self.skin.name.click(atlas, cursor.0, self.shift, false);
++            self.satin_name_dragging = true;
++            return Some((events, true));
++        }
++        if self.page() == Page::Skin && self.skin.name.focused {
++            self.commit_name();
++            layout = self.android_satin_layout(settings, dp_size)?;
++        }
++
++        if let (Some(track), Some(thumb)) = (layout.scrollbar_track, layout.scrollbar_thumb)
++            && satin_inside(track, point)
++        {
++            if satin_inside(thumb, point) {
++                self.scrollbar_drag_y = Some(point.1 - thumb[1]);
++            } else {
++                let next_thumb = (point.1 - thumb[3] * 0.5)
++                    .clamp(track[1], (track[1] + track[3] - thumb[3]).max(track[1]));
++                let travel = (track[3] - thumb[3]).max(1.0);
++                let fraction = (next_thumb - track[1]) / travel;
++                self.scroll = fraction * (layout.content_height - layout.scroll_view[3]).max(0.0);
++                self.scrollbar_drag_y = Some(thumb[3] * 0.5);
++                self.relayout();
++            }
++            return Some((events, true));
++        }
++
++        if let Some(tabs) = layout.tabs {
++            if satin_inside(tabs[0], point) {
++                self.select_wardrobe_tab(false);
++                events.push(Event::ButtonClick);
++                return Some((events, true));
++            }
++            if satin_inside(tabs[1], point) {
++                self.select_wardrobe_tab(true);
++                events.push(Event::ButtonClick);
++                return Some((events, true));
++            }
++        }
++        if self.page() == Page::Skin
++            && layout.auto_rotate.is_some_and(|r| satin_inside(r, point))
++        {
++            self.toggle_wardrobe_auto_rotate();
++            events.push(Event::ButtonClick);
++            return Some((events, true));
++        }
++        if self.page() == Page::Skin
++            && layout.preview.is_some_and(|r| satin_inside(r, point))
++        {
++            self.finish_wardrobe_drag();
++            self.skin.angle = self.wardrobe_angle();
++            self.skin.drag_x = Some(point.0);
++            return Some((events, true));
++        }
++
++        if self.page() == Page::NativeGame {
++            if let Some((index, _)) = layout
++                .native_buttons
++                .iter()
++                .enumerate()
++                .find(|(_, rect)| satin_inside(**rect, point))
++                && let Some((_, action)) = settings
++                    .mods
++                    .native_game
++                    .as_ref()
++                    .and_then(|game| game.buttons.get(index))
++            {
++                events.push(Event::ButtonClick);
++                events.push(Event::NativeGame(*action));
++                return Some((events, true));
++            }
++            for (index, row) in layout.mod_rows.iter().enumerate() {
++                if row.toggle[2] > 0.0 && satin_inside(row.toggle, point) {
++                    if let Some(installed) = settings.mods.installed.get(index)
++                        && !installed.dev
++                        && !installed.id.is_empty()
++                    {
++                        settings.mods.toggle(index);
++                        events.push(Event::ButtonClick);
++                        events.push(Event::Changed);
++                        events.push(Event::ModToggled(index));
++                    }
++                    return Some((events, true));
++                }
++                if row.settings.is_some_and(|r| satin_inside(r, point)) {
++                    self.push(Page::NativeMod(index));
++                    events.push(Event::ButtonClick);
++                    events.push(Event::NativeSettings(index));
++                    return Some((events, true));
++                }
++            }
++            if layout.footer_skin_folder.is_some_and(|r| satin_inside(r, point)) {
++                events.push(Event::ButtonClick);
++                events.push(Event::OpenModFolder);
++            } else if layout.footer_browse.is_some_and(|r| satin_inside(r, point)) {
++                events.push(Event::ButtonClick);
++                events.push(Event::OpenCatalog(CatalogShelf::Mods));
++            } else if satin_inside(layout.footer_done, point) {
++                events.push(Event::ButtonClick);
++                events.extend(self.done(settings));
++            }
++            return Some((events, true));
++        }
++
++        let view = self.android_satin_skin_view(settings);
++        if let Some(name) = layout.skin_name
++            && satin_inside(name, point)
++        {
++            self.skin.name.focused = true;
++            self.skin.name.click(atlas, cursor.0, self.shift, false);
++            self.satin_name_dragging = true;
++            return Some((events, true));
++        }
++        if satin_inside(layout.footer_done, point) {
++            if view.sync_saving {
++                return Some((events, true));
++            }
++            events.push(Event::ButtonClick);
++            if view.sync_failed && view.sync_pending && layout.footer_retry.is_none() {
++                self.start_wardrobe_sync();
++            } else {
++                events.extend(self.done(settings));
++            }
++            return Some((events, true));
++        }
++        if layout.footer_skin_folder.is_some_and(|r| satin_inside(r, point)) {
++            self.skin.actions.push(SkinAction::OpenFolder);
++            events.push(Event::ButtonClick);
++            return Some((events, true));
++        }
++        if layout.footer_wardrobe_folder.is_some_and(|r| satin_inside(r, point)) {
++            self.skin.actions.push(SkinAction::OpenWardrobeFolder);
++            events.push(Event::ButtonClick);
++            return Some((events, true));
++        }
++        if layout.footer_retry.is_some_and(|r| satin_inside(r, point)) {
++            if !view.sync_saving {
++                self.start_wardrobe_sync();
++                events.push(Event::ButtonClick);
++            }
++            return Some((events, true));
++        }
++        if let (Some(name), Some(rect)) = (layout.skin_name, layout.skin_name_note)
++            && satin_inside(rect, point)
++        {
++            self.skin.name.focused = true;
++            self.skin.name.move_cursor_to_end(false);
++            return Some((events, true));
++        }
++        if !satin_inside(layout.scroll_view, point) {
++            return Some((events, true));
++        }
++        if view.capes {
++            if layout.cape_base.first().is_some_and(|r| satin_inside(*r, point)) {
++                self.select_cape(crate::own_skin::CapeChoice::Account);
++                events.push(Event::ButtonClick);
++            } else if layout.cape_base.get(1).is_some_and(|r| satin_inside(*r, point)) {
++                self.select_cape(crate::own_skin::CapeChoice::Hidden);
++                events.push(Event::ButtonClick);
++            } else if layout.cape_import.is_some_and(|r| satin_inside(r, point)) {
++                self.skin.actions.push(SkinAction::PickCape);
++                events.push(Event::ButtonClick);
++            } else if let Some((index, _)) = layout
++                .cape_local_cards
++                .iter()
++                .enumerate()
++                .find(|(_, r)| satin_inside(**r, point))
++                && let Some((id, _)) = view.local_capes.get(index)
++            {
++                self.select_cape(crate::own_skin::CapeChoice::Local(id.clone()));
++                events.push(Event::ButtonClick);
++            } else if layout.cape_remove.is_some_and(|r| satin_inside(r, point)) {
++                self.stage_account_cape(None);
++                events.push(Event::ButtonClick);
++            } else if let Some((index, _)) = layout
++                .account_capes
++                .iter()
++                .enumerate()
++                .find(|(_, r)| satin_inside(**r, point))
++                && let Some(cape) = view.account_capes.as_ref().and_then(|c| c.get(index))
++            {
++                if !cape.active || view.pending_cape.is_some() {
++                    self.stage_account_cape(Some(cape.id.clone()));
++                    events.push(Event::ButtonClick);
++                }
++            } else if layout.cape_cloud_action.is_some_and(|r| satin_inside(r, point)) {
++                match view.cloud {
++                    crate::own_skin::Cloud::Microsoft(_) => {
++                        self.skin.actions.push(SkinAction::LoadAccountCapes)
++                    }
++                    crate::own_skin::Cloud::Ely => self.skin.actions.push(SkinAction::ElySite),
++                    crate::own_skin::Cloud::Local => {}
++                }
++                events.push(Event::ButtonClick);
++            } else if let Some((index, _)) = layout
++                .body_layers
++                .iter()
++                .enumerate()
++                .find(|(_, r)| satin_inside(**r, point))
++            {
++                let opt = if index < 7 { Opt::ModelPart(index) } else { Opt::MainHand };
++                events.extend(self.cycle_option(settings, opt, false, framebuffer));
++                events.push(Event::ButtonClick);
++            }
++            return Some((events, true));
++        }
++
++        if let Some((index, _)) = layout
++            .skin_actions
++            .iter()
++            .enumerate()
++            .find(|(_, r)| satin_inside(**r, point))
++        {
++            match index {
++                0 => self.select_skin(None),
++                1 if view.choice_file.is_some() => {
++                    self.pending_skin_upload = false;
++                    self.skin.choice.slim = !self.skin.choice.slim;
++                    self.skin.actions.push(SkinAction::Choice(self.skin.choice.clone()));
++                }
++                2 => self.skin.actions.push(SkinAction::PickFile),
++                3 => {
++                    self.skin.elyby = !self.skin.elyby;
++                    self.skin.actions.push(SkinAction::ElyBy(self.skin.elyby));
++                }
++                _ => return Some((events, true)),
++            }
++            events.push(Event::ButtonClick);
++        } else if let Some((index, _)) = layout
++            .skin_cards
++            .iter()
++            .enumerate()
++            .find(|(_, r)| satin_inside(**r, point))
++            && let Some(card) = view.skin_cards.get(index)
++        {
++            self.select_skin(Some(card.file.clone()));
++            events.push(Event::ButtonClick);
++        } else if layout.skin_cloud_action.is_some_and(|r| satin_inside(r, point)) {
++            let enabled = match &view.cloud {
++                crate::own_skin::Cloud::Microsoft(upload) => {
++                    view.choice_file.is_some()
++                        && !matches!(upload, crate::own_skin::Upload::Sending)
++                }
++                crate::own_skin::Cloud::Ely => true,
++                crate::own_skin::Cloud::Local => false,
++            };
++            if enabled {
++                match view.cloud {
++                    crate::own_skin::Cloud::Microsoft(_) => self.queue_skin_upload(),
++                    crate::own_skin::Cloud::Ely => self.skin.actions.push(SkinAction::ElySite),
++                    crate::own_skin::Cloud::Local => {}
++                }
++                events.push(Event::ButtonClick);
++            }
++        } else if let Some((index, _)) = layout
++            .body_layers
++            .iter()
++            .enumerate()
++            .find(|(_, r)| satin_inside(**r, point))
++        {
++            let opt = if index < 7 { Opt::ModelPart(index) } else { Opt::MainHand };
++            events.extend(self.cycle_option(settings, opt, false, framebuffer));
++            events.push(Event::ButtonClick);
++        }
++        Some((events, true))
++    }
++
++    pub fn android_satin_drag(
++        &mut self,
++        settings: &Settings,
++        atlas: &HudAtlas,
++        cursor: (f32, f32),
++    ) -> bool {
++        if !self.android_satin_page() {
++            return false;
++        }
++        let point = self.satin_to_dp(cursor);
++        if let Some(last_x) = self.skin.drag_x
++            && self.page() == Page::Skin
++        {
++            self.skin.angle = (self.skin.angle - (point.0 - last_x) * 2.5).rem_euclid(360.0);
++            self.skin.drag_x = Some(point.0);
++            return true;
++        }
++        if let Some(offset) = self.scrollbar_drag_y {
++            let dp_size = self.satin_size_dp;
++            let Some(layout) = self.android_satin_layout(settings, dp_size) else {
++                return false;
++            };
++            let (Some(track), Some(thumb)) = (layout.scrollbar_track, layout.scrollbar_thumb) else {
++                return false;
++            };
++            let top = (point.1 - offset).clamp(track[1], (track[1] + track[3] - thumb[3]).max(track[1]));
++            let travel = (track[3] - thumb[3]).max(1.0);
++            self.scroll = ((top - track[1]) / travel) * (layout.content_height - layout.scroll_view[3]).max(0.0);
++            self.relayout();
++            return true;
++        }
++        if self.satin_name_dragging && self.page() == Page::Skin {
++            self.skin.name.drag_to(atlas, cursor.0);
++            return true;
++        }
++        false
++    }
++
++    pub fn android_satin_release(&mut self) -> Option<(Vec<Event>, bool)> {
++        if !self.android_satin_page() {
++            return None;
++        }
++        self.scrollbar_drag_y = None;
++        self.satin_name_dragging = false;
++        self.finish_wardrobe_drag();
++        self.release_touch_focus();
++        Some((Vec::new(), true))
++    }
++
++    pub fn android_satin_scroll_at(
++        &mut self,
++        settings: &Settings,
++        _size: (f32, f32),
++        cursor: (f32, f32),
++        amount: f32,
++    ) -> bool {
++        if !self.android_satin_page() {
++            return false;
++        }
++        let point = self.satin_to_dp(cursor);
++        let dp_size = self.satin_size_dp;
++        let Some(layout) = self.android_satin_layout(settings, dp_size) else {
++            return false;
++        };
++        if !satin_inside(layout.scroll_view, point) {
++            return false;
++        }
++        let scale = self.satin_dp_per_gui.0.max(0.25);
++        self.scroll = (self.scroll - amount * 18.0 * scale)
++            .clamp(0.0, (layout.content_height - layout.scroll_view[3]).max(0.0));
++        self.relayout();
++        true
++    }
++
++    pub fn android_satin_preview_rect_gui(&self) -> Option<[f32; 4]> {
++        if self.page() == Page::Skin && self.wardrobe_enabled {
++            self.satin_preview_dp.map(|rect| self.satin_to_gui_rect(rect))
++        } else {
++            None
++        }
++    }
++
++    /// Draw the actual options name editor after the satin panel's custom shapes have been drawn.
++    pub fn draw_android_satin_name(
++        &mut self,
++        batch: &mut HudBatch,
++        atlas: &HudAtlas,
++        rect: SatinRect,
++        viewport: SatinRect,
++    ) {
++        if self.page() != Page::Skin || self.profile_name.is_some() {
++            return;
++        }
++        if rect[1] < viewport[1] || rect[1] + rect[3] > viewport[1] + viewport[3] {
++            return;
++        }
++        let gui = self.satin_to_gui_rect(rect);
++        let mut name = self.skin.name.clone();
++        name.x = gui[0] + 9.0 / self.satin_dp_per_gui.0;
++        name.y = gui[1] + 16.0 / self.satin_dp_per_gui.1;
++        name.width = (gui[2] - 18.0 / self.satin_dp_per_gui.0).max(60.0);
++        name.height = 18.0 / self.satin_dp_per_gui.1;
++        name.bordered = false;
++        name.text_color = if crate::offline_name::is_valid_choice(&name.value) {
++            0xFFE5EAF1
++        } else {
++            0xFFDD777C
++        };
++        name.draw(batch, atlas, None);
++        self.skin.name = name;
++    }
++}
 diff --git a/crates/sunrise-client-render/src/own_skin.rs b/crates/sunrise-client-render/src/own_skin.rs
 index 9e3ea9fb..f866048e 100644
 --- a/crates/sunrise-client-render/src/own_skin.rs

@@ -15,7 +15,7 @@ symbols are saved under `.local/android/native-symbols/sunrise/<abi>`. A custom
 `SUNRISE_GAME_BUILD_ID` prevents loading native mods compiled against the
 unmodified stock engine.
 
-## Reviewed patch summary (15 files)
+## Reviewed patch summary (104 files)
 
 - **Splash screen (`ui_theme.rs`, `android_control_theme.rs`)**: renames the
   Android loading wordmark from `Starling` to `Volt` and hides the on-screen
@@ -25,14 +25,25 @@ unmodified stock engine.
   `mobile_controls/mod.rs`)**: hides the Android top-left account-switch button
   and the title-only player model + `Customize...` widget, and resets
   `utility_offset_y` to `0.0`. World and inventory skin rendering are untouched.
-- **Options, Settings & Mods (`options_ui/starling.rs`, `settings_shell.rs`,
-  `mod_catalog.rs`, `en_us.json`, `extras/mods/controllers/sunrise-mod.toml`)**:
+- **Options, Settings & Mods (`game/interface/options.rs`,
+  `game/interface/options/starling.rs`, `options_ui.rs`,
+  `options_ui/starling.rs`, `own_skin/wardrobe.rs`, `settings_shell.rs`,
+  `touch/mod.rs`, `mod_catalog.rs`, `en_us.json`,
+  `extras/mods/controllers/sunrise-mod.toml`)**:
   filters `Page::Video` and `Page::Credits` from the Android Options menu inside
   `with_diagnostics` (using `ON_A_PHONE`, keeping `OptionsUi::layout` free of
   `#[cfg]` for `horizon-mixins`); renames user-facing `Sunrise` labels in the
   Volt Settings page and Options entry to `Volt`; displays the built-in mod
   `sunrise_controllers` as `Controllers` (keeping its persistent ID); renames
-  the `Catalog` button and header label to `Browse`.
+  the `Catalog` button and header label to `Browse`. The Android Mods and Skin
+  pages use a shared satin-obsidian panel with responsive dp geometry, readable
+  mod status rows and cached mod icons, native-build progress, real skin-head
+  thumbnails, cape and body-layer controls, and an offline-name editor that
+  keeps the existing IME and validation path. Click, drag, wheel and finger
+  scrolling share the same layout and hit targets; wardrobe preview rotation,
+  pending save/sync actions and failed-sync retry remain connected to the
+  existing options events. The renderer intentionally leaves
+  `options_ui/layout.rs` untouched.
 - **Overlay icon & Volt+ Control Studio (`android_control_theme.rs`,
   `android_control_ui.rs`, `assets/volt-mark.{png,rgba}`)**: embeds the
   cropped transparent `128x128` `V+` mark (`65536` bytes straight RGBA,
