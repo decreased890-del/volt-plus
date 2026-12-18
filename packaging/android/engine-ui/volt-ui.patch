@@ -9795,23 +9795,181 @@ index 5cba0292..4132c42e 100644
      s.cutout_leaves = t.cutout_leaves;
      s.weather_radius = t.weather_radius;
 diff --git a/crates/sunrise-client-render/src/graphics_style.rs b/crates/sunrise-client-render/src/graphics_style.rs
-index cda9ff99..db02718e 100644
 --- a/crates/sunrise-client-render/src/graphics_style.rs
 +++ b/crates/sunrise-client-render/src/graphics_style.rs
-@@ -357,7 +357,12 @@ pub fn slider(
+@@ -5,11 +5,30 @@
+     text::Text,
+     ui,
+ };
+-
++
+-/// Vanilla's greys and chat colours (`menu_style::NEUTRAL`).
++/// Volt's Android settings palette: deep green glass, high-contrast ink and mint accents.
++static VOLT_SETTINGS: SettingsColours = SettingsColours {
++    page: 0x101712,
++    ink: 0xf1fff6,
++    ink_soft: 0xb7c9bd,
++    muted: 0x83968a,
++    outline: 0x26372d,
++    accent: 0x56dc91,
++    face: 0x1d5137,
++    face_hover: 0x2c704b,
++    success: 0x56dc91,
++    warn: 0xf1c36d,
++    danger: 0xff7b7f,
++};
++
++/// Keep vanilla's neutral settings style on desktop; give Volt's Android settings their own look.
+ fn b() -> &'static SettingsColours {
+-    &NEUTRAL.settings
++    if cfg!(target_os = "android") {
++        &VOLT_SETTINGS
++    } else {
++        &NEUTRAL.settings
++    }
+ }
+-
++
+ /// What a setting costs in frame time, shown with its description.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -98,8 +117,25 @@
+-
++
+ pub fn fill(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], color: u32) {
+     batch.fill(atlas, x, y, w, h, color);
+ }
++/// A quiet surface for a settings section; the preset card gets a brighter edge and tint.
++pub fn group_card(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], featured: bool) {
++    let surface = if featured {
++        hex(b().accent, 16)
++    } else {
++        hex(b().page, 112)
++    };
++    let edge = hex(b().ink, if featured { 46 } else { 24 });
++    fill(batch, atlas, [x, y, w, h], surface);
++    fill(batch, atlas, [x, y, w, 1.0], edge);
++    fill(batch, atlas, [x, y + h - 1.0, w, 1.0], edge);
++    fill(batch, atlas, [x, y + 1.0, 1.0, h - 2.0], edge);
++    fill(batch, atlas, [x + w - 1.0, y + 1.0, 1.0, h - 2.0], edge);
++    if featured {
++        fill(batch, atlas, [x, y + 1.0, 2.0, h - 2.0], accent());
++    }
++}
+ /// A 1 px ring inside `rect`: the keyboard or controller focus, in white as vanilla draws it.
+ pub fn ring(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], color: u32) {
+     batch.fill(atlas, x, y, w, 1.0, color);
+     batch.fill(atlas, x, y + h - 1.0, w, 1.0, color);
+@@ -151,10 +187,15 @@
+     y: f32,
+     on: bool,
+     (lit, live): (bool, bool),
+ ) {
++    let modern = cfg!(target_os = "android");
+     let top = y + ((ROW - 17.0) / 2.0).floor();
+-    let orig_rect = [right - 17.0, top, 17.0, 17.0];
++    let orig_rect = if modern {
++        [right - 34.0, y + 2.0, 34.0, 16.0]
++    } else {
++        [right - 17.0, top, 17.0, 17.0]
++    };
+     let (rect, lit, live, alpha) =
+         match crate::widgets::resolve_engine_widget(crate::widgets::EngineWidgetInput {
+             bucket: crate::widgets::WidgetBucket::Checkbox,
+             rect: orig_rect,
+@@ -170,8 +211,49 @@
+             crate::widgets::ResolvedEngineWidget::Draw(props) => {
+                 (props.rect, props.hovered, props.active, props.alpha)
+             }
+         };
++    if modern {
++        let [x, y, w, h] = rect;
++        let track = if live && on {
++            accent()
++        } else {
++            hex(b().outline, 255)
++        };
++        fill(
++            batch,
++            atlas,
++            rect,
++            crate::widgets::scale_abgr_alpha(track, alpha),
++        );
++        ring(
++            batch,
++            atlas,
++            rect,
++            crate::widgets::scale_abgr_alpha(hex(b().ink, 36), alpha),
++        );
++        let knob = (h - 4.0).max(6.0);
++        let knob_x = if on { x + w - knob - 2.0 } else { x + 2.0 };
++        let knob_y = y + (h - knob) / 2.0;
++        fill(
++            batch,
++            atlas,
++            [knob_x, knob_y, knob, knob],
++            crate::widgets::scale_abgr_alpha(
++                if live { hex(b().ink, 255) } else { hex(b().muted, 255) },
++                alpha,
++            ),
++        );
++        if lit && live {
++            ring(
++                batch,
++                atlas,
++                rect,
++                crate::widgets::scale_abgr_alpha(accent(), alpha),
++            );
++        }
++        return;
++    }
+     let sprite = match (on, lit && live) {
+         (true, true) => "widget/checkbox_selected_highlighted",
+         (true, false) => "widget/checkbox_selected",
+         (false, true) => "widget/checkbox_highlighted",
+@@ -251,9 +333,13 @@
+     let highlighted = match override_hl {
+         Some(forced) => live && forced,
+         None => live && hover,
+     };
+-    let sprite_tint = crate::widgets::white_abgr_alpha(alpha);
++    let sprite_tint = if cfg!(target_os = "android") && highlighted && sprites.is_none() {
++        crate::widgets::scale_abgr_alpha(accent(), alpha)
++    } else {
++        crate::widgets::white_abgr_alpha(alpha)
++    };
+     let custom = sprites.and_then(|sprites| {
+         let state = if !live {
+             sprites.disabled.as_deref()
+         } else if highlighted {
+@@ -353,13 +439,26 @@
+         };
+     let value = message.as_ref().unwrap_or(value);
+     let [x, y, w, h] = rect;
+     let tint = crate::widgets::scale_abgr_alpha(if live { WHITE } else { muted() }, alpha);
++    let handle_tint = if cfg!(target_os = "android")
++        && live
++        && (hover || state.focused || state.editing || state.held)
++    {
++        crate::widgets::scale_abgr_alpha(accent(), alpha)
++    } else {
++        tint
++    };
      let (track, handle) =
          ui::slider_sprites_ext(hover, live, state.focused, state.editing, state.held);
      ui::nine_slice(batch, atlas, track, x, y, w, h, tint);
 -    let at = x + (position.clamp(0.0, 1.0) * (w - 8.0)).floor();
+-    ui::nine_slice(batch, atlas, handle, at, y, 8.0, h, tint);
 +    let raw = position.clamp(0.0, 1.0) * (w - 8.0).max(0.0);
 +    let at = x + if batch.scale > 0.0 {
 +        (raw * batch.scale).round() / batch.scale
 +    } else {
 +        raw.floor()
 +    };
-     ui::nine_slice(batch, atlas, handle, at, y, 8.0, h, tint);
++    ui::nine_slice(batch, atlas, handle, at, y, 8.0, h, handle_tint);
      let color = match label_text_color {
          Some(argb) => crate::widgets::label_abgr_color(live, Some(argb), alpha),
+         None => crate::widgets::scale_abgr_alpha(if live { WHITE } else { muted() }, alpha),
+     };
 diff --git a/crates/sunrise-client-render/src/hud/batch.rs b/crates/sunrise-client-render/src/hud/batch.rs
 index 27820127..6ed803ce 100644
 --- a/crates/sunrise-client-render/src/hud/batch.rs
@@ -11451,10 +11609,10 @@ index b4a075da..0821eed7 100644
              for (file, e) in sunrise_hooks::settings::engine::save_own(
                  dir,
 diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise-client-render/src/settings_shell.rs
-index a7fa05f5..8dad97da 100644
 --- a/crates/sunrise-client-render/src/settings_shell.rs
 +++ b/crates/sunrise-client-render/src/settings_shell.rs
-@@ -149,7 +149,7 @@ impl Columns {
+@@ -148,14 +148,25 @@
+     }
      /// A slider's value for the pointer at `x`: the handle's middle follows it.
      pub(crate) fn slider_at(&self, x: f32) -> f64 {
          let (tx, tw) = self.track();
@@ -11463,7 +11621,26 @@ index a7fa05f5..8dad97da 100644
      }
      /// A row's whole width at `y`.
      pub(crate) fn row(&self, y: f32) -> [f32; 4] {
-@@ -241,7 +241,7 @@ pub(crate) fn backdrop(batch: &mut HudBatch, atlas: &HudAtlas, in_world: bool) {
+         [self.list_x, y, self.list_w, style::ROW]
+     }
++}
++
++/// How a screen presents one group of rows in the settings list.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum GroupStyle {
++    /// The plain list used by existing screens.
++    Plain,
++    /// A quiet, inset surface around the group.
++    Card,
++    /// A featured card, used for General's quick preset control.
++    Featured,
+ }
+-
++
+ /// A line of the list at `y` in its content: a page's name (only while
+ /// searching, which shows every page), a group's name with the height of the
+@@ -240,9 +251,9 @@
+ /// The mark and the screen's name over the search field.
  pub(crate) fn mark(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, title: &str) {
      let (x, y) = (cols.side_x, cols.side_y);
      style::fill(batch, atlas, [x, y + 2.0, 6.0, 6.0], style::accent());
@@ -11472,7 +11649,61 @@ index a7fa05f5..8dad97da 100644
      batch.text_styled(atlas, &sunrise, x + 10.0, y, style::WHITE, true);
      let title = Text::literal(title);
      batch.text_styled(atlas, &title, x, y + 10.0, style::muted(), true);
-@@ -558,7 +558,7 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
+ }
+@@ -410,8 +421,9 @@
+     cols: &Columns,
+     lines: &[Line<P, S>],
+     scroll: f32,
+     page_name: impl Fn(P) -> String,
++    group_style: impl Fn(P, &str) -> GroupStyle,
+     mut row: impl FnMut(&mut HudBatch, S, f32),
+ ) {
+     let start = batch.vertices.len();
+     let mark = crate::widgets::targets_mark();
+@@ -420,16 +432,40 @@
+     // A group's first row, which has no rule over it.
+     let mut first = false;
+     for line in lines {
+         let y = row_y(line);
++        let mode = match line.group {
++            Some((name, _)) if !name.is_empty() => group_style(line.page, name),
++            _ => GroupStyle::Plain,
++        };
++        if let Some((_, rows_height)) = line.group
++            && mode != GroupStyle::Plain
++        {
++            let card_h = line.h() + rows_height;
++            if y + card_h > cols.top && y < cols.bottom {
++                style::group_card(
++                    batch,
++                    atlas,
++                    [cols.list_x + 1.0, y, cols.list_w - 2.0, card_h],
++                    mode == GroupStyle::Featured,
++                );
++            }
++        }
+         let after_name = std::mem::replace(&mut first, line.group.is_some());
+         if !shows(y, line.h()) {
+             continue;
+         }
+         let Some(setting) = line.setting else {
+             let (name, color, dy) = match line.group {
+                 Some(("", _)) => continue,
+-                Some((name, _)) => (lang::get(name), style::muted(), 3.0),
++                Some((name, _)) => {
++                    let color = match mode {
++                        GroupStyle::Plain => style::muted(),
++                        GroupStyle::Card => style::soft(),
++                        GroupStyle::Featured => style::accent(),
++                    };
++                    (lang::get(name), color, 3.0)
++                }
+                 None => (page_name(line.page), style::accent(), 4.0),
+             };
+             let name = Text::literal(name);
+             batch.text_styled(atlas, &name, cols.list_x + 2.0, y + dy, color, true);
+@@ -557,9 +593,9 @@
+     // The control socket's widget tree, the narrator and a controller's focus.
      let kind = match slider {
          Some(value) => crate::widgets::Kind::Slider {
              value,
@@ -11481,7 +11712,41 @@ index a7fa05f5..8dad97da 100644
          },
          None => crate::widgets::Kind::Button,
      };
-@@ -1594,6 +1594,8 @@ pub(crate) trait Hosted {
+     crate::widgets::record_as(label, rect, live, kind);
+@@ -588,9 +624,16 @@
+         let value = value.unwrap_or_default();
+         let vw = atlas.font.width(value);
+         // Where the control starts, and the value's text for a slider at rest.
+         let start = match (switch, slider) {
+-            (Some(_), _) => right - style::CONTROL_H,
++            (Some(_), _) => {
++                right
++                    - if cfg!(target_os = "android") {
++                        40.0
++                    } else {
++                        style::CONTROL_H
++                    }
++            }
+             (None, Some(_)) if active => tx,
+             (None, Some(_)) => right - vw,
+             (None, None) => right - vw - 18.0,
+         };
+@@ -1472,8 +1515,13 @@
+     fn note_lines_on(&self, _page: Self::Page) -> usize {
+         self.note_lines()
+     }
+     fn sheets(&self, s: &Settings) -> Vec<Sheet<Self::Page, Self::Row>>;
++    /// The group's visual treatment, scoped by page so a screen can redesign one section without
++    /// changing the layout of its other pages.
++    fn group_style(&self, _page: Self::Page, _group: &str) -> GroupStyle {
++        GroupStyle::Plain
++    }
+     /// A fingerprint ([`stamp_of`]) of what `sheets` reads that can change while the screen is
+     /// open, besides through `press`, `slide` and `wheel_step` (the shell builds again after
+     /// those): the rows are built again only when it changes, or the search, the page, the size or
+     /// the language does.
+@@ -1593,8 +1641,10 @@
+     fn pressable_at(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32)) -> bool;
      /// Starling: whether a finger at `at` is on a slider's row: it takes the slider only when it
      /// moves clearly sideways, and scrolls the list otherwise (touch.rs, `prefer_slider`).
      fn slider_at(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32)) -> bool;
@@ -11490,7 +11755,9 @@ index a7fa05f5..8dad97da 100644
      /// `waiting`: the binding the host waits on.
      fn discard_draw(&mut self);
      fn draw_background(
-@@ -1757,6 +1759,11 @@ pub(crate) struct Shell<S: Screen> {
+         &mut self,
+@@ -1756,8 +1806,13 @@
+ pub(crate) struct Shell<S: Screen> {
      pub(crate) screen: S,
      scroll: ui::Scroll,
      dragging: Option<S::Row>,
@@ -11502,7 +11769,9 @@ index a7fa05f5..8dad97da 100644
      focus: Option<Target<S::Page, S::Row>>,
      /// The focus came from this screen's keys, so it shows. A click only leaves it for the next
      /// key to go on from: a controller presses with a click and moves its own focus, which would
-@@ -1808,6 +1815,8 @@ impl<S: Screen + Default> Default for Shell<S> {
+     /// leave this one lit on the row it pressed.
+@@ -1807,8 +1862,10 @@
+         Self {
              screen: S::default(),
              scroll: ui::Scroll::default(),
              dragging: None,
@@ -11511,7 +11780,9 @@ index a7fa05f5..8dad97da 100644
              focus: None,
              keyed: false,
              can_change_value: false,
-@@ -1871,6 +1880,9 @@ impl<S: Screen> Shell<S> {
+             search,
+@@ -1870,8 +1927,11 @@
+         if let Some(page) = self.page
              && !view.pages.iter().any(|p| p.id == page)
          {
              self.page = None;
@@ -11521,7 +11792,9 @@ index a7fa05f5..8dad97da 100644
              self.path.clear();
          }
          view
-@@ -1921,6 +1933,9 @@ impl<S: Screen> Shell<S> {
+     }
+@@ -1920,8 +1980,11 @@
+     /// Open at `page`, in the page list's view.
      pub(crate) fn show(&mut self, page: S::Page) {
          self.reveal_page = true;
          self.page = Some(page);
@@ -11531,7 +11804,9 @@ index a7fa05f5..8dad97da 100644
          self.path.clear();
      }
      #[cfg(test)]
-@@ -1948,6 +1963,9 @@ impl<S: Screen> Shell<S> {
+     pub(crate) fn focus_soon(&mut self, row: S::Row) {
+@@ -1947,8 +2010,11 @@
+         if let Some(from) = on.or(self.page) {
              self.path.push(from);
          }
          self.page = Some(page);
@@ -11541,7 +11816,9 @@ index a7fa05f5..8dad97da 100644
          self.scroll.amount = 0.0;
          self.search.set_value("");
          self.picked = None;
-@@ -2270,6 +2288,9 @@ impl<S: Screen> Shell<S> {
+         self.focus = None;
+@@ -2269,8 +2335,11 @@
+     }
      /// Pick `page`: the plate shows it alone or, while searching, scrolls to its matches.
      fn pick(&mut self, page: S::Page, view: &View<S::Page, S::Row>) {
          self.page = Some(page);
@@ -11551,7 +11828,9 @@ index a7fa05f5..8dad97da 100644
          self.path.clear();
          self.scroll.amount = 0.0;
          if self.query().is_empty() {
-@@ -2337,6 +2358,8 @@ impl<S: Screen> Shell<S> {
+             return;
+@@ -2336,8 +2405,10 @@
+                     return Vec::new();
                  };
                  if !crate::widgets::is_programmatic_widget_press() {
                      self.dragging = Some(row.id);
@@ -11560,7 +11839,9 @@ index a7fa05f5..8dad97da 100644
                  }
                  self.screen.slide(s, row.id, position);
                  self.did(&[DRAGGED]);
-@@ -2551,6 +2574,10 @@ impl<S: Screen> Shell<S> {
+                 vec![DRAGGED]
+@@ -2550,8 +2621,12 @@
+     }
      /// A binding row's reset: the binding goes back to its default and, as the reset goes away
      /// with it, the focus to its row.
      fn reset(&mut self, s: &mut Settings, row: S::Row) -> Vec<Output> {
@@ -11571,7 +11852,9 @@ index a7fa05f5..8dad97da 100644
          let mut outputs = vec![CLICK];
          outputs.extend(self.screen.reset(s, row));
          self.did(&outputs);
-@@ -2610,7 +2637,7 @@ impl<S: Screen> Shell<S> {
+         self.focus = Some(Target::Row(row));
+@@ -2609,9 +2684,9 @@
+             );
              return;
          }
          let over = |[x, y, w, h]: [f32; 4]| pointer.is_some_and(|at| ui::hovered(at, x, y, w, h));
@@ -11580,7 +11863,9 @@ index a7fa05f5..8dad97da 100644
          let waits = self.waits(row);
          let value = row
              .value_text()
-@@ -2634,7 +2661,14 @@ impl<S: Screen> Shell<S> {
+             .map(|text| if waits { format!("> {text} <") } else { text });
+@@ -2633,9 +2708,16 @@
+                 Value::Switch(on) => Some(on),
                  _ => None,
              },
              slider: match row.value {
@@ -11596,7 +11881,19 @@ index a7fa05f5..8dad97da 100644
                  _ => None,
              },
              live: row.live,
-@@ -2750,7 +2784,10 @@ impl<S: Screen> Shell<S> {
+             hover,
+@@ -2739,8 +2821,9 @@
+             &cols,
+             &view.lines,
+             self.scroll.amount,
+             |page| name_of(page).unwrap_or_default(),
++            |page, group| self.screen.group_style(page, group),
+             |batch, i, y| {
+                 let row = &view.rows[i];
+                 let [rx, ry, rw, rh] = cols.row(y);
+                 let hover = over_list && ui::hovered(cursor, rx, ry, rw, rh);
+@@ -2749,9 +2832,12 @@
+                 // A wait is what the strip says; then the pointer's row wins over the keyboard's.
                  if self.waits(row) {
                      waiting = Some(i);
                  }
@@ -11608,7 +11905,9 @@ index a7fa05f5..8dad97da 100644
                      described = Some(i);
                  }
                  self.draw_row(batch, atlas, &cols, row, y, over_list.then_some(cursor));
-@@ -2801,8 +2838,15 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+             },
+@@ -2800,10 +2886,17 @@
+         })
      }
      fn slider_at(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32)) -> bool {
          let view = self.view(s, size);
@@ -11626,7 +11925,9 @@ index a7fa05f5..8dad97da 100644
      }
      fn discard_draw(&mut self) {
          self.frame_draw = None;
-@@ -3096,9 +3140,33 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+     }
+@@ -3095,11 +3188,35 @@
+             self.scroll.drag(y, cols.top, cols.bottom, view.content);
              return (true, Vec::new());
          }
          if let Some(row) = self.dragging {
@@ -11663,7 +11964,9 @@ index a7fa05f5..8dad97da 100644
          }
          (false, Vec::new())
      }
-@@ -3121,7 +3189,10 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+     fn opened_focus(&self) -> Option<[f32; 4]> {
+@@ -3120,16 +3237,21 @@
+     }
      fn release_with_outcome(&mut self) -> (Option<Vec<Output>>, bool) {
          let scrolled = self.scroll.held();
          self.scroll.release();
@@ -11674,7 +11977,7 @@ index a7fa05f5..8dad97da 100644
              (Some(self.screen.slider_released()), true)
          } else {
              (None, scrolled)
-@@ -3129,6 +3200,8 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+         }
      }
      fn cancel_drag(&mut self) {
          self.dragging = None;
@@ -11683,7 +11986,9 @@ index a7fa05f5..8dad97da 100644
          self.scroll.release();
      }
      fn reveal(&mut self, s: &Settings, size: (f32, f32), [x, y, w, h]: [f32; 4]) -> Option<f32> {
-@@ -3261,6 +3334,9 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+         let view = self.view(s, size);
+@@ -3260,8 +3382,11 @@
+             self.can_change_value = false;
              // Back out of a page a link opened, then out of the screen.
              if let Some(from) = self.path.pop() {
                  self.page = Some(from);
@@ -11693,6 +11998,29 @@ index a7fa05f5..8dad97da 100644
                  self.scroll.amount = 0.0;
                  self.focus = None;
                  return Vec::new();
+             }
+diff --git a/crates/sunrise-client-render/src/sunrise_ui.rs b/crates/sunrise-client-render/src/sunrise_ui.rs
+--- a/crates/sunrise-client-render/src/sunrise_ui.rs
++++ b/crates/sunrise-client-render/src/sunrise_ui.rs
+@@ -220,8 +220,18 @@
+             Tab::Graphics(graphics_ui::Page::Shaders) => shader_ui::NOTE_LINES,
+             _ => self.note_lines(),
+         }
+     }
++    fn group_style(&self, page: Tab, group: &str) -> shell::GroupStyle {
++        if page != Tab::Graphics(graphics_ui::Page::General) {
++            return shell::GroupStyle::Plain;
++        }
++        match group {
++            "Preset" => shell::GroupStyle::Featured,
++            "" => shell::GroupStyle::Plain,
++            _ => shell::GroupStyle::Card,
++        }
++    }
+     /// The rows read what the graphics screen's, the pack list's and the extras' read, and the
+     /// selected packs with options.
+     fn stamp(&self, s: &Settings) -> u64 {
+         let packs = self.selected_with_options(s);
 diff --git a/crates/sunrise-client-render/src/shader_ui.rs b/crates/sunrise-client-render/src/shader_ui.rs
 index f1267cd3..c9f8103b 100644
 --- a/crates/sunrise-client-render/src/shader_ui.rs

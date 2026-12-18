@@ -80,7 +80,7 @@ class VoltUiTests(unittest.TestCase):
 
     def test_patch_is_limited_to_reviewed_ui_files(self):
         patch = ui.PATCH.read_text()
-        self.assertEqual(patch.count('--- a/'), 101)
+        self.assertEqual(patch.count('--- a/'), 102)
         self.assertEqual(patch.count('--- /dev/null'), 3)
         self.assertIn('--- a/crates/sunrise-client-gameplay/src/game/interface/options/starling.rs', patch)
         for expected in ['("Volt",', 'Volt Settings...', 'Page::Video | Page::Credits',
@@ -115,13 +115,29 @@ class VoltUiTests(unittest.TestCase):
                          'active_menu_blur',
                          'kept_menu_blur_radius',
                          'prime_from_cache_and_refresh',
-                         'pub fn pick_music_files(']:
+                         'pub fn pick_music_files(',
+                         'static VOLT_SETTINGS: SettingsColours = SettingsColours {',
+                         'pub fn group_card(', 'pub(crate) enum GroupStyle',
+                         'GroupStyle::Featured',
+                         'let modern = cfg!(target_os = "android");']:
             self.assertIn(expected, patch)
         for unwanted in ['LauncherActivity', 'access_token', 'refresh_token',
                          '--- a/crates/sunrise-client-render/src/options_ui/layout.rs',
                          '+    fishing:', '+    mining:', '+    Switch,',
                          'src("better-clouds"', 'src("subtle-effects"', 'src("real-life-time"']:
             self.assertNotIn(unwanted, patch)
+
+    def test_general_settings_redesign_keeps_cosmetics_local(self):
+        patch = ui.PATCH.read_text()
+        self.assertIn('fn group_style(&self, page: Tab, group: &str)', patch)
+        self.assertIn('Tab::Graphics(graphics_ui::Page::General)', patch)
+        self.assertIn('"Preset" => shell::GroupStyle::Featured', patch)
+        self.assertIn('GroupStyle::Card', patch)
+
+        settings = (ROOT / 'crates/horizon-client-render/src/settings.rs').read_text()
+        self.assertIn('path.with_file_name("volt-cosmetics.json")', settings)
+        self.assertIn('self.cosmetics.save(&dir.join("volt-cosmetics.json"))', settings)
+        self.assertIn('assert!(!loaded.serialize().contains("cosmetic"));', settings)
 
     def test_title_cleanup_disables_both_visual_and_input_paths(self):
         patch = ui.PATCH.read_text()
