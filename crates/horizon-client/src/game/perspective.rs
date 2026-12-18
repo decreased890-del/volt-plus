@@ -115,6 +115,27 @@ fn player_cosmetic_cube(
     }
 }
 
+fn player_cosmetic_tint(color: u32, tint: u32) -> u32 {
+    let channel = |shift: u32| ((color >> shift & 255) * (tint >> shift & 255) / 255) << shift;
+    color & 0xFF00_0000 | channel(0) | channel(8) | channel(16)
+}
+
+fn player_tool_tint(selection: u8) -> Option<u32> {
+    let rgb = match selection {
+        1 => 0xD7FF9A,
+        2 => 0xC7F4FF,
+        3 => 0xFFE1C4,
+        _ => return None,
+    };
+    Some(horizon_client::mobs::render::abgr(rgb))
+}
+
+fn tint_player_vertices(vertices: &mut [horizon_client::mesher::Vertex], tint: u32) {
+    for vertex in vertices {
+        vertex.color = player_cosmetic_tint(vertex.color, tint);
+    }
+}
+
 /// `Level.clip` with `ClipContext.Block.VISUAL` and no fluids:
 /// `BlockBehaviour.getVisualShape` is the collision shape except for the
 /// blocks that override it.
@@ -780,7 +801,18 @@ impl Game<'_> {
         self.spin_attack_geometry(m, camera, alpha as f32, packed, out);
         self.shoulder_parrots_geometry(m, camera, alpha as f32, packed, out);
         self.stuck_in_body_geometry(m, self.own_entity_id(), camera, alpha as f32, packed, out);
+        let item_start = out.len();
         self.held_item_geometry(m, camera, alpha, packed, true, out);
+        let tool_tint = player_tool_tint(
+            self.settings
+                .cosmetics
+                .selection(horizon_client::cosmetics::CosmeticCategory::ToolAndArmorLooks),
+        );
+        if self.settings.cosmetics.enabled
+            && let Some(tint) = tool_tint
+        {
+            tint_player_vertices(&mut out[item_start..], tint);
+        }
         // CustomHeadLayer: a pumpkin, skull or other head item.
         self.head_item_geometry(m, camera, alpha, packed, true, out);
         // LivingEntity.isCurrentlyGlowing: the Glowing effect.
@@ -846,6 +878,11 @@ impl Game<'_> {
             0.0
         };
         let selection = |category| cosmetics.selection(category);
+        let variant_color = |choice: u8| match choice {
+            2 => accent,
+            3 => horizon_client::mobs::render::abgr(0xFFE1C4),
+            _ => primary,
+        };
 
         // Wings: two light, tapered panels; the aurora variant adds a second feather facet.
         let wings = selection(Category::Wings);
@@ -1037,9 +1074,63 @@ impl Game<'_> {
             );
         }
 
+        // Swing effects are tied to this local humanoid swing, not a timer or server event.
+        let interaction = selection(Category::BlockInteractionEffects);
+        if interaction > 0 && m.ai.swinging {
+            let hand_right = m.extra.swing_right_arm.unwrap_or(!m.main_arm_left());
+            let hand_x = if hand_right { 0.31 } else { -0.31 };
+            player_cosmetic_ring(
+                out,
+                transform,
+                [hand_x, 1.02, 0.12],
+                0.055,
+                0.105,
+                if cosmetics.reduced_effects { 6 } else { 10 },
+                phase,
+                uv,
+                variant_color(interaction),
+                light,
+            );
+        }
+
+        // Arrival flair is a small, persistent local gate around the avatar, not a network event.
+        let arrival = selection(Category::JoinRespawnTeleportEffects);
+        if arrival > 0 {
+            let gate_color = variant_color(arrival);
+            let half_width = 0.45
+                + if cosmetics.animated && !cosmetics.reduced_effects {
+                    phase.sin() * 0.015
+                } else {
+                    0.0
+                };
+            for side in [-1.0, 1.0] {
+                player_cosmetic_cube(
+                    out,
+                    transform,
+                    [side * half_width, 0.98, 0.24],
+                    [0.035, 0.90, 0.035],
+                    uv,
+                    gate_color,
+                    light,
+                );
+            }
+            if !cosmetics.reduced_effects {
+                player_cosmetic_cube(
+                    out,
+                    transform,
+                    [0.0, 1.88, 0.24],
+                    [half_width, 0.035, 0.035],
+                    uv,
+                    gate_color,
+                    light,
+                );
+            }
+        }
+
         // A short ribbon, underfoot accents, and an aura are simple quads rather than particle
         // systems, keeping the local feature inexpensive on mobile devices.
-        if selection(Category::Trails) > 0 {
+        let trail = selection(Category::Trails);
+        if trail > 0 {
             let sway = if cosmetics.animated && !cosmetics.reduced_effects {
                 phase.sin() * 0.035
             } else {
@@ -1055,11 +1146,12 @@ impl Game<'_> {
                     [-0.08 + sway, 0.25, 0.48],
                 ],
                 uv,
-                accent,
+                variant_color(trail),
                 light,
             );
         }
-        if selection(Category::FootstepsJumpLanding) > 0 {
+        let footstep = selection(Category::FootstepsJumpLanding);
+        if footstep > 0 {
             player_cosmetic_ring(
                 out,
                 transform,
@@ -1069,11 +1161,12 @@ impl Game<'_> {
                 if cosmetics.reduced_effects { 6 } else { 10 },
                 0.0,
                 uv,
-                accent,
+                variant_color(footstep),
                 light,
             );
         }
-        if selection(Category::Auras) > 0 {
+        let aura = selection(Category::Auras);
+        if aura > 0 {
             let pulse = if cosmetics.animated && !cosmetics.reduced_effects {
                 phase.sin() * 0.025
             } else {
@@ -1088,7 +1181,7 @@ impl Game<'_> {
                 if cosmetics.reduced_effects { 6 } else { 14 },
                 phase * 0.2,
                 uv,
-                primary,
+                variant_color(aura),
                 light,
             );
         }
@@ -1108,19 +1201,39 @@ impl Game<'_> {
                 light,
             );
         }
-        // The expression choice is a preview flair, not a persistent emote or network animation.
-        if preview && selection(Category::Emotes) > 0 {
+        // Emotes are local flair markers over the avatar, not synchronized player animations.
+        let emote = selection(Category::Emotes);
+        if emote > 0 {
+            let emote_center = match emote {
+                1 => [0.0, 2.08, -0.02],
+                2 => [-0.09, 2.08, -0.02],
+                _ => [0.11, 1.92, -0.02],
+            };
             player_cosmetic_cube(
                 out,
                 transform,
-                [0.0, 2.08, -0.02],
+                emote_center,
                 [0.045, 0.045, 0.045],
                 uv,
-                accent,
+                variant_color(emote),
                 light,
             );
+            if emote == 2 && !cosmetics.reduced_effects {
+                for side in [-1.0, 1.0] {
+                    player_cosmetic_cube(
+                        out,
+                        transform,
+                        [side * 0.16, 2.02, -0.02],
+                        [0.025, 0.025, 0.025],
+                        uv,
+                        accent,
+                        light,
+                    );
+                }
+            }
         }
-        if selection(Category::PosesAndProfileFlair) > 0 {
+        let pose_flair = selection(Category::PosesAndProfileFlair);
+        if pose_flair > 0 {
             player_cosmetic_ring(
                 out,
                 transform,
@@ -1130,7 +1243,7 @@ impl Game<'_> {
                 if cosmetics.reduced_effects { 6 } else { 8 },
                 phase,
                 uv,
-                accent,
+                variant_color(pose_flair),
                 light,
             );
         }
@@ -1212,7 +1325,18 @@ impl Game<'_> {
         );
         self.player_elytra_geometry(&m, chest, camera, 1.0, 240 | 240 << 8, &mut verts);
         self.shoulder_parrots_geometry(&m, camera, 1.0, 240 | 240 << 8, &mut verts);
+        let item_start = verts.len();
         self.held_item_geometry(&m, camera, 1.0, 240 | 240 << 8, false, &mut verts);
+        let tool_tint = player_tool_tint(
+            self.settings
+                .cosmetics
+                .selection(horizon_client::cosmetics::CosmeticCategory::ToolAndArmorLooks),
+        );
+        if self.settings.cosmetics.enabled
+            && let Some(tint) = tool_tint
+        {
+            tint_player_vertices(&mut verts[item_start..], tint);
+        }
         self.head_item_geometry(&m, camera, 1.0, 240 | 240 << 8, false, &mut verts);
         self.player_cosmetics_geometry(&m, camera, 1.0, 240 | 240 << 8, &mut verts, true);
         let height = if m.extra.crouching { 1.5 } else { 1.8 };

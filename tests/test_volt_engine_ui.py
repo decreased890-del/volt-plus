@@ -78,10 +78,10 @@ class VoltUiTests(unittest.TestCase):
             self.assertFalse(ui.prepare_staging_for_engine(root, 'arm64-v8a'))
             self.assertEqual(sorted(p.name for p in root.iterdir()), ['libsunrise_android.so'])
 
-    def test_patch_is_limited_to_reviewed_ui_files(self):
+    def test_patch_is_limited_to_reviewed_runtime_files(self):
         patch = ui.PATCH.read_text()
-        self.assertEqual(patch.count('--- a/'), 102)
-        self.assertEqual(patch.count('--- /dev/null'), 3)
+        self.assertEqual(patch.count('--- a/'), 108)
+        self.assertEqual(patch.count('--- /dev/null'), 4)
         self.assertIn('--- a/crates/sunrise-client-gameplay/src/game/interface/options/starling.rs', patch)
         for expected in ['("Volt",', 'Volt Settings...', 'Page::Video | Page::Credits',
                          'cfg!(target_os = "android") || logs.is_empty()',
@@ -138,6 +138,32 @@ class VoltUiTests(unittest.TestCase):
         self.assertIn('path.with_file_name("volt-cosmetics.json")', settings)
         self.assertIn('self.cosmetics.save(&dir.join("volt-cosmetics.json"))', settings)
         self.assertIn('assert!(!loaded.serialize().contains("cosmetic"));', settings)
+
+    def test_local_cosmetics_are_persisted_and_rendered(self):
+        patch = ui.PATCH.read_text()
+        for expected in (
+            'pub mod cosmetics;',
+            'volt-cosmetics.json',
+            'pub enum CosmeticCategory',
+            'CosmeticSounds => &["Off"]',
+            'Tab::Cosmetics',
+            'CosmeticApplyCollection',
+            'CosmeticApplyLoadout',
+            'CosmeticSaveLoadout',
+            'fn player_cosmetics_geometry(',
+            'player_cosmetics_geometry(m, camera, alpha as f32, packed, out, false);',
+            'self.player_cosmetics_geometry(&m, camera, 1.0, light, &mut verts, true);',
+            'BlockInteractionEffects',
+            'JoinRespawnTeleportEffects',
+            'tint_player_vertices',
+            'settings_file_round_trips_local_choices_and_loadouts',
+            'cosmetics_rows_change_local_look_and_loadout',
+            'Nothing here changes gameplay or is sent to a server.',
+            'not part of packets, player metadata, or the server-facing options file.',
+        ):
+            self.assertIn(expected, patch)
+        self.assertIn('self.cosmetics.save(&dir.join("volt-cosmetics.json"))', patch)
+        self.assertIn('layer.2 = tint_cosmetic_color(layer.2, tint);', patch)
 
     def test_title_cleanup_disables_both_visual_and_input_paths(self):
         patch = ui.PATCH.read_text()

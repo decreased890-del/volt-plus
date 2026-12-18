@@ -3105,6 +3105,22 @@ impl OptionsUi {
                 Act::CosmeticToggle(kind),
             )
         };
+        let choice = |category: Category| {
+            let value = if category == Category::LoadoutPresets {
+                cosmetics.loadouts[cosmetics.active_loadout()].name.clone()
+            } else {
+                category.choices()[usize::from(cosmetics.selection(category))].to_owned()
+            };
+            button(
+                0.0,
+                0.0,
+                150.0,
+                Text::literal(format!("{}: {value}", category.label())),
+                Act::CosmeticCycle(category),
+            )
+        };
+        let palette = ["Volt Green", "Aurora Blue", "Prism Violet", "Ember Orange"]
+            [usize::from(cosmetics.palette % 4)];
         let mut rows = vec![
             Row::Note("Local-only appearance. Nothing here is sent to a server.".into()),
             Row::Header("Cosmetics & Clarity"),
@@ -3124,60 +3140,60 @@ impl OptionsUi {
                     cosmetics.hide_in_first_person,
                 )),
             ),
-        ];
-        let palettes = ["Volt Green", "Aurora Blue", "Prism Violet", "Ember Orange"];
-        rows.push(Row::Buttons(
-            button(
-                0.0,
-                0.0,
-                310.0,
-                Text::literal(format!(
-                    "Palette: {}",
-                    palettes[usize::from(cosmetics.palette % palettes.len() as u8)]
-                )),
-                Act::CosmeticPalette,
+            Row::Header("Color & Loadouts"),
+            Row::Buttons(
+                button(
+                    0.0,
+                    0.0,
+                    150.0,
+                    Text::literal(format!("Palette: {palette}")),
+                    Act::CosmeticPalette,
+                ),
+                Some(choice(Category::LoadoutPresets)),
             ),
-            None,
-        ));
-        rows.push(Row::Header("Appearance"));
-        for category in Category::ALL {
-            let choice = category.choices()[usize::from(cosmetics.selection(category))];
-            let label = if category == Category::LoadoutPresets {
-                format!("{}: Loadout {}", category.label(), cosmetics.active_loadout() + 1)
-            } else {
-                format!("{}: {choice}", category.label())
-            };
+            Row::Buttons(
+                choice(Category::Collections),
+                Some(button(
+                    0.0,
+                    0.0,
+                    150.0,
+                    Text::literal("Apply Collection"),
+                    Act::CosmeticApplyCollection,
+                )),
+            ),
+            Row::Buttons(
+                button(
+                    0.0,
+                    0.0,
+                    150.0,
+                    Text::literal("Apply Active Loadout"),
+                    Act::CosmeticApplyLoadout,
+                ),
+                Some(button(
+                    0.0,
+                    0.0,
+                    150.0,
+                    Text::literal("Save Current Look"),
+                    Act::CosmeticSaveLoadout,
+                )),
+            ),
+            Row::Header("Appearance"),
+        ];
+        let categories: Vec<_> = Category::ALL
+            .into_iter()
+            .filter(|category| {
+                !matches!(
+                    *category,
+                    Category::Collections | Category::LoadoutPresets | Category::CosmeticSounds
+                )
+            })
+            .collect();
+        for pair in categories.chunks(2) {
             rows.push(Row::Buttons(
-                button(0.0, 0.0, 310.0, Text::literal(label), Act::CosmeticCycle(category)),
-                None,
+                choice(pair[0]),
+                pair.get(1).copied().map(choice),
             ));
         }
-        rows.push(Row::Buttons(
-            button(
-                0.0,
-                0.0,
-                150.0,
-                Text::literal("Apply Collection"),
-                Act::CosmeticApplyCollection,
-            ),
-            Some(button(
-                0.0,
-                0.0,
-                150.0,
-                Text::literal("Apply Active Loadout"),
-                Act::CosmeticApplyLoadout,
-            )),
-        ));
-        rows.push(Row::Buttons(
-            button(
-                0.0,
-                0.0,
-                310.0,
-                Text::literal("Save Current Look to Active Loadout"),
-                Act::CosmeticSaveLoadout,
-            ),
-            None,
-        ));
         rows
     }
 

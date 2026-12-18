@@ -1,4 +1,4 @@
-"""The reviewed Volt UI patch on pinned Starling v0.9.1, with upstream TLS/std setup."""
+"""The reviewed Volt UI and local-cosmetics patch on pinned Starling v0.9.1."""
 import filecmp
 import hashlib
 import importlib.util
