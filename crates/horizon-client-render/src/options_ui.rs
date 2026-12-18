@@ -4545,7 +4545,8 @@ impl OptionsUi {
         );
         let hint = Text::literal("Changes apply immediately  •  Tab to navigate");
         let hint_width = (g.panel_w - 292.0).max(1.0).min(360.0);
-        let hint = crate::settings_shell::fit(atlas, &hint.plain(), hint_width);
+        let hint_plain = hint.plain();
+        let hint = crate::settings_shell::fit(atlas, &hint_plain, hint_width);
         batch.text_styled(
             atlas,
             &Text::literal(hint.to_owned()),
