@@ -294,10 +294,7 @@ impl Launcher {
     }
 
     fn live_wallpaper_disabled(&self) -> bool {
-        let ram_mib = horizon_client::android_runtime::total_ram_mib();
         self.wallpaper_fallback_disabled
-            || cfg!(target_pointer_width = "32")
-            || (ram_mib > 0 && ram_mib <= 4_200)
     }
     fn launcher_wallpaper_size(size: [u32; 2], viewport: [u32; 2]) -> [u32; 2] {
         // 720p-class phones with 8 GB RAM (e.g. Unisoc T606 / Mali-G57 MP1)

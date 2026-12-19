@@ -271,12 +271,7 @@ impl Post {
 
     /// The world's rendered size and the size it is shown at (TAA's history).
     fn sizes(&self, window: [u32; 2]) -> ([u32; 2], [u32; 2]) {
-        let effective_scale =
-            if cfg!(target_os = "android") && self.pack_active && self.scale > 0.99 {
-                0.75
-            } else {
-                self.scale
-            };
+        let effective_scale = self.scale;
         let output = window.map(|v| ((v as f32 * effective_scale).round() as u32).clamp(1, 8192));
         let upscale = if self.taa_on { self.upscale } else { 1.0 };
         (

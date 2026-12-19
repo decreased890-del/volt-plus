@@ -1776,6 +1776,10 @@ impl Game<'_> {
                         }
                         self.pad.touch_ui.expanded = false;
                     }
+                    Action::ToggleGui => {
+                        self.pad.touch_ui.display_controls_hidden =
+                            !self.pad.touch_ui.display_controls_hidden;
+                    }
                     Action::MouseButton(right) => {
                         if self.pad.touch_ui.press_mouse(t.id, right) {
                             self.android_menu_mouse(events, id, right, true)?;

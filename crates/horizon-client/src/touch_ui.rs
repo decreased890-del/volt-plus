@@ -110,6 +110,8 @@ pub struct TouchUi {
     pub custom_kb_drag: Option<(u64, f32, bool)>,
     pub goy_mode: bool,
     pub virtual_mouse: bool,
+    /// When true, display controls are hidden on non-gameplay screens (the Gui button stays visible to restore them).
+    pub display_controls_hidden: bool,
     /// Mirror of `!settings.virtual_mouse_enabled` for legacy callers; authoritative state lives in `touch::Settings::virtual_mouse_enabled`.
     pub pointer_off: bool,
     /// Whether the virtual pointer has been spawned at the playable viewport center at least once.
@@ -190,6 +192,7 @@ impl Default for TouchUi {
             custom_kb_drag: None,
             goy_mode: false,
             virtual_mouse: false,
+            display_controls_hidden: false,
             pointer_off: false,
             cursor_initialized: false,
             last_viewport: None,
@@ -538,6 +541,7 @@ pub enum Action {
     Key(KeyCode),
     Keyboard,
     VirtualMouse,
+    ToggleGui,
     MouseButton(bool),
     More,
 }
@@ -1124,10 +1128,22 @@ impl TouchUi {
         }
     }
     pub fn action(&self, w: f32, h: f32, p: [f32; 2], menu: bool) -> Option<Action> {
-        if menu && self.virtual_mouse && !self.pointer_off {
-            let [px, py, pw, ph] = pri_button_rect(w, h);
-            if (px..px + pw).contains(&p[0]) && (py..py + ph).contains(&p[1]) {
-                return Some(Action::MouseButton(false));
+        if menu {
+            let [gx, gy, gw, gh] = top_right_gui_rect(w);
+            if (gx..gx + gw).contains(&p[0]) && (gy..gy + gh).contains(&p[1]) {
+                return Some(Action::ToggleGui);
+            }
+            if !self.display_controls_hidden {
+                let [mx, my, mw, mh] = top_right_mouse_rect(w);
+                if (mx..mx + mw).contains(&p[0]) && (my..my + mh).contains(&p[1]) {
+                    return Some(Action::VirtualMouse);
+                }
+                let [px, py, pw, ph] = top_right_pri_rect(w);
+                if (px..px + pw).contains(&p[0]) && (py..py + ph).contains(&p[1]) {
+                    return Some(Action::MouseButton(true));
+                }
+            } else {
+                return None;
             }
         }
         if !self.goy_mode {
@@ -1138,7 +1154,7 @@ impl TouchUi {
                     return Some(Action::MouseButton(true));
                 }
             }
-            if menu && (3.0..23.0).contains(&p[1]) && (w - 53.0..w - 3.0).contains(&p[0]) {
+            if menu && (27.0..47.0).contains(&p[1]) && (w - 53.0..w - 3.0).contains(&p[0]) {
                 return Some(Action::Key(KeyCode::Escape));
             }
         }
@@ -1179,12 +1195,24 @@ impl TouchUi {
     pub fn draw(&self, b: &mut HudBatch, a: &HudAtlas, menu: bool) {
         let touch_active = crate::android_runtime::active_input() == crate::android_gamepad::InputMode::Touch;
         let hud_vis = crate::touch::current_hud_opacity_scale() > 0.01;
-        if menu && self.virtual_mouse && !self.pointer_off {
-            draw_pri_button(b, a, pri_button_rect(b.width, b.height));
+        if menu {
+            draw_top_right_button(b, a, top_right_gui_rect(b.width), "Gui", !self.display_controls_hidden);
+            if !self.display_controls_hidden {
+                draw_top_right_button(
+                    b,
+                    a,
+                    top_right_mouse_rect(b.width),
+                    "Mouse",
+                    self.virtual_mouse && !self.pointer_off,
+                );
+                draw_top_right_button(b, a, top_right_pri_rect(b.width), "Pri", false);
+            } else {
+                return;
+            }
         }
         if menu && !self.goy_mode && touch_active {
             if hud_vis {
-                button(b, a, "Back", b.width - 53.0, 3.0, 50.0);
+                button(b, a, "Back", b.width - 53.0, 27.0, 50.0);
             }
             if self.virtual_mouse && !self.pointer_off {
                 let [_, rmb] = mouse_button_rects(b.width, b.height);
@@ -1264,21 +1292,44 @@ impl TouchUi {
         }
     }
 }
-pub fn pri_button_rect(w: f32, _h: f32) -> [f32; 4] {
-    let bw = 48.0;
-    let bh = 28.0;
-    let bx = (w - 196.0).max(w * 0.64).min((w - bw - 8.0).max(4.0));
-    [bx, 4.0, bw, bh]
+pub fn top_right_pri_rect(w: f32) -> [f32; 4] {
+    let bw = 34.0;
+    let bh = 20.0;
+    [(w - bw - 4.0).max(4.0), 4.0, bw, bh]
 }
-fn draw_pri_button(b: &mut HudBatch, a: &HudAtlas, rect: [f32; 4]) {
+pub fn top_right_mouse_rect(w: f32) -> [f32; 4] {
+    let pri = top_right_pri_rect(w);
+    let bw = 44.0;
+    let bh = 20.0;
+    [(pri[0] - bw - 4.0).max(4.0), 4.0, bw, bh]
+}
+pub fn top_right_gui_rect(w: f32) -> [f32; 4] {
+    let mouse = top_right_mouse_rect(w);
+    let bw = 34.0;
+    let bh = 20.0;
+    [(mouse[0] - bw - 4.0).max(4.0), 4.0, bw, bh]
+}
+pub fn pri_button_rect(w: f32, _h: f32) -> [f32; 4] {
+    top_right_pri_rect(w)
+}
+fn draw_top_right_button(b: &mut HudBatch, a: &HudAtlas, rect: [f32; 4], label: &str, active: bool) {
     let [x, y, w, h] = rect;
-    if !crate::touch::theme_button(b, a, "button", rect, false, u32::MAX, true) {
-        b.fill(a, x, y, w, h, rgba(20, 22, 30, 215));
+    if !crate::touch::theme_button(b, a, "button", rect, active, u32::MAX, true) {
+        let bg = if active {
+            rgba(38, 92, 168, 220)
+        } else {
+            rgba(20, 22, 30, 215)
+        };
+        b.fill(a, x, y, w, h, bg);
     }
-    let tw = HudBatch::text_width(a, "pri");
-    let tx = x + ((w - tw) * 0.5).max(4.0);
-    let ty = y + ((h - 8.0) * 0.5).max(4.0);
-    b.text(a, "pri", tx, ty, rgba(248, 248, 252, 255), true);
+    let tw = HudBatch::text_width(a, label);
+    let tx = x + ((w - tw) * 0.5).max(3.0);
+    let ty = y + ((h - 8.0) * 0.5).max(3.0);
+    b.text(a, label, tx, ty, rgba(248, 248, 252, 255), true);
+}
+#[allow(dead_code)]
+fn draw_pri_button(b: &mut HudBatch, a: &HudAtlas, rect: [f32; 4]) {
+    draw_top_right_button(b, a, rect, "Pri", false);
 }
 fn button(b: &mut HudBatch, a: &HudAtlas, label: &str, x: f32, y: f32, w: f32) {
     if !crate::touch::theme_button(b, a, "button", [x, y, w, 20.0], false, u32::MAX, true) {
