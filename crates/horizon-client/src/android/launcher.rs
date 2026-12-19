@@ -294,16 +294,25 @@ impl Launcher {
     }
 
     fn live_wallpaper_disabled(&self) -> bool {
-        let ram_mib = horizon_client::android_runtime::total_ram_mib();
+        // Only disable video after an actual renderer failure, not just because the
+        // device has limited memory or a 32-bit CPU. Low-memory devices use a
+        // smaller frame and a lower pull rate instead.
         self.wallpaper_fallback_disabled
-            || cfg!(target_pointer_width = "32")
-            || (ram_mib > 0 && ram_mib <= 4_200)
     }
     fn launcher_wallpaper_size(size: [u32; 2], viewport: [u32; 2]) -> [u32; 2] {
         // 720p-class phones with 8 GB RAM (e.g. Unisoc T606 / Mali-G57 MP1)
         // bypass is_low_ram_android() yet still stall when reading back full
         // 1080p RGBA (8.3 MiB/frame) via glReadPixels; cap to 960x540 (2 MiB).
         let short_edge = viewport[0].min(viewport[1]);
+        if horizon_client::android_runtime::is_low_ram_android()
+            && size[0] > 0 && size[1] > 0
+        {
+            let cap = (640.0 / size[0] as f64).min(360.0 / size[1] as f64).min(1.0);
+            return [
+                ((size[0] as f64 * cap).floor() as u32 & !1).max(2),
+                ((size[1] as f64 * cap).floor() as u32 & !1).max(2),
+            ];
+        }
         if cfg!(target_os = "android")
             && short_edge > 0
             && short_edge <= 720
@@ -406,9 +415,7 @@ impl Launcher {
         }
         let i = crate::wallpapers::effective_index(self.catalog.config.wallpaper_index);
         if self.live_wallpaper_disabled() {
-            // On 2-4 GB RAM phones (or after a Vulkan stall fallback), continuous
-            // MediaPlayer + EGL glReadPixels decoding saturates GPU/memory bandwidth
-            // and freezes the dashboard. Keep the crisp static poster background instead.
+            // After a Vulkan stall, keep a static poster while the launcher recovers.
             crate::native_ime::wallpaper_stop();
             self.wallpaper_has_frame = false;
             return;
