@@ -12,6 +12,7 @@ mod login;
 #[path = "launcher_pages.rs"]
 mod pages;
 #[path = "skin_online.rs"]
+pub(super) mod cosmetics;
 pub(super) mod skin_online;
 #[path = "wardrobe.rs"]
 mod wardrobe;

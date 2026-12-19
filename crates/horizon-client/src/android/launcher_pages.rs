@@ -1048,6 +1048,7 @@ fn page_icon(page: Page) -> Icon {
         Page::Installed => Icon::Installed,
         Page::Settings => Icon::Settings,
         Page::Skins => Icon::Skins,
+        Page::Cosmetics => Icon::Skins,
         Page::Music => Icon::Music,
         Page::SkinOnline => Icon::Skins,
     }
@@ -2046,6 +2047,7 @@ impl Launcher {
             (Page::ControlsStudio, false, "Studio"),
             (Page::Installed, false, "Installed"),
             (Page::Skins, false, "Skins"),
+            (Page::Cosmetics, false, "Cosmetics"),
             (Page::Settings, false, "Settings"),
         ];
         let nav_w = (w - 24.0).min(640.0);

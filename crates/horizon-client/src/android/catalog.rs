@@ -730,11 +730,12 @@ pub enum Page {
     Installed,
     Settings,
     Skins,
+    Cosmetics,
     Music,
     SkinOnline,
 }
 impl Page {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Play,
         Self::Worlds,
         Self::Mods,
@@ -744,6 +745,7 @@ impl Page {
         Self::Installed,
         Self::Settings,
         Self::Skins,
+        Self::Cosmetics,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -758,6 +760,7 @@ impl Page {
             Page::Installed => "Installed",
             Page::Settings => "Settings",
             Page::Skins => "Skins",
+            Page::Cosmetics => "Cosmetics",
             Page::Music => "Musics",
             Page::SkinOnline => "Skin Online",
         }

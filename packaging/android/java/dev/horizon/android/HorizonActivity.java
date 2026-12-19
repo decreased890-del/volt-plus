@@ -219,6 +219,9 @@ public final class HorizonActivity extends android.app.NativeActivity {
                 new Runnable() {
                     @Override
                     public void run() {
+                        getWindow().setBackgroundDrawable(
+                                new android.graphics.drawable.ColorDrawable(
+                                        android.graphics.Color.rgb(0x0B, 0x10, 0x20)));
                         android.content.Intent launch =
                                 getPackageManager().getLaunchIntentForPackage(getPackageName());
                         if (launch == null) {
@@ -228,8 +231,10 @@ public final class HorizonActivity extends android.app.NativeActivity {
                         }
                         launch.addFlags(
                                 android.content.Intent.FLAG_ACTIVITY_NEW_TASK
-                                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK
+                                        | android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION);
                         startActivity(launch);
+                        overridePendingTransition(0, 0);
                         Runtime.getRuntime().exit(0);
                     }
                 });
