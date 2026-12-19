@@ -3,7 +3,7 @@ run-name: Volt Plus Debug · ${{ inputs.source_version || github.sha }}
 
 on:
   push:
-    branches: [arena/de46e022-volt-plus, android, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus, arena/f1f1bff4-volt-plus, arena/db2f6b54-volt-plus, arena/3aa4cc35-volt-plus, arena/1c7e0647-volt-plus, arena/846fde20-volt-plus, arena/89c1bf9f-volt-plus, arena/8aaaef3d-volt-plus, arena/9d28a79d-volt-plus, arena/45187433-volt-plus, arena/884cc6b2-volt-plus, arena/327a4b2b-volt-plus]
+    branches: [arena/de46e022-volt-plus, android, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus, arena/f1f1bff4-volt-plus, arena/db2f6b54-volt-plus, arena/3aa4cc35-volt-plus, arena/1c7e0647-volt-plus, arena/846fde20-volt-plus, arena/89c1bf9f-volt-plus, arena/8aaaef3d-volt-plus, arena/9d28a79d-volt-plus, arena/45187433-volt-plus, arena/884cc6b2-volt-plus, arena/327a4b2b-volt-plus, arena/2876ac7f-volt-plus]
     paths:
       - 'crates/**'
       - 'Cargo.toml'
