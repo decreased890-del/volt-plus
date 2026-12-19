@@ -869,12 +869,25 @@ impl Settings {
     }
 
     pub fn load() -> Self {
-        Self::load_from(std::path::Path::new("horizon-touch.json"))
+        Self::load_from(std::path::Path::new("volt-touch.json"))
     }
     pub fn load_from(path: &std::path::Path) -> Self {
         let mut s: Self = std::fs::read(path)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
+            .or_else(|| {
+                for fallback_name in ["volt-touch.json", "sunrise-touch.json", "horizon-touch.json"] {
+                    let fb = path.with_file_name(fallback_name);
+                    if fb != path
+                        && let Some(parsed) = std::fs::read(&fb)
+                            .ok()
+                            .and_then(|b| serde_json::from_slice(&b).ok())
+                    {
+                        return Some(parsed);
+                    }
+                }
+                None
+            })
             .unwrap_or_default();
         s.sanitize();
         if s.control_style == ControlStyle::GoyControl
@@ -964,7 +977,7 @@ impl Settings {
             self.toggle_sprint = latched;
         }
         self.virtual_mouse_sensitivity = if self.virtual_mouse_sensitivity.is_finite() {
-            self.virtual_mouse_sensitivity.clamp(0.25, 3.0)
+            self.virtual_mouse_sensitivity.clamp(0.25, 8.0)
         } else {
             1.0
         };
@@ -984,7 +997,7 @@ impl Settings {
             1.0
         };
         self.gyro_sensitivity = if self.gyro_sensitivity.is_finite() {
-            self.gyro_sensitivity.clamp(0.1, 3.0)
+            self.gyro_sensitivity.clamp(0.1, 10.0)
         } else {
             1.0
         };
@@ -998,13 +1011,13 @@ impl Settings {
         if !self.sensitivity.is_finite() {
             self.sensitivity = 1.0;
         }
-        self.sensitivity = self.sensitivity.clamp(0.1, 3.0);
+        self.sensitivity = self.sensitivity.clamp(0.1, 10.0);
         for value in [
             &mut self.sensitivity_horizontal,
             &mut self.sensitivity_vertical,
         ] {
             *value = if value.is_finite() {
-                value.clamp(0.1, 3.0)
+                value.clamp(0.1, 10.0)
             } else {
                 1.0
             };
@@ -1115,7 +1128,7 @@ impl Settings {
         } else {
             Self::ensure_system_storage(home, self.control_style);
         }
-        self.save_to(std::path::Path::new("horizon-touch.json"))
+        self.save_to(std::path::Path::new("volt-touch.json"))
     }
     /// Save touch settings asynchronously on a dedicated serialized background writer
     /// so interactive toggles and sliders never stall the render/UI thread.
@@ -1133,9 +1146,19 @@ impl Settings {
         {
             std::fs::create_dir_all(parent)?;
         }
-        let temp = path.with_extension("json.tmp");
-        std::fs::write(&temp, serde_json::to_vec_pretty(self)?)?;
-        std::fs::rename(temp, path)
+        static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let temp = path.with_extension(format!("json.{}.{seq}.tmp", std::process::id()));
+        let bytes = serde_json::to_vec_pretty(self)?;
+        if let Err(err) = std::fs::write(&temp, bytes) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(err);
+        }
+        if let Err(err) = std::fs::rename(&temp, path) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(err);
+        }
+        Ok(())
     }
     pub fn sanitize_profile_name(name: &str) -> String {
         let cleaned: String = name
@@ -1463,7 +1486,7 @@ impl Settings {
                 ControlStyle::Mcpe => self.active_mcpe_preset = default_profile_name(),
                 ControlStyle::GoyControl => self.active_goy_preset = default_profile_name(),
             }
-            let _ = self.save_to(&game_home.join("horizon-touch.json"));
+            let _ = self.save_to(&game_home.join("volt-touch.json"));
         }
         Ok(())
     }
@@ -1578,7 +1601,7 @@ impl Settings {
         if self.control_style == style && self.preset_id == clean {
             self.preset_name = preset.preset_name.clone();
             self.preset_description = preset.preset_description.clone();
-            let _ = self.save_to(&game_home.join("horizon-touch.json"));
+            let _ = self.save_to(&game_home.join("volt-touch.json"));
         }
         Ok(PresetMeta {
             id: clean,
@@ -1644,7 +1667,7 @@ impl Settings {
         loaded.disable_game_animations = prev_disable_game_animations;
         loaded.gesture_controls = prev_gesture_controls;
         *self = loaded;
-        let _ = self.save_to(&game_home.join("horizon-touch.json"));
+        let _ = self.save_to(&game_home.join("volt-touch.json"));
     }
 
     /// Switches between MCPE and GoyControl.
@@ -1714,7 +1737,7 @@ impl Settings {
         loaded.disable_game_animations = prev_disable_game_animations;
         loaded.gesture_controls = prev_gesture_controls;
         *self = loaded;
-        let _ = self.save_to(&game_home.join("horizon-touch.json"));
+        let _ = self.save_to(&game_home.join("volt-touch.json"));
     }
 
     /// Control Editor Save Option A: Replace the currently selected user-created preset.
@@ -1737,7 +1760,7 @@ impl Settings {
         self.sanitize();
         let target = Self::system_dir(game_home, self.control_style).join(format!("{clean}.json"));
         self.save_to(&target)?;
-        self.save_to(&game_home.join("horizon-touch.json"))
+        self.save_to(&game_home.join("volt-touch.json"))
     }
 
     /// Control Editor Save Option B: Save the current editor layout as a new independent preset
@@ -1780,7 +1803,7 @@ impl Settings {
         self.sanitize();
         let target = Self::system_dir(game_home, style).join(format!("{new_id}.json"));
         self.save_to(&target)?;
-        self.save_to(&game_home.join("horizon-touch.json"))?;
+        self.save_to(&game_home.join("volt-touch.json"))?;
         Ok(PresetMeta {
             id: new_id,
             name: display_name,
@@ -1833,7 +1856,7 @@ impl Settings {
             self.sanitize();
             let target = Self::system_dir(game_home, style).join(format!("{}.json", existing.id));
             self.save_to(&target)?;
-            self.save_to(&game_home.join("horizon-touch.json"))?;
+            self.save_to(&game_home.join("volt-touch.json"))?;
             return Ok(PresetMeta {
                 id: existing.id,
                 name: display_name,
@@ -1977,7 +2000,7 @@ impl Settings {
         parsed.preset_name = display_name.clone();
         parsed.preset_description = display_desc.clone();
 
-        let current_touch_path = game_home.join("horizon-touch.json");
+        let current_touch_path = game_home.join("volt-touch.json");
         let prev = Self::load_from(&current_touch_path);
         parsed.active_mcpe_preset = if style == ControlStyle::Mcpe {
             target_id.clone()
@@ -2007,7 +2030,7 @@ impl Settings {
     }
 
     pub fn list_profiles(game_home: &std::path::Path) -> Vec<String> {
-        let active = Self::load_from(&game_home.join("horizon-touch.json"));
+        let active = Self::load_from(&game_home.join("volt-touch.json"));
         Self::list_presets(game_home, active.control_style)
             .into_iter()
             .map(|p| p.id)
@@ -2027,7 +2050,7 @@ impl Settings {
             let def = Self::default_for_style(style);
             let target = dir.join("default.json");
             let _ = def.save_to(&target);
-            let _ = self.save_to(&game_home.join("horizon-touch.json"));
+            let _ = self.save_to(&game_home.join("volt-touch.json"));
             return Ok(target);
         }
         let mut copy = self.clone();
@@ -2042,7 +2065,7 @@ impl Settings {
         }
         let target = dir.join(format!("{clean}.json"));
         copy.save_to(&target)?;
-        let active_file = game_home.join("horizon-touch.json");
+        let active_file = game_home.join("volt-touch.json");
         let _ = copy.save_to(&active_file);
         Ok(target)
     }
@@ -2445,11 +2468,11 @@ impl Settings {
         if !self.is_default_preset() {
             let _ = self.save_profile(game_home, &self.preset_id);
         }
-        let _ = self.save_to(&game_home.join("horizon-touch.json"));
+        let _ = self.save_to(&game_home.join("volt-touch.json"));
     }
 
     pub fn load_profile(game_home: &std::path::Path, name: &str) -> Self {
-        let active = Self::load_from(&game_home.join("horizon-touch.json"));
+        let active = Self::load_from(&game_home.join("volt-touch.json"));
         let mut loaded = Self::load_preset(game_home, active.control_style, name);
         loaded.active_mcpe_preset = active.active_mcpe_preset;
         loaded.active_goy_preset = active.active_goy_preset;
@@ -2474,7 +2497,7 @@ impl Settings {
             ControlStyle::Mcpe => loaded.active_mcpe_preset = loaded.preset_id.clone(),
             ControlStyle::GoyControl => loaded.active_goy_preset = loaded.preset_id.clone(),
         }
-        let _ = loaded.save_to(&game_home.join("horizon-touch.json"));
+        let _ = loaded.save_to(&game_home.join("volt-touch.json"));
         loaded
     }
     pub fn export_profile(
@@ -2606,7 +2629,7 @@ impl TouchSaveWorker {
                         } else {
                             Settings::ensure_system_storage(&home, s.control_style);
                         }
-                        let _ = s.save_to(&home.join("horizon-touch.json"));
+                        let _ = s.save_to(&home.join("volt-touch.json"));
                     }
                     if let Some(ack) = flush_ack {
                         let _ = ack.send(());

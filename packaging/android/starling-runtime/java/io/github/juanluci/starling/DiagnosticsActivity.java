@@ -116,7 +116,7 @@ public final class DiagnosticsActivity extends Activity {
         root.addView(status);
         View.OnClickListener retry = new View.OnClickListener() {
             @Override public void onClick(View view) {
-                startActivity(new Intent(DiagnosticsActivity.this, GameActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                startActivity(StarlingActivity.directGameIntent(DiagnosticsActivity.this, null));
                 finish();
             }
         };
@@ -326,7 +326,12 @@ public final class DiagnosticsActivity extends Activity {
             @Override public void run() {
                 try {
                     // Lazy: even a broken native library cannot prevent the system window opening.
-                    System.loadLibrary("sunrise_android");
+                    java.io.File volt = NativeMods.voltLibrary(DiagnosticsActivity.this);
+                    if (volt != null) {
+                        System.load(volt.getPath());
+                    } else {
+                        System.loadLibrary("sunrise_android");
+                    }
                     final String result = makeReport(privateFolder, game, export);
                     runOnUiThread(new Runnable() {
                         @Override public void run() {

@@ -398,24 +398,28 @@ pub fn download(home: &Path, index: usize) -> Result<String, String> {
             item.filename
         ),
         format!(
-            "https://cdn.jsdelivr.net/gh/decreased890-del/volt-plus@Volt-plus/wallpapers/{}",
+            "https://github.com/decreased890-del/volt-plus/raw/Volt-plus/wallpapers/{}",
             item.filename
         ),
         format!(
-            "https://github.com/decreased890-del/volt-plus/raw/Volt-plus/wallpapers/{}",
+            "https://cdn.jsdelivr.net/gh/decreased890-del/volt-plus@Volt-plus/wallpapers/{}",
             item.filename
         ),
     ];
     let agent = ureq::AgentBuilder::new()
         .resolver(PreferIpv4Resolver)
-        .user_agent("VoltPlus-Android/1.0")
-        .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(45))
+        .user_agent("VoltPlus-Android/1.2.3")
+        .timeout_connect(Duration::from_secs(20))
+        .timeout_read(Duration::from_secs(120))
         .build();
 
     let mut last_err = String::from("Download failed");
     let mut succeeded = false;
     'mirrors: for url in &urls {
+        // jsDelivr rejects single GitHub files larger than 20 MB with HTTP 403/413.
+        if item.size > 19_500_000 && url.contains("cdn.jsdelivr.net") {
+            continue;
+        }
         for attempt in 0..2 {
             let _ = std::fs::remove_file(&tmp);
             DOWNLOAD_DONE_BYTES.store(0, Ordering::Relaxed);
@@ -481,17 +485,23 @@ pub fn download(home: &Path, index: usize) -> Result<String, String> {
 /// memory bandwidth and leaves the launcher apparently stuck.
 pub fn frame_size(source: [u32; 2], viewport: [u32; 2]) -> [u32; 2] {
     let size = frame_size_capped(source, viewport);
-    if horizon_client::android_runtime::is_low_ram_android()
-        && (size[0] > 960 || size[1] > 540)
-    {
-        let cap = (960.0 / size[0] as f64).min(540.0 / size[1] as f64);
-        [
-            ((size[0] as f64 * cap).floor() as u32 & !1).max(2),
-            ((size[1] as f64 * cap).floor() as u32 & !1).max(2),
-        ]
-    } else {
-        size
+    if horizon_client::android_runtime::is_low_ram_android() {
+        let ram_mib = horizon_client::android_runtime::total_ram_mib();
+        // 32-bit ARMv7 and <= 4 GB phones stall when reading back 960x540 RGBA via glReadPixels.
+        let (max_w, max_h) = if cfg!(target_pointer_width = "32") || (ram_mib > 0 && ram_mib <= 4_200) {
+            (640u32, 360u32)
+        } else {
+            (960u32, 540u32)
+        };
+        if size[0] > max_w || size[1] > max_h {
+            let cap = (max_w as f64 / size[0] as f64).min(max_h as f64 / size[1] as f64);
+            return [
+                ((size[0] as f64 * cap).floor() as u32 & !1).max(2),
+                ((size[1] as f64 * cap).floor() as u32 & !1).max(2),
+            ];
+        }
     }
+    size
 }
 
 fn frame_size_capped(source: [u32; 2], viewport: [u32; 2]) -> [u32; 2] {

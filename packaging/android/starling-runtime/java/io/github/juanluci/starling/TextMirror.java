@@ -34,6 +34,14 @@ final class TextMirror extends EditText {
     static final int MULTILINE = 2;
     /** Password: no suggestions, personalized learning or extracted plaintext editor. */
     static final int PASSWORD = 4;
+    /** Keybind capture: forward physical and IME key presses directly to the game. */
+    static final int CAPTURE = 8;
+
+    private static boolean isVolumeKey(int code) {
+        return code == KeyEvent.KEYCODE_VOLUME_UP
+                || code == KeyEvent.KEYCODE_VOLUME_DOWN
+                || code == KeyEvent.KEYCODE_VOLUME_MUTE;
+    }
 
     /**
      * The text after an edit, the cursor and the selection's other end (in code points), and the
@@ -270,9 +278,29 @@ final class TextMirror extends EditText {
      * events) and never the editor: the keys only the game has a use for go to it, the rest edit
      * the editor here.
      */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (hasFocus() && (flags & CAPTURE) != 0 && !isVolumeKey(event.getKeyCode())) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                onMirrorKey(event.getKeyCode());
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
     private boolean key(KeyEvent event) {
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
         int code = event.getKeyCode();
+        if ((flags & CAPTURE) != 0) {
+            if (isVolumeKey(code)) {
+                return false;
+            }
+            if (down && event.getRepeatCount() == 0) {
+                onMirrorKey(code);
+            }
+            return true;
+        }
         boolean game;
         switch (code) {
             case KeyEvent.KEYCODE_ENTER:

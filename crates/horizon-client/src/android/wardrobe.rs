@@ -364,6 +364,10 @@ impl Wardrobe {
             .import(&self.root, title, Kind::Cape, png_bytes)?;
         self.library.select(&self.root, &self.key, &id, Kind::Cape)?;
         self.selection_changed_at = Some(std::time::Instant::now());
+        if self.camera.yaw < 70.0 || self.camera.yaw > 290.0 {
+            self.camera.yaw = 155.0;
+            self.camera.pitch = -6.0;
+        }
         self.preview();
         self.note = format!(
             "Equipped cape '{title}' locally & in Horizon multiplayer servers."
@@ -737,7 +741,7 @@ impl Wardrobe {
         } else {
             path(&selection.cape)
                 .or_else(|| self.cache.cape.clone())
-                .and_then(|p| skins::read_file(&p).ok())
+                .and_then(|p| skins::read_cape_file(&p).ok())
                 .and_then(|b| skins::read_cape_sheet(&b).ok().map(|(img, _)| img))
         };
         let model = selection.model;

@@ -32,8 +32,9 @@ final class WallpaperPlayer {
     private Surface surface;
     private MediaPlayer player;
     private int texture, program, width, height;
+    private int locPos = -1, locUv = -1, locTexMatrix = -1, locTex = -1;
     private long lastFrameNanos;
-    private static final long FRAME_INTERVAL_NANOS = 60_000_000L; // roughly 15 uploads/sec from 30 fps sources
+    private static final long FRAME_INTERVAL_NANOS = 80_000_000L; // ~12.5 uploads/sec to keep low-end GPUs responsive
     private final float[] transform = new float[16];
     private final FloatBuffer quad = floats(new float[] {
             -1,-1, 0,1,  1,-1, 1,1,  -1,1, 0,0,  1,1, 1,0 });
@@ -221,31 +222,39 @@ final class WallpaperPlayer {
         GLES20.glDeleteShader(vs); GLES20.glDeleteShader(fs);
         int[] ok = new int[1]; GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, ok, 0);
         if (ok[0] == 0) throw new IllegalStateException("wallpaper shader link");
+        locPos = GLES20.glGetAttribLocation(program, "p");
+        locUv = GLES20.glGetAttribLocation(program, "uv");
+        locTexMatrix = GLES20.glGetUniformLocation(program, "texMatrix");
+        locTex = GLES20.glGetUniformLocation(program, "tex");
         synchronized (lock) { pixels = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder()); ready = false; }
     }
     private void frame(int id) {
         synchronized (lock) { if (id != generation || surfaceTexture == null) return; }
         try {
             surfaceTexture.updateTexImage();
-            synchronized (lock) { if (ready || reading || id != generation) return; }
+            ByteBuffer target;
+            synchronized (lock) {
+                if (ready || reading || id != generation || pixels == null) return;
+                target = pixels;
+            }
+            if (target.capacity() < width * height * 4) return;
             long now = android.os.SystemClock.elapsedRealtimeNanos();
             if (lastFrameNanos != 0 && now - lastFrameNanos < FRAME_INTERVAL_NANOS) return;
             lastFrameNanos = now;
             surfaceTexture.getTransformMatrix(transform);
             GLES20.glViewport(0, 0, width, height);
             GLES20.glUseProgram(program);
-            int p = GLES20.glGetAttribLocation(program, "p"), uv = GLES20.glGetAttribLocation(program, "uv");
-            quad.position(0); GLES20.glVertexAttribPointer(p, 2, GLES20.GL_FLOAT, false, 16, quad);
-            quad.position(2); GLES20.glVertexAttribPointer(uv, 2, GLES20.GL_FLOAT, false, 16, quad);
-            GLES20.glEnableVertexAttribArray(p); GLES20.glEnableVertexAttribArray(uv);
-            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "texMatrix"), 1, false, transform, 0);
+            quad.position(0); GLES20.glVertexAttribPointer(locPos, 2, GLES20.GL_FLOAT, false, 16, quad);
+            quad.position(2); GLES20.glVertexAttribPointer(locUv, 2, GLES20.GL_FLOAT, false, 16, quad);
+            GLES20.glEnableVertexAttribArray(locPos); GLES20.glEnableVertexAttribArray(locUv);
+            GLES20.glUniformMatrix4fv(locTexMatrix, 1, false, transform, 0);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, texture);
-            GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "tex"), 0);
+            GLES20.glUniform1i(locTex, 0);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-            pixels.position(0);
-            GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels);
+            target.position(0);
+            GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, target);
             if (GLES20.glGetError() != GLES20.GL_NO_ERROR) throw new IllegalStateException("Frame readback failed");
-            synchronized (lock) { if (id == generation) ready = true; }
+            synchronized (lock) { if (id == generation && pixels == target) ready = true; }
         } catch (Throwable e) {
             synchronized (lock) { if (id == generation) status = "Wallpaper frame failed: " + e.getClass().getSimpleName(); }
             releaseOnThread();

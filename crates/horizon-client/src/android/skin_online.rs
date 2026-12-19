@@ -139,6 +139,7 @@ pub(super) struct CapeItem {
     pub source: &'static str,
     pub frames: usize,
     pub is_animated: bool,
+    pub content_hash: String,
     pub png_bytes: Vec<u8>,
     pub frame_runs: Vec<Vec<([f32; 4], u32)>>,
 }
@@ -160,6 +161,9 @@ fn load_capes_disk_cache() -> Vec<CapeItem> {
     let Ok(entries) = serde_json::from_slice::<Vec<DiskCapeEntry>>(&raw) else {
         return Vec::new();
     };
+    let mut seen_hashes = HashSet::new();
+    let mut anim_idx = 0usize;
+    let mut static_idx = 0usize;
     entries
         .into_iter()
         .filter_map(|e| {
@@ -169,7 +173,20 @@ fn load_capes_disk_cache() -> Vec<CapeItem> {
                 "Player" => "Player",
                 _ => "Online",
             };
-            make_cape_item(e.title, e.subtitle, src, e.png_bytes)
+            let mut item = make_cape_item(e.title, e.subtitle, src, e.png_bytes)?;
+            if !seen_hashes.insert(item.content_hash.clone()) {
+                return None;
+            }
+            if is_ui_noise_title(&item.title) {
+                if item.is_animated {
+                    anim_idx += 1;
+                    item.title = format!("{src} Animated #{anim_idx}");
+                } else {
+                    static_idx += 1;
+                    item.title = format!("{src} Cape #{static_idx}");
+                }
+            }
+            Some(item)
         })
         .collect()
 }
@@ -266,6 +283,7 @@ pub(super) struct SkinOnlineState {
     anim_origin: Instant,
     syncing_equip: bool,
     pub last_equip_title: Option<String>,
+    pub last_equip_cape_hash: Option<String>,
 }
 
 impl SkinOnlineState {
@@ -323,6 +341,7 @@ impl SkinOnlineState {
             anim_origin: Instant::now(),
             syncing_equip: false,
             last_equip_title: None,
+            last_equip_cape_hash: None,
         }
     }
 
@@ -686,8 +705,18 @@ impl SkinOnlineState {
                     }
                     break;
                 }
-                Ok(FetchUpdate::CapeItem { generation, item }) => {
-                    if generation == self.generation {
+                Ok(FetchUpdate::CapeItem { generation, mut item }) => {
+                    if generation == self.generation
+                        && !self.capes.iter().any(|c| c.content_hash == item.content_hash)
+                    {
+                        if is_ui_noise_title(&item.title) {
+                            let n = self.capes.len() + 1;
+                            item.title = if item.is_animated {
+                                format!("{} Animated #{n}", item.source)
+                            } else {
+                                format!("{} Cape #{n}", item.source)
+                            };
+                        }
                         self.fetched_capes_once = true;
                         self.capes.push(item);
                         self.status = format!(
@@ -803,7 +832,7 @@ impl SkinOnlineState {
                 };
                 match wardrobe.equip_online_cape(&item.title, &item.png_bytes) {
                     Ok(()) => {
-                        self.last_equip_title = Some(item.title.clone());
+                        self.last_equip_cape_hash = Some(item.content_hash.clone());
                         self.syncing_equip = wardrobe.is_busy();
                         self.status = wardrobe.status_note().to_owned();
                     }
@@ -823,7 +852,7 @@ impl SkinOnlineState {
                 };
                 match wardrobe.equip_online_cape(&item.title, &item.png_bytes) {
                     Ok(()) => {
-                        self.last_equip_title = Some(item.title.clone());
+                        self.last_equip_cape_hash = Some(item.content_hash.clone());
                         self.syncing_equip = wardrobe.is_busy();
                         self.status = wardrobe.status_note().to_owned();
                     }
@@ -1320,6 +1349,7 @@ impl SkinOnlineState {
         } else {
             let skins_snapshot = &self.skins;
             let last_equip = self.last_equip_title.as_deref();
+            let last_equip_cape_hash = self.last_equip_cape_hash.as_deref();
             let anim_elapsed = self.anim_origin.elapsed().as_secs_f32();
             let cape_fps = f32::from(wardrobe.cape_fps().max(1));
             let visible_capes = if self.tab == Tab::Capes {
@@ -1440,7 +1470,8 @@ impl SkinOnlineState {
                         if cy + card_h <= grid_top || cy >= grid_bottom {
                             continue;
                         }
-                        let is_equipped = last_equip.is_some_and(|t| t == item.title);
+                        let is_equipped =
+                            last_equip_cape_hash.is_some_and(|h| h == item.content_hash);
                         ui.rounded(
                             cx,
                             cy,
@@ -1552,7 +1583,8 @@ impl SkinOnlineState {
                             continue;
                         }
                         let is_unlocked = unlocked_capes.get(i).copied().unwrap_or(false);
-                        let is_equipped = is_unlocked && last_equip.is_some_and(|t| t == item.title);
+                        let is_equipped = is_unlocked
+                            && last_equip_cape_hash.is_some_and(|h| h == item.content_hash);
                         ui.rounded(
                             cx,
                             cy,
@@ -1932,12 +1964,15 @@ fn make_cape_item(
             frame_runs.push(extract_cape_front_runs(&sheet, frames, f_idx));
         }
     }
+    use sha2::{Digest, Sha256};
+    let content_hash = format!("{:x}", Sha256::digest(&png_bytes));
     Some(CapeItem {
         title,
         subtitle,
         source,
         frames,
         is_animated: frames > 1,
+        content_hash,
         png_bytes,
         frame_runs,
     })
@@ -2410,9 +2445,35 @@ fn is_ui_noise_title(s: &str) -> bool {
             | "klauncher"
             | "skinmc"
             | "stage"
+            | "open in rewards"
+            | "rewards"
+            | "reward"
+            | "learn more"
+            | "get reward"
+            | "claim"
+            | "claim reward"
+            | "unlock"
+            | "sign in"
+            | "log in"
+            | "login"
+            | "register"
+            | "premium"
+            | "vip"
+            | "animated"
+            | "capes"
+            | "all capes"
+            | "new"
+            | "popular"
+            | "free"
+            | "hot"
+            | "featured"
     ) || lower.starts_with("pin to ")
         || lower.starts_with("download ")
         || lower.starts_with("click to ")
+        || lower.starts_with("open in ")
+        || lower.starts_with("go to ")
+        || lower.starts_with("view in ")
+        || lower.starts_with("buy ")
 }
 
 fn clean_html_text(raw: &str) -> String {

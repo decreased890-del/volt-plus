@@ -31,12 +31,17 @@ const GAME_HOME_DIRECTORIES: &[&str] = &[
     "volt-native-mods",
 ];
 
-fn prepare_game_home(home: &Path) -> std::io::Result<()> {
+pub(crate) fn ensure_game_home(home: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(home)?;
     for name in GAME_HOME_DIRECTORIES {
         std::fs::create_dir_all(home.join(name))?;
     }
+    std::fs::create_dir_all(home.join("game-wardrobe").join("images"))?;
     Ok(())
+}
+
+fn prepare_game_home(home: &Path) -> std::io::Result<()> {
+    ensure_game_home(home)
 }
 
 #[derive(Clone)]

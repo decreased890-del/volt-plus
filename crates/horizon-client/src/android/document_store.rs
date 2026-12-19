@@ -10,13 +10,42 @@ pub const ROOT: &str = "horizon";
 const DIRECTORY: &str = "vnd.android.document/directory";
 const MAX_CHILDREN: usize = 32768;
 const CONFIG_FILES: &[&str] = &[
-    "options.txt",
+    "android-launcher.json",
+    "command_history.txt",
+    "horizon-controller.txt",
+    "horizon-extras.txt",
     "horizon-graphics.txt",
-    "horizon-touch.json",
     "horizon-keypad.json",
+    "horizon-mods.txt",
+    "horizon-player.txt",
+    "horizon-touch.json",
+    "mod-browser.json",
+    "options.txt",
+    "starling-servers.json",
+    "sunrise-controller.txt",
+    "sunrise-extras.txt",
     "sunrise-graphics.txt",
-    "sunrise-touch.json",
     "sunrise-keypad.json",
+    "sunrise-mods.txt",
+    "sunrise-player.txt",
+    "sunrise-skins.json",
+    "sunrise-touch.json",
+    "usercache.json",
+    "volt-appearance.json",
+    "volt-bluemap.txt",
+    "volt-capes.json",
+    "volt-client-mods.json",
+    "volt-controller.txt",
+    "volt-extras.txt",
+    "volt-graphics.txt",
+    "volt-keypad.json",
+    "volt-mods.txt",
+    "volt-player.txt",
+    "volt-servers.json",
+    "volt-skins.json",
+    "volt-touch.json",
+    "volt-wardrobe.json",
+    "volt.txt",
 ];
 static GAME_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn set_game_active(active: bool) {
@@ -51,7 +80,7 @@ fn component(name: &str) -> io::Result<()> {
 }
 
 pub fn folder_id(profile: u32, folder: &str) -> String {
-    if matches!(folder, "reports" | "recordings") {
+    if matches!(folder, "reports" | "recordings" | "musics") {
         folder.into()
     } else {
         format!("p{profile}/{folder}")
@@ -83,6 +112,8 @@ fn resolve(home: &Path, id: &str) -> io::Result<Document> {
         (home.join("performance"), "Reports", true)
     } else if first == "recordings" {
         (home.join("recordings"), "Recordings", false)
+    } else if first == "musics" {
+        (home.join("musics"), "Musics", false)
     } else {
         let number = first.strip_prefix('p').ok_or_else(invalid)?;
         let profile: u32 = number.parse().map_err(|_| invalid())?;
@@ -215,6 +246,7 @@ pub fn children(home: &Path, id: &str) -> io::Result<Vec<Value>> {
             "raw_replays",
             "rendered_replays",
             "recordings",
+            "musics",
             "worlds",
             "configuration",
             "reports",
@@ -307,7 +339,7 @@ pub fn call(home: &Path, op: &str, id: &str, arg: &str) -> io::Result<Value> {
             if id != ROOT {
                 let mut parts = id.split('/');
                 let first = parts.next().ok_or_else(invalid)?;
-                let mut current = if matches!(first, "reports" | "recordings") {
+                let mut current = if matches!(first, "reports" | "recordings" | "musics") {
                     first.into()
                 } else {
                     format!("{first}/{}", parts.next().ok_or_else(invalid)?)
@@ -329,8 +361,12 @@ pub fn call(home: &Path, op: &str, id: &str, arg: &str) -> io::Result<Value> {
             component(arg)?;
             let (child, target_path) = if id == ROOT {
                 let p = profile(home);
-                let child_id = if op != "mkdir" && arg.ends_with(".mp4") {
+                let lower_arg = arg.to_ascii_lowercase();
+                let is_audio = horizon_client::internet_music::is_supported_audio_path(Path::new(&lower_arg));
+                let child_id = if op != "mkdir" && lower_arg.ends_with(".mp4") {
                     format!("recordings/{arg}")
+                } else if op != "mkdir" && is_audio {
+                    format!("musics/{arg}")
                 } else {
                     let folder = if op == "mkdir" {
                         "worlds"
@@ -734,8 +770,23 @@ fn verify_no_symlinks(home: &Path, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn verify_no_symlinks_in(home: &Path, profile_root: &Path, target: &Path) -> Result<(), String> {
+    if let Ok(meta) = fs::symlink_metadata(profile_root) {
+        if meta.file_type().is_symlink() {
+            return Err("Symbolic links are not permitted as profile directories.".into());
+        }
+    }
+    if target.strip_prefix(home).is_ok() {
+        return verify_no_symlinks(home, target);
+    }
+    if target.strip_prefix(profile_root).is_ok() {
+        return verify_no_symlinks(profile_root, target);
+    }
+    Err("Path escapes the authorized Volt Plus directories.".to_owned())
+}
+
 pub fn resolve_fm_path(home: &Path, profile_root: &Path, rel: &str) -> Result<PathBuf, String> {
-    verify_no_symlinks(home, profile_root)?;
+    verify_no_symlinks_in(home, profile_root, profile_root)?;
     let clean = rel.trim().trim_matches('/');
     if clean.is_empty() {
         return Ok(profile_root.to_path_buf());
@@ -756,7 +807,7 @@ pub fn resolve_fm_path(home: &Path, profile_root: &Path, rel: &str) -> Result<Pa
         validate_entry_name(seg)?;
         path.push(seg);
     }
-    verify_no_symlinks(home, &path)?;
+    verify_no_symlinks_in(home, profile_root, &path)?;
     Ok(path)
 }
 
@@ -1000,7 +1051,7 @@ pub fn list_fm_dir(
         });
     }
     if clean_rel.is_empty() {
-        for shared_name in ["performance", "recordings"] {
+        for shared_name in ["performance", "recordings", "musics"] {
             if seen_names.contains(shared_name) {
                 continue;
             }
@@ -1238,7 +1289,7 @@ pub fn fm_paste(
     }
     let mut count = 0usize;
     for src in sources {
-        verify_no_symlinks(home, src)?;
+        verify_no_symlinks_in(home, profile_root, src)?;
         let src_meta = fs::symlink_metadata(src).map_err(|e| e.to_string())?;
         if src_meta.file_type().is_symlink() {
             return Err("Refusing to copy or move symbolic links.".into());
@@ -1261,11 +1312,28 @@ pub fn fm_paste(
         if is_cut {
             if fs::rename(src, &target).is_err() {
                 if src_meta.is_dir() {
-                    copy_dir_recursive(src, &target)?;
+                    if let Err(err) = copy_dir_recursive(src, &target) {
+                        let _ = fs::remove_dir_all(&target);
+                        return Err(err);
+                    }
                     fs::remove_dir_all(src).map_err(|e| e.to_string())?;
                 } else {
-                    fs::copy(src, &target).map_err(|e| e.to_string())?;
-                    fs::remove_file(src).map_err(|e| e.to_string())?;
+                    match fs::copy(src, &target) {
+                        Ok(copied) if copied == src_meta.len() => {
+                            fs::remove_file(src).map_err(|e| e.to_string())?;
+                        }
+                        Ok(copied) => {
+                            let _ = fs::remove_file(&target);
+                            return Err(format!(
+                                "Move copy size mismatch ({copied} of {} bytes); original kept.",
+                                src_meta.len()
+                            ));
+                        }
+                        Err(e) => {
+                            let _ = fs::remove_file(&target);
+                            return Err(e.to_string());
+                        }
+                    }
                 }
             }
         } else if src_meta.is_dir() {

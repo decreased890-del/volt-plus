@@ -7336,6 +7336,21 @@ fn duplicate_selected_editor_button(ed: &mut crate::touch::Editor, tc: &mut crat
     }
 }
 
+fn editor_pod_layout(w: f32, expanded: bool) -> (f32, f32, [f32; 9]) {
+    let base = [38.0, 38.0, 62.0, 78.0, 76.0, 70.0, 54.0, 56.0, 62.0];
+    if !expanded {
+        return (52.0, 5.0, base);
+    }
+    let max_w = (w - 16.0).max(280.0);
+    if max_w >= 644.0 {
+        return (644.0, 5.0, base);
+    }
+    let gap = 2.0_f32;
+    let avail = (max_w - 50.0 - 4.0 - gap * 8.0).max(90.0);
+    let scale = avail / 534.0;
+    (max_w, gap, base.map(|v| (v * scale).max(10.0)))
+}
+
 fn clamp_editor_custom_selection(ed: &mut crate::touch::Editor, settings: &crate::touch::Settings) {
     if let Some(idx) = ed.selected_custom
         && idx >= settings.custom_buttons.len()
@@ -8092,7 +8107,7 @@ pub fn draw_hud_editor(
     }
 
     // 6. Material 3 Moveable Floating Menu Pod with Select All & Direct Grid Snap Toggle
-    let pod_w = if ed.pod_expanded { 568.0 } else { 52.0 };
+    let (pod_w, pod_gap, pod_widths) = editor_pod_layout(w, ed.pod_expanded);
     let pod_h = 48.0;
     let pod_x = (tc.settings.floating_menu_pos[0] * w).clamp(8.0, (w - pod_w - 8.0).max(8.0));
     let pod_y = (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - pod_h - 6.0).max(6.0));
@@ -8142,18 +8157,34 @@ pub fn draw_hud_editor(
         } else {
             "Select All"
         };
-        let items: [(Option<Icon>, &str, f32, bool, bool); 8] = [
+        let all_slidable = Control::ALL
+            .into_iter()
+            .filter(|&c| c != Control::Move)
+            .all(|c| tc.settings.layouts[0][c as usize].swipeable)
+            && tc
+                .settings
+                .custom_buttons
+                .iter()
+                .all(|b| b.layouts[0].swipeable);
+        let slide_lbl = if all_slidable {
+            "Slide: ON"
+        } else {
+            "Slidable"
+        };
+        let items: [(Option<Icon>, &str, f32, bool, bool); 9] = [
             (Some(Icon::Undo), "", 38.0, !ed.undo_stack.is_empty(), false),
             (Some(Icon::Redo), "", 38.0, !ed.redo_stack.is_empty(), false),
-            (Some(Icon::Gear), "Props", 64.0, true, ed.props_open),
-            (Some(Icon::Check), all_lbl, 80.0, true, ed.apply_all),
-            (Some(Icon::Crosshair), grid_lbl, 72.0, true, tc.settings.snap_to_grid),
-            (Some(Icon::Plus), "Add", 56.0, true, false),
-            (Some(Icon::Plus), "Copy", 58.0, can_copy, false),
+            (Some(Icon::Gear), "Props", 62.0, true, ed.props_open),
+            (Some(Icon::Check), all_lbl, 78.0, true, ed.apply_all),
+            (Some(Icon::ArrowRight), slide_lbl, 76.0, true, all_slidable),
+            (Some(Icon::Crosshair), grid_lbl, 70.0, true, tc.settings.snap_to_grid),
+            (Some(Icon::Plus), "Add", 54.0, true, false),
+            (Some(Icon::Plus), "Copy", 56.0, can_copy, false),
             (Some(Icon::Check), "Save", 62.0, true, true),
         ];
         let mut ix = pod_x + 50.0;
-        for (ic, lbl, iw, enabled, hi) in items {
+        for (idx, (ic, lbl, base_iw, enabled, hi)) in items.into_iter().enumerate() {
+            let iw = pod_widths[idx];
             let r = [ix, pod_y + 5.0, iw, 38.0];
             let bg = if lbl == "Save" {
                 accent
@@ -8186,13 +8217,28 @@ pub fn draw_hud_editor(
             };
             if let Some(icon) = ic {
                 if lbl.is_empty() {
-                    ui.icon(icon, r[0] + (iw - 18.0) * 0.5, r[1] + 10.0, 18.0, fg);
+                    let isz = if iw < 30.0 { 15.0 } else { 18.0 };
+                    ui.icon(
+                        icon,
+                        r[0] + (iw - isz) * 0.5,
+                        r[1] + (38.0 - isz) * 0.5,
+                        isz,
+                        fg,
+                    );
+                } else if iw < base_iw * 0.88 {
+                    ui.centered_fit(
+                        Face::SemiBold,
+                        9.5,
+                        [r[0] + 2.0, r[1], iw - 4.0, 38.0],
+                        fg,
+                        lbl,
+                    );
                 } else {
                     ui.icon(icon, r[0] + 8.0, r[1] + 11.0, 15.0, fg);
                     ui.text(Face::SemiBold, 10.8, r[0] + 25.0, r[1] + 10.5, fg, lbl);
                 }
             }
-            ix += iw + 5.0;
+            ix += iw + pod_gap;
         }
     }
 
@@ -10220,7 +10266,7 @@ pub fn touch_hud_editor(
                 if drag_id == id {
                     match kind {
                         EditorDragKind::FloatingPod { offset, mut moved } => {
-                            let pod_w = if ed.pod_expanded { 568.0 } else { 52.0 };
+                            let (pod_w, _, _) = editor_pod_layout(w, ed.pod_expanded);
                             let cur_x = (tc.settings.floating_menu_pos[0] * w)
                                 .clamp(8.0, (w - pod_w - 8.0).max(8.0));
                             let cur_y = (tc.settings.floating_menu_pos[1] * h)
@@ -10445,14 +10491,14 @@ pub fn touch_hud_editor(
                     tc.clicked = true;
                     return false;
                 }
+                crate::touch::Settings::flush_async_saves();
                 let _ = tc.settings.save_replace_preset(std::path::Path::new("."));
-                tc.settings.save_async();
                 tc.clicked = true;
                 return true;
             }
             if inside(back_r) {
                 tc.settings = ed.original.clone();
-                tc.settings.save_async();
+                crate::touch::Settings::flush_async_saves();
                 tc.clicked = true;
                 return true;
             }
@@ -10532,8 +10578,8 @@ pub fn touch_hud_editor(
                     tc.clicked = true;
                     return false;
                 }
+                crate::touch::Settings::flush_async_saves();
                 let _ = tc.settings.save_replace_preset(std::path::Path::new("."));
-                tc.settings.save_async();
                 tc.clicked = true;
                 return true;
             }
@@ -10577,10 +10623,10 @@ pub fn touch_hud_editor(
                     tc.clicked = true;
                     return false;
                 }
+                crate::touch::Settings::flush_async_saves();
                 let _ = tc
                     .settings
                     .save_new_preset(std::path::Path::new("."), &name, &desc);
-                tc.settings.save_async();
                 tc.clicked = true;
                 return true;
             }
@@ -11361,32 +11407,37 @@ pub fn touch_hud_editor(
                         let ex = wx + 12.0 + slot as f32 * (ew + 10.0);
                         if inside([ex, body_y, ew, 42.0]) {
                             if ed.selected_custom.is_none() {
-                                push_undo_snapshot(&mut ed, &tc.settings);
-                                let idx = tc.settings.custom_buttons.len();
-                                let is_goy = tc.settings.control_style == ControlStyle::GoyControl;
-                                let mut nb = if let Some(c) = ed.selected {
-                                    let mut btn = CustomButton::new(
-                                        c.default_binding_token().to_owned(),
-                                        idx,
-                                    );
-                                    btn.custom_label = c.short_label().to_owned();
-                                    let base_pl = tc.placement(c);
-                                    btn.layouts = [base_pl.clone(), base_pl.clone(), base_pl];
-                                    tc.settings.button_visibility[c as usize] = 2;
-                                    btn
+                                if tc.settings.custom_buttons.len() < 256 {
+                                    push_undo_snapshot(&mut ed, &tc.settings);
+                                    let idx = tc.settings.custom_buttons.len();
+                                    let is_goy =
+                                        tc.settings.control_style == ControlStyle::GoyControl;
+                                    let mut nb = if let Some(c) = ed.selected {
+                                        let mut btn = CustomButton::new(
+                                            c.default_binding_token().to_owned(),
+                                            idx,
+                                        );
+                                        btn.custom_label = c.short_label().to_owned();
+                                        let base_pl = tc.placement(c);
+                                        btn.layouts = [base_pl.clone(), base_pl.clone(), base_pl];
+                                        tc.settings.button_visibility[c as usize] = 2;
+                                        btn
+                                    } else {
+                                        let mut btn =
+                                            CustomButton::new("key.mouse.left".into(), idx);
+                                        btn.custom_label = format!("BTN {}", idx + 1);
+                                        btn
+                                    };
+                                    for m in 0..3 {
+                                        nb.layouts[m].use_goy_style = is_goy;
+                                    }
+                                    tc.settings.custom_buttons.push(nb);
+                                    tc.settings.save_async();
+                                    ed.selected_custom = Some(idx);
+                                    ed.selected = None;
                                 } else {
-                                    let mut btn =
-                                        CustomButton::new("key.mouse.left".into(), idx);
-                                    btn.custom_label = format!("BTN {}", idx + 1);
-                                    btn
-                                };
-                                for m in 0..3 {
-                                    nb.layouts[m].use_goy_style = is_goy;
+                                    ed.status_msg = Some("Button limit reached (256 max).".into());
                                 }
-                                tc.settings.custom_buttons.push(nb);
-                                tc.settings.save_async();
-                                ed.selected_custom = Some(idx);
-                                ed.selected = None;
                             }
                             if ed.selected_custom.is_some() {
                                 ed.picker_step = PickerStep::AskInputType { event_slot: slot };
@@ -11617,7 +11668,7 @@ pub fn touch_hud_editor(
         }
 
         // 5. Check Material 3 Moveable Floating Menu Pod with Select All & Direct Grid Snap Toggle
-        let pod_w = if ed.pod_expanded { 568.0 } else { 52.0 };
+        let (pod_w, pod_gap, widths) = editor_pod_layout(w, ed.pod_expanded);
         let pod_h = 48.0;
         let pod_x = (tc.settings.floating_menu_pos[0] * w).clamp(8.0, (w - pod_w - 8.0).max(8.0));
         let pod_y = (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - pod_h - 6.0).max(6.0));
@@ -11633,7 +11684,6 @@ pub fn touch_hud_editor(
             return false;
         }
         if ed.pod_expanded && inside([pod_x, pod_y, pod_w, pod_h]) {
-            let widths = [38.0, 38.0, 64.0, 80.0, 72.0, 56.0, 58.0, 62.0];
             let mut ix = pod_x + 50.0;
             for (btn_i, iw) in widths.into_iter().enumerate() {
                 if inside([ix, pod_y + 5.0, iw, 38.0]) {
@@ -11680,6 +11730,37 @@ pub fn touch_hud_editor(
                             });
                         }
                         4 => {
+                            // Toggle Slidable on all built-in (non-move) & custom buttons
+                            push_undo_snapshot(&mut ed, &tc.settings);
+                            let all_slidable = Control::ALL
+                                .into_iter()
+                                .filter(|&c| c != Control::Move)
+                                .all(|c| tc.settings.layouts[0][c as usize].swipeable)
+                                && tc
+                                    .settings
+                                    .custom_buttons
+                                    .iter()
+                                    .all(|b| b.layouts[0].swipeable);
+                            let next = !all_slidable;
+                            for m in 0..3 {
+                                for c in Control::ALL {
+                                    if c != Control::Move {
+                                        tc.settings.layouts[m][c as usize].swipeable = next;
+                                    }
+                                }
+                                for b in &mut tc.settings.custom_buttons {
+                                    b.layouts[m].swipeable = next;
+                                }
+                            }
+                            tc.settings.save_async();
+                            ed.status_msg = Some(if next {
+                                "Slidable: ON — Dragging a finger across buttons switches smoothly."
+                                    .into()
+                            } else {
+                                "Slidable: OFF — Buttons require separate presses.".into()
+                            });
+                        }
+                        5 => {
                             // Toggle Snap to Grid & Neighbor Edge-Sticking
                             push_undo_snapshot(&mut ed, &tc.settings);
                             tc.settings.snap_to_grid = !tc.settings.snap_to_grid;
@@ -11690,7 +11771,7 @@ pub fn touch_hud_editor(
                                 "Snap to Grid & Neighbor Buttons: OFF".into()
                             });
                         }
-                        5 => {
+                        6 => {
                             // + Add Button (supported in BOTH MCPE and GoyControl modes!)
                             if tc.settings.custom_buttons.len() < 256 {
                                 push_undo_snapshot(&mut ed, &tc.settings);
@@ -11710,9 +11791,11 @@ pub fn touch_hud_editor(
                                     ed.picker_step = PickerStep::AskInputType { event_slot: 0 };
                                 }
                                 tc.settings.save_async();
+                            } else {
+                                ed.status_msg = Some("Button limit reached (256 max).".into());
                             }
                         }
-                        6 => {
+                        7 => {
                             // Copy Selected Button
                             duplicate_selected_editor_button(&mut ed, tc);
                         }
@@ -11733,7 +11816,7 @@ pub fn touch_hud_editor(
                     tc.clicked = true;
                     return false;
                 }
-                ix += iw + 5.0;
+                ix += iw + pod_gap;
             }
         }
 

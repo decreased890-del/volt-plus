@@ -17,6 +17,16 @@ public final class IntroActivity extends android.app.Activity implements android
 
     @Override protected void onCreate(android.os.Bundle state) {
         super.onCreate(state);
+        // When returning via the home-screen icon (e.g. after browser sign-in), resume the
+        // existing task immediately instead of restarting the launcher over an active sign-in.
+        android.content.Intent launch = getIntent();
+        if (!isTaskRoot()
+                && launch != null
+                && launch.hasCategory(android.content.Intent.CATEGORY_LAUNCHER)
+                && android.content.Intent.ACTION_MAIN.equals(launch.getAction())) {
+            finish();
+            return;
+        }
         getWindow().getDecorView().setSystemUiVisibility(
                 android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
                 | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION

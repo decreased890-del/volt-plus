@@ -114,7 +114,11 @@ pub struct NativePage {
 
 impl ModList {
     pub fn load(dir: &Path) -> Self {
-        let loaded = Self::parse(&fs::read_to_string(dir.join(FILE)).unwrap_or_default());
+        let text = ["volt-mods.txt", FILE, "sunrise-mods.txt"]
+            .into_iter()
+            .find_map(|name| fs::read_to_string(dir.join(name)).ok())
+            .unwrap_or_default();
+        let loaded = Self::parse(&text);
         sync_live_state(&loaded.enabled, &loaded.disabled);
         loaded
     }
@@ -183,7 +187,7 @@ impl ModList {
     }
     pub fn save(&self, dir: &Path) {
         sync_live_state(&self.enabled, &self.disabled);
-        let path = dir.join(FILE);
+        let path = dir.join("volt-mods.txt");
         if self.enabled.is_empty()
             && self.disabled.is_empty()
             && self.keys.is_empty()
@@ -191,7 +195,13 @@ impl ModList {
         {
             return;
         }
-        let _ = fs::write(path, self.serialize());
+        let data = self.serialize();
+        let part = dir.join(format!("volt-mods.txt.{}.tmp", std::process::id()));
+        if fs::write(&part, &data).is_ok() {
+            let _ = fs::rename(part, path);
+        } else {
+            let _ = fs::write(path, &data);
+        }
     }
     pub fn is_on(&self, i: usize) -> bool {
         self.installed.get(i).is_some_and(|m| {

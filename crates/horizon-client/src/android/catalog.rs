@@ -263,7 +263,42 @@ pub(super) fn apply_low_memory_gameplay_limits(
     settings: &mut horizon_client::settings::Settings,
     low_memory: bool,
 ) {
-    if low_memory {
+    let ram_mib = horizon_client::android_runtime::total_ram_mib();
+    if horizon_client::android_runtime::is_ultra_low_ram_android() {
+        // 2 GB RAM class phones: cap spawn/meshing footprint tightly so joining a world
+        // does not hit Android LMKD or stall on chunk uploads.
+        settings.render_distance = settings.render_distance.min(4);
+        settings.simulation_distance = settings.simulation_distance.min(4);
+        settings.max_fps = settings.max_fps.min(60);
+        settings.vsync = true;
+        settings.menu_blur = 0;
+        settings.clouds = "false".into();
+        settings.particles = 2;
+        settings.entity_shadows = false;
+        settings.biome_blend = 0;
+        settings.mipmap_levels = 0;
+        settings.cutout_leaves = false;
+        settings.entity_distance = settings.entity_distance.min(0.5);
+        settings.horizon.present_mode = horizon_client::graphics::PresentMode::Fifo;
+        settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.min(512);
+        settings.horizon.texture_budget_mib = if settings.horizon.texture_budget_mib == 0 {
+            64
+        } else {
+            settings.horizon.texture_budget_mib.min(64)
+        };
+        settings.horizon.workers = 1;
+        settings.horizon.animated_textures = false;
+    } else if ram_mib > 0 && ram_mib <= 4_200 {
+        settings.render_distance = settings.render_distance.min(6);
+        settings.simulation_distance = settings.simulation_distance.min(5);
+        settings.horizon.present_mode = horizon_client::graphics::PresentMode::Fifo;
+        settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.min(1024);
+        settings.horizon.workers = if settings.horizon.workers == 0 {
+            2
+        } else {
+            settings.horizon.workers.min(2)
+        };
+    } else if low_memory {
         // Loading the initial spawn can briefly hold generated, lit and meshed chunks at once.
         // Keep the opening footprint conservative on phones where Android reports <= 6.5 GiB.
         settings.render_distance = settings.render_distance.min(8);
@@ -278,6 +313,13 @@ impl Config {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let mut config: Self = serde_json::from_value(value.clone()).unwrap_or_default();
+        if config.theme.background_mode == horizon_client::ui_theme::BackgroundMode::Solid
+            && let Some(saved_mode) = value.get("volt_background_mode").cloned().and_then(|v| {
+                serde_json::from_value::<horizon_client::ui_theme::BackgroundMode>(v).ok()
+            })
+        {
+            config.theme.background_mode = saved_mode;
+        }
         if cfg!(target_pointer_width = "32") && value.get("renderer").is_none() {
             config.renderer = RendererMode::VulkanCompatibility;
         }
@@ -295,7 +337,12 @@ impl Config {
         if value.get("renderer").is_none() && value["gpu_batching"].as_bool() == Some(true) {
             config.renderer = RendererMode::Vulkan;
         }
-        let legacy = std::fs::read(config.game_home(home).join("horizon-touch.json"))
+        let game_dir = config.game_home(home);
+        let _ = crate::rust_handoff::sync_control_settings(&game_dir);
+        crate::rust_handoff::sync_graphics_to_launcher(&game_dir);
+        let legacy = std::fs::read(game_dir.join("volt-touch.json"))
+            .or_else(|_| std::fs::read(game_dir.join("sunrise-touch.json")))
+            .or_else(|_| std::fs::read(game_dir.join("horizon-touch.json")))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
             .unwrap_or_default();
@@ -305,7 +352,27 @@ impl Config {
             .and_then(|v| v.as_u64())
             .filter(|&p| (25..=100).contains(&p))
         {
-            config.render_scale = crate::display::RenderScale::new(pct as u32);
+            let next_scale = crate::display::RenderScale::new(pct as u32);
+            if config.render_scale != next_scale {
+                config.render_scale = next_scale;
+                // Keep `.volt-applied-overrides.json` aligned with an in-game scale change
+                // so the next startup does not treat it as a new launcher override and
+                // rewrite unrelated `options.txt` / graphics / touch fields.
+                let marker = game_dir.join(".volt-applied-overrides.json");
+                if let Ok(raw) = std::fs::read_to_string(&marker)
+                    && let Ok(mut obj) = serde_json::from_str::<serde_json::Value>(&raw)
+                    && let Some(map) = obj.as_object_mut()
+                {
+                    map.insert(
+                        "render_scale".into(),
+                        serde_json::to_value(next_scale).unwrap_or(serde_json::Value::Null),
+                    );
+                    let part = marker.with_extension("partial");
+                    if std::fs::write(&part, obj.to_string()).is_ok() {
+                        let _ = std::fs::rename(part, marker);
+                    }
+                }
+            }
         }
         if !config.max_fps_unlocked_v3 {
             config.max_fps_unlocked_v2 = true;
@@ -425,7 +492,7 @@ impl Config {
         let options_path = game.join("options.txt");
         horizon_client::ui_theme::motion::set_game_animations_disabled(self.disable_game_animations);
         horizon_client::android_runtime::configure_shader_compat(self.shader_compatibility);
-        let overrides = serde_json::json!({
+        let overrides_val = serde_json::json!({
             "disable_game_animations": self.disable_game_animations,
             "shader_compatibility": self.shader_compatibility,
             "shader_pack_guard": self.shader_pack_guard,
@@ -438,39 +505,56 @@ impl Config {
             "renderer": self.renderer,
             "gesture_controls": self.gesture_controls,
             "zero_latency_touch": self.zero_latency_touch,
-        }).to_string();
+        });
+        let overrides = overrides_val.to_string();
         let marker = game.join(".volt-applied-overrides.json");
         if options_path.is_file() && !marker.exists() {
             // Upgrade: adopt existing game settings, never reset them to launcher defaults.
             let _ = std::fs::write(&marker, &overrides);
             return;
         }
-        if options_path.is_file() && std::fs::read_to_string(&marker).ok().as_deref() == Some(overrides.as_str()) {
+        let prev_val = std::fs::read_to_string(&marker)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+        if options_path.is_file() && prev_val.as_ref() == Some(&overrides_val) {
             return;
         }
-        // Preserve in-game graphics fields when changing a launcher override, too.
-        let engine_graphics = game.join("sunrise-graphics.txt");
-        if engine_graphics.is_file() {
-            let _ = std::fs::copy(&engine_graphics, game.join("horizon-graphics.txt"));
-        }
+        // Pull the latest in-game touch/graphics state BEFORE applying only the launcher
+        // switches that actually changed, so unrelated in-game edits are never overwritten.
+        let _ = crate::rust_handoff::sync_control_settings(&game);
+        crate::rust_handoff::sync_graphics_to_launcher(&game);
+        let prev_map = prev_val.as_ref().and_then(|v| v.as_object());
+        let next_map = overrides_val.as_object();
+        let first_init = !options_path.is_file() || prev_map.is_none();
+        let changed = |key: &str| -> bool {
+            first_init
+                || prev_map.and_then(|m| m.get(key)) != next_map.and_then(|m| m.get(key))
+        };
         let mut settings = horizon_client::settings::Settings::load(&options_path);
+        let mut options_dirty = !options_path.is_file();
         horizon_client::ui_theme::motion::set_game_animations_disabled(
             self.disable_game_animations,
         );
         horizon_client::android_runtime::configure_shader_compat(self.shader_compatibility);
         // The game reads it to name the switch when a start is killed with a pack picked.
-        settings.horizon.shader_pack_guard = self.shader_pack_guard;
-        if self.disable_game_animations {
-            settings.horizon.animated_textures = false;
-            settings.chunk_fade = 0.0;
-            settings.view_bobbing = false;
-            settings.menu_blur = 0;
-        } else if !self.super_perf_mode {
-            settings.horizon.animated_textures = true;
-            settings.chunk_fade = 1.0;
-            settings.view_bobbing = true;
+        if changed("shader_pack_guard") {
+            settings.horizon.shader_pack_guard = self.shader_pack_guard;
+            options_dirty = true;
         }
-        if self.super_perf_mode {
+        if changed("disable_game_animations") || changed("super_perf_mode") {
+            if self.disable_game_animations {
+                settings.horizon.animated_textures = false;
+                settings.chunk_fade = 0.0;
+                settings.view_bobbing = false;
+                settings.menu_blur = 0;
+            } else if !self.super_perf_mode {
+                settings.horizon.animated_textures = true;
+                settings.chunk_fade = 1.0;
+                settings.view_bobbing = true;
+            }
+            options_dirty = true;
+        }
+        if changed("super_perf_mode") && self.super_perf_mode {
             settings.render_distance = settings.render_distance.min(8);
             settings.simulation_distance = settings.simulation_distance.min(6);
             settings.menu_blur = 0;
@@ -481,87 +565,125 @@ impl Config {
             settings.smooth_lighting = false;
             settings.graphics_preset = "fast".into();
             settings.horizon.upload_budget_kib = 1536;
+            options_dirty = true;
         }
-        settings.horizon.battery = self.battery_perf_mode;
-        if self.battery_perf_mode {
-            settings.render_distance = settings.render_distance.min(8);
-            settings.simulation_distance = settings.simulation_distance.min(5);
-            settings.max_fps = 60;
-            settings.vsync = true;
-            settings.menu_blur = 0;
-            settings.horizon.present_mode = horizon_client::graphics::PresentMode::Fifo;
-        } else if self.max_fps_mode || self.super_perf_mode {
-            settings.max_fps = 260;
-            settings.vsync = false;
-            settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
-            settings.inactivity_fps_limit = "minimized".into();
-        } else if !settings.vsync || settings.max_fps >= 260 {
-            settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
-            settings.inactivity_fps_limit = "minimized".into();
+        if changed("battery_perf_mode") || changed("max_fps_mode") || changed("super_perf_mode") {
+            settings.horizon.battery = self.battery_perf_mode;
+            if self.battery_perf_mode {
+                settings.render_distance = settings.render_distance.min(8);
+                settings.simulation_distance = settings.simulation_distance.min(5);
+                settings.max_fps = 60;
+                settings.vsync = true;
+                settings.menu_blur = 0;
+                settings.horizon.present_mode = horizon_client::graphics::PresentMode::Fifo;
+            } else if self.super_perf_mode
+                || (self.max_fps_mode && !horizon_client::android_runtime::is_ultra_low_ram_android())
+            {
+                let low_ram = horizon_client::android_runtime::is_low_ram_android();
+                settings.max_fps = if low_ram && !self.super_perf_mode { 60 } else { 260 };
+                settings.vsync = low_ram && !self.super_perf_mode;
+                settings.horizon.present_mode = if low_ram && !self.super_perf_mode {
+                    horizon_client::graphics::PresentMode::Fifo
+                } else {
+                    horizon_client::graphics::PresentMode::Immediate
+                };
+                settings.inactivity_fps_limit = "minimized".into();
+            } else if !settings.vsync || settings.max_fps >= 260 {
+                settings.horizon.present_mode = if horizon_client::android_runtime::is_low_ram_android() {
+                    horizon_client::graphics::PresentMode::Fifo
+                } else {
+                    horizon_client::graphics::PresentMode::Immediate
+                };
+                settings.inactivity_fps_limit = "minimized".into();
+            }
+            options_dirty = true;
         }
-        if self.fast_chunk_upload {
-            settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.max(4096);
-        } else if !self.super_perf_mode {
-            settings.horizon.upload_budget_kib = 2048;
+        if changed("fast_chunk_upload") || changed("super_perf_mode") {
+            let ultra_low = horizon_client::android_runtime::is_ultra_low_ram_android();
+            if self.fast_chunk_upload {
+                let target = if ultra_low { 1024 } else { 4096 };
+                settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.max(target);
+            } else if !self.super_perf_mode {
+                settings.horizon.upload_budget_kib = if ultra_low { 512 } else { 2048 };
+            }
+            options_dirty = true;
         }
-        settings.horizon.cave_culling = true;
-        settings.horizon.entity_culling = true;
-        // Precise pacing spin-waits the end of every frame; on a phone that is a core busy for
-        // nothing, and the heat it makes is the stutter that follows. Battery Mode already asks
-        // for VSync, so the sleeping clock is what keeps the frame on time.
-        settings.horizon.pacing = horizon_client::graphics::Pacing::Efficient;
+        if first_init {
+            settings.horizon.cave_culling = true;
+            settings.horizon.entity_culling = true;
+            // Precise pacing spin-waits the end of every frame; on a phone that is a core busy for
+            // nothing, and the heat it makes is the stutter that follows. Battery Mode already asks
+            // for VSync, so the sleeping clock is what keeps the frame on time.
+            settings.horizon.pacing = horizon_client::graphics::Pacing::Efficient;
+            apply_low_memory_gameplay_limits(
+                &mut settings,
+                cfg!(target_os = "android")
+                    && horizon_client::android_runtime::is_low_ram_android(),
+            );
+            options_dirty = true;
+        }
+        let mut touch_patches: Vec<(&str, serde_json::Value)> = Vec::new();
         // Playing with Discord on top of the game (voice chat, the overlay) leaves far less room
-        // for frames: whatever else this settings page does, that session never has to pay for
-        // animated textures' re-uploads, a blurred backdrop, view bobbing and a long render
-        // distance at once. Applied when the switch goes on, so turning any of them back up
-        // inside the game afterwards is the player's choice and stays.
-        if self.discord_overlay_mode {
+        // for frames. Applied only when the switch is turned on, so turning any setting back up
+        // inside the game afterwards stays.
+        if changed("discord_overlay_mode") && self.discord_overlay_mode {
             settings.horizon.animated_textures = false;
             settings.menu_blur = 0;
             settings.view_bobbing = false;
             settings.render_distance = settings.render_distance.min(12);
             settings.simulation_distance = settings.simulation_distance.min(8);
             settings.horizon.entity_culling = true;
-            // Read and write under the settings page (`horizon-touch.json`), where the game's
-            // touch overlay keeps them.
-            let touch_path = game.join("horizon-touch.json");
-            let mut touch = horizon_client::touch::Settings::load_from(&touch_path);
-            if !touch.overlay_show_in_gameplay || touch.overlay_hide_in_menus {
-                touch.overlay_show_in_gameplay = true;
-                touch.overlay_hide_in_menus = false;
-                let _ = touch.save_to(&touch_path);
-            }
+            touch_patches.push(("overlay_show_in_gameplay", serde_json::Value::Bool(true)));
+            touch_patches.push(("overlay_hide_in_menus", serde_json::Value::Bool(false)));
+            options_dirty = true;
         }
-        if !(self.render_scale.percent() == 100 && settings.horizon.resolution_scale > 100) {
+        if changed("render_scale")
+            && !(self.render_scale.percent() == 100 && settings.horizon.resolution_scale > 100)
+        {
             settings.horizon.resolution_scale = self.render_scale.percent().clamp(25, 100);
+            options_dirty = true;
         }
-        match self.renderer {
-            RendererMode::OpenGl => {
-                settings.horizon.api = horizon_client::graphics::GraphicsApi::OpenGl;
-                settings.file.set("preferredGraphicsBackend", horizon_client::options_file::V::Str("opengl".into()));
+        if changed("renderer") {
+            match self.renderer {
+                RendererMode::OpenGl => {
+                    settings.horizon.api = horizon_client::graphics::GraphicsApi::OpenGl;
+                    settings.file.set("preferredGraphicsBackend", horizon_client::options_file::V::Str("opengl".into()));
+                }
+                RendererMode::Vulkan | RendererMode::VulkanCompatibility => {
+                    settings.horizon.api = horizon_client::graphics::GraphicsApi::Vulkan;
+                    settings.file.set("preferredGraphicsBackend", horizon_client::options_file::V::Str("vulkan".into()));
+                }
             }
-            RendererMode::Vulkan | RendererMode::VulkanCompatibility => {
-                settings.horizon.api = horizon_client::graphics::GraphicsApi::Vulkan;
-                settings.file.set("preferredGraphicsBackend", horizon_client::options_file::V::Str("vulkan".into()));
-            }
+            options_dirty = true;
         }
-        apply_low_memory_gameplay_limits(
-            &mut settings,
-            cfg!(target_os = "android") && horizon_client::android_runtime::is_low_ram_android(),
-        );
-        settings.save(&options_path);
-        let _ = std::fs::copy(
-            game.join("horizon-graphics.txt"),
-            game.join("sunrise-graphics.txt"),
-        );
-        let touch_path = game.join("horizon-touch.json");
-        let mut touch_cfg = horizon_client::touch::Settings::load_from(&touch_path);
-        touch_cfg.disable_game_animations = self.disable_game_animations;
-        touch_cfg.gesture_controls = self.gesture_controls;
-        touch_cfg.resolution_scale_percent = self.render_scale.percent().clamp(25, 100);
-        touch_cfg.zero_latency_touch = self.zero_latency_touch;
-        let _ = touch_cfg.save_to(&touch_path);
-        let _ = std::fs::copy(&touch_path, game.join("sunrise-touch.json"));
+        if options_dirty {
+            crate::rust_handoff::save_launcher_options(&options_path, &settings);
+        }
+        if changed("disable_game_animations") {
+            touch_patches.push((
+                "disable_game_animations",
+                serde_json::Value::Bool(self.disable_game_animations),
+            ));
+        }
+        if changed("gesture_controls") {
+            touch_patches.push((
+                "gesture_controls",
+                serde_json::Value::Bool(self.gesture_controls),
+            ));
+        }
+        if changed("render_scale") {
+            touch_patches.push((
+                "resolution_scale_percent",
+                serde_json::json!(self.render_scale.percent().clamp(25, 100)),
+            ));
+        }
+        if changed("zero_latency_touch") {
+            touch_patches.push((
+                "zero_latency_touch",
+                serde_json::Value::Bool(self.zero_latency_touch),
+            ));
+        }
+        crate::rust_handoff::patch_touch_fields(&game, &touch_patches);
         // Mark only after all launcher overrides have been applied. Future starts leave
         // the game's own values alone until these launcher switches change.
         let part = marker.with_extension("partial");
@@ -606,14 +728,13 @@ pub enum Page {
     Shaders,
     Compiler,
     Installed,
-    Replays,
     Settings,
     Skins,
     Music,
     SkinOnline,
 }
 impl Page {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 9] = [
         Self::Play,
         Self::Worlds,
         Self::Mods,
@@ -621,7 +742,6 @@ impl Page {
         Self::ControlsStudio,
         Self::Shaders,
         Self::Installed,
-        Self::Replays,
         Self::Settings,
         Self::Skins,
     ];
@@ -636,7 +756,6 @@ impl Page {
             Page::Shaders => "Shaders",
             Page::Compiler => "Compiler",
             Page::Installed => "Installed",
-            Page::Replays => "Replays",
             Page::Settings => "Settings",
             Page::Skins => "Skins",
             Page::Music => "Musics",
@@ -645,6 +764,9 @@ impl Page {
     }
     pub fn is_catalog(self) -> bool {
         matches!(self, Self::Packs | Self::Mods | Self::Shaders)
+    }
+    pub fn is_discover(self) -> bool {
+        matches!(self, Self::Mods | Self::Packs | Self::Shaders | Self::Worlds)
     }
 }
 enum Reply {
@@ -994,6 +1116,7 @@ pub struct Catalog {
     cancelled: Arc<AtomicBool>,
     failed: Option<(browser::SourceId, String)>,
     pub page: Page,
+    pub discover_page: Page,
     pub query: String,
     pub results: Vec<Project>,
     pub icons: HashMap<String, (u32, u32, Vec<u8>)>,
@@ -1107,6 +1230,7 @@ impl Catalog {
             cancelled: Arc::new(AtomicBool::new(false)),
             failed: None,
             page: Page::Play,
+            discover_page: Page::Mods,
             query: String::new(),
             results: vec![],
             replays_sub_tab: ReplaysSubTab::Raw,
@@ -1547,9 +1671,25 @@ impl Catalog {
                     }
                     horizon_client::content_files::Kind::Mods => name
                         .strip_suffix(".hmod")
+                        .or_else(|| name.strip_suffix(".smod"))
                         .or_else(|| name.strip_suffix(".hnmod"))
                         .or_else(|| name.strip_suffix(".jar"))
-                        .is_some_and(|id| on.enabled.contains(id) && !on.disabled.contains(id)),
+                        .is_some_and(|raw_id| {
+                            let base_id = raw_id
+                                .find('-')
+                                .filter(|&i| {
+                                    raw_id[i + 1..]
+                                        .chars()
+                                        .next()
+                                        .is_some_and(|c| c.is_ascii_digit())
+                                })
+                                .map(|i| &raw_id[..i])
+                                .unwrap_or(raw_id);
+                            let clean_id = horizon_client::jar_transpiler::sanitize_mod_id(base_id);
+                            [raw_id, base_id, clean_id.as_str()]
+                                .into_iter()
+                                .any(|id| on.enabled.contains(id) && !on.disabled.contains(id))
+                        }),
                 };
                 let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
                 let badge = match kind {
@@ -1911,6 +2051,7 @@ impl Catalog {
 
     pub fn refresh_fm(&mut self, home: &Path) {
         let game = self.config.game_home(home);
+        horizon_client::internet_music::register_extra_root(&game);
         match crate::document_store::list_fm_dir(home, &game, &self.fm_current_dir) {
             Ok(entries) => {
                 self.fm_selected
@@ -2010,6 +2151,7 @@ impl Catalog {
         let game = self.config.game_home(home);
         match crate::document_store::fm_paste(home, &game, &sources, is_cut, &self.fm_current_dir) {
             Ok(count) => {
+                horizon_client::internet_music::invalidate_offline_cache();
                 if is_cut {
                     self.fm_clipboard = None;
                 }
@@ -2034,6 +2176,7 @@ impl Catalog {
         let game = self.config.game_home(home);
         match crate::document_store::fm_delete(home, &game, &paths) {
             Ok(count) => {
+                horizon_client::internet_music::invalidate_offline_cache();
                 self.fm_selected.clear();
                 self.status = format!("Deleted {count} item(s).");
                 self.refresh(home);
@@ -2052,6 +2195,7 @@ impl Catalog {
         let new_name = self.fm_input_text.trim().to_owned();
         match crate::document_store::fm_rename(home, &game, &target_rel, &new_name) {
             Ok(_) => {
+                horizon_client::internet_music::invalidate_offline_cache();
                 self.fm_modal = None;
                 self.editing = None;
                 self.fm_selected.clear();
@@ -2073,6 +2217,7 @@ impl Catalog {
         let folder_name = self.fm_input_text.trim().to_owned();
         match crate::document_store::fm_mkdir(home, &game, &self.fm_current_dir, &folder_name) {
             Ok(_) => {
+                horizon_client::internet_music::invalidate_offline_cache();
                 self.fm_modal = None;
                 self.editing = None;
                 crate::platform::hide();
@@ -2956,9 +3101,7 @@ impl Catalog {
     }
     pub fn browse(&mut self, home: &Path) {
         self.searches.cancel_interest();
-        if self.page == Page::Replays {
-            self.refresh_replays(home);
-        } else if self.page.is_catalog() {
+        if self.page.is_catalog() {
             self.request_search(home, false);
         }
     }
@@ -3314,11 +3457,12 @@ impl Catalog {
                                 )?
                             } else {
                                 if let Some(pack_name) = activated {
+                                    crate::rust_handoff::sync_graphics_to_launcher(&game);
                                     let options_path = game.join("options.txt");
                                     let mut settings =
                                         horizon_client::settings::Settings::load(&options_path);
                                     settings.horizon.shader_pack = pack_name.clone();
-                                    settings.save(&options_path);
+                                    crate::rust_handoff::save_launcher_options(&options_path, &settings);
                                     // Picking a pack is the player's decision to try it.
                                     horizon_client::shader_guard::unblock(&game, &pack_name);
                                 }
@@ -3417,6 +3561,7 @@ impl Catalog {
             return;
         };
         let game = self.config.game_home(home);
+        crate::rust_handoff::sync_graphics_to_launcher(&game);
         let path = game.join("options.txt");
         let mut settings = horizon_client::settings::Settings::load(&path);
         match item.kind {
@@ -3432,6 +3577,14 @@ impl Catalog {
                         let _ = horizon_client::jar_transpiler::install_builtin_horizon_mod(bid, &game);
                     }
                     on.save(&game);
+                    let legacy_mods = game.join("horizon-mods.txt");
+                    if legacy_mods.is_file() {
+                        let _ = std::fs::remove_file(&legacy_mods);
+                    }
+                    let sunrise_mods = game.join("sunrise-mods.txt");
+                    if sunrise_mods.is_file() {
+                        let _ = std::fs::copy(game.join("volt-mods.txt"), &sunrise_mods);
+                    }
                     self.status = "Mod updated and ready in-game".into();
                     self.refresh(home);
                     return;
@@ -3462,6 +3615,14 @@ impl Catalog {
                     }
                 }
                 on.save(&game);
+                let legacy_mods = game.join("horizon-mods.txt");
+                if legacy_mods.is_file() {
+                    let _ = std::fs::remove_file(&legacy_mods);
+                }
+                let sunrise_mods = game.join("sunrise-mods.txt");
+                if sunrise_mods.is_file() {
+                    let _ = std::fs::copy(game.join("volt-mods.txt"), &sunrise_mods);
+                }
             }
             horizon_client::content_files::Kind::Packs => {
                 let id = format!("file/{}", item.file);
@@ -3470,7 +3631,7 @@ impl Catalog {
                 } else {
                     settings.resource_packs.push(id);
                 }
-                settings.save(&path);
+                crate::rust_handoff::save_launcher_options(&path, &settings);
             }
             horizon_client::content_files::Kind::Shaders => {
                 settings.horizon.shader_pack = if item.enabled {
@@ -3478,7 +3639,7 @@ impl Catalog {
                 } else {
                     item.file.clone()
                 };
-                settings.save(&path);
+                crate::rust_handoff::save_launcher_options(&path, &settings);
                 if !item.enabled && !item.file.is_empty() {
                     // Picking a pack again is the player's decision to retry it.
                     horizon_client::shader_guard::unblock(&game, &item.file);
@@ -3572,6 +3733,7 @@ impl Catalog {
             let mut installed = Installed::load(&game);
             installed.entries.retain(|e| e.file != relative);
             installed.save(&game)?;
+            crate::rust_handoff::sync_graphics_to_launcher(&game);
             let path = game.join("options.txt");
             let mut settings = horizon_client::settings::Settings::load(&path);
             if item.kind == horizon_client::content_files::Kind::Packs {
@@ -3584,7 +3746,7 @@ impl Catalog {
             {
                 settings.horizon.shader_pack.clear();
             }
-            settings.save(&path);
+            crate::rust_handoff::save_launcher_options(&path, &settings);
             if item.kind == horizon_client::content_files::Kind::Mods {
                 let mut on = horizon_client::mod_list::ModList::load(&game);
                 if let Some(id) = item
@@ -4115,17 +4277,21 @@ impl Catalog {
                         &self.config.custom_profile_name,
                     );
                     self.config.custom_profile_name = clean.clone();
+                    let _ = crate::rust_handoff::sync_control_settings(&game_home);
                     let mut touch = horizon_client::touch::Settings::load_from(
-                        &game_home.join("horizon-touch.json"),
+                        &game_home.join("volt-touch.json"),
                     );
                     touch.active_profile = clean.clone();
-                    let _ = touch.save_profile(&game_home, &clean);
+                    if touch.save_profile(&game_home, &clean).is_ok() {
+                        crate::rust_handoff::mirror_launcher_touch(&game_home);
+                    }
                     self.status =
                         format!("Saved controls as '{clean}' in controlmap/{clean}.json.");
                 } else if self.editing == Some("profile_desc") {
                     let game_home = self.config.game_home(home);
+                    let _ = crate::rust_handoff::sync_control_settings(&game_home);
                     let mut touch = horizon_client::touch::Settings::load_from(
-                        &game_home.join("horizon-touch.json"),
+                        &game_home.join("volt-touch.json"),
                     );
                     let name = self.config.custom_profile_name.trim().to_owned();
                     let desc = self.config.custom_profile_desc.trim().to_owned();
@@ -4134,7 +4300,9 @@ impl Catalog {
                             touch.preset_name = name.clone();
                         }
                         touch.preset_description = desc;
-                        let _ = touch.save_replace_preset(&game_home);
+                        if touch.save_replace_preset(&game_home).is_ok() {
+                            crate::rust_handoff::mirror_launcher_touch(&game_home);
+                        }
                         self.status = format!(
                             "Updated {} preset '{}'.",
                             touch.control_style.label(),
@@ -4158,7 +4326,9 @@ impl Catalog {
                                 final_name
                             );
                         } else {
-                            let _ = touch.save_new_preset(&game_home, &final_name, &desc);
+                            if touch.save_new_preset(&game_home, &final_name, &desc).is_ok() {
+                                crate::rust_handoff::mirror_launcher_touch(&game_home);
+                            }
                             self.status = format!(
                                 "Saved new {} preset '{}' (controls/{}/{}.json).",
                                 touch.control_style.label(),

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib.util
-import hashlib
 import json
 import sys
 import tempfile
@@ -70,11 +69,22 @@ class AndroidRustBundleTests(unittest.TestCase):
             self.assertGreater(spec["size"], 50_000_000)
 
     def test_build_uses_v091_ui_engine_with_coherent_native_libraries(self) -> None:
-        build = (ROOT / 'tools/android_build.py').read_text()
-        self.assertIn('volt_engine_ui.build', build)
-        self.assertIn('volt_engine_ui.remove_stock_rust_dylibs(staging)', build)
-        self.assertEqual(fetch_starling_apk.PINNED_APKS['arm64-v8a']['sha256'],
-                         '80e89b49419097390dc481e032faaaed467a53fb681b8de5a5c721dd263aaf2f')
+        build = (ROOT / "tools/android_build.py").read_text(encoding="utf-8")
+        self.assertIn("fetch_starling_apk.fetch_and_stage(", build)
+        self.assertIn("volt_engine_ui.build(", build)
+        self.assertIn("volt_engine_ui.prepare_staging_for_engine(staging, args.abi)", build)
+        self.assertIn("save_sunrise_crash_symbols(", build)
+        self.assertTrue((ROOT / "tools/volt_engine_ui.py").is_file())
+        self.assertTrue((ROOT / "packaging/android/engine-ui/volt-ui.patch").is_file())
+        self.assertTrue((ROOT / "packaging/android/engine-ui/assets/volt-mark.rgba").is_file())
+        self.assertEqual(
+            fetch_starling_apk.RELEASE_BASE_URL,
+            "https://github.com/starling-client/starling/releases/download/v0.9.1",
+        )
+        self.assertEqual(
+            fetch_starling_apk.PINNED_APKS["arm64-v8a"]["sha256"],
+            "80e89b49419097390dc481e032faaaed467a53fb681b8de5a5c721dd263aaf2f",
+        )
 
     def test_fixture_apk_unpacks_all_native_libs_including_dylibs_and_passes_release_audit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
@@ -249,11 +259,30 @@ class AndroidRustBundleTests(unittest.TestCase):
         self.assertIn("getPackageInfo(getPackageName(), 0).versionName", starling_activity)
         self.assertNotIn("void preferRefreshRate(final float hz)", starling_activity)
         self.assertNotIn("writeSealedAccountSecret", starling_activity)
+        # Direct-game launch anchors Starling's bootstrap root to getFilesDir(), prepares
+        # launcher-play before native startup, preserves EXTRA_GAME_FOLDER on restart, and
+        # returns in-game "Launcher" restarts back to Volt Plus instead of Starling's dashboard.
+        self.assertIn("context.getFilesDir().getAbsolutePath()", starling_activity)
+        self.assertNotIn("selected : sharedFolder(this)", starling_activity)
+        self.assertLess(
+            starling_activity.index("prepareDirectGameLaunch(this);"),
+            starling_activity.index("onStorage(gameFolder());"),
+        )
+        self.assertIn("again.putExtra(EXTRA_GAME_FOLDER, gameFolder());", starling_activity)
+        self.assertIn('"dev.horizon.android.HorizonActivity"', starling_activity)
+        self.assertIn("protected void onNewIntent(Intent intent)", starling_activity)
+
         launcher_activity = (starling_pkg / "LauncherActivity.java").read_text(encoding="utf-8")
-        self.assertEqual(hashlib.sha256((starling_pkg / 'LauncherActivity.java').read_bytes()).hexdigest(),
-                         '4a5408b5817b5739c72ffff442a4883f65c7db8c95b3c97bab956a9c3ceb600f')
         self.assertNotIn("private boolean alive(int pid)", launcher_activity)
         self.assertIn('new File("/proc/" + after).exists()', launcher_activity)
+        self.assertIn("StarlingActivity.consumeLauncherOpen(this)", launcher_activity)
+        self.assertIn("StarlingActivity.openHostLauncher(this)", launcher_activity)
+        self.assertIn("StarlingActivity.directGameIntent(this, requested)", launcher_activity)
+        self.assertNotIn("new Intent(this, GameActivity.class)", launcher_activity)
+
+        diagnostics_activity = (starling_pkg / "DiagnosticsActivity.java").read_text(encoding="utf-8")
+        self.assertIn("StarlingActivity.directGameIntent(DiagnosticsActivity.this, null)", diagnostics_activity)
+        self.assertNotIn("new Intent(DiagnosticsActivity.this, GameActivity.class)", diagnostics_activity)
 
         runtime_gradle = (ROOT / "packaging/android/starling-runtime/build.gradle").read_text(encoding="utf-8")
         app_gradle = (ROOT / "packaging/android/build.gradle").read_text(encoding="utf-8")
@@ -274,9 +303,19 @@ class AndroidRustBundleTests(unittest.TestCase):
     def test_android_rust_game_uses_the_launcher_game_directory(self) -> None:
         catalog = (ROOT / "crates/horizon-client/src/android/catalog.rs").read_text(encoding="utf-8")
         handoff = (ROOT / "crates/horizon-client/src/android/rust_handoff.rs").read_text(encoding="utf-8")
+        launcher = (ROOT / "crates/horizon-client/src/android/launcher.rs").read_text(encoding="utf-8")
         self.assertNotIn('home.join("Rust")', catalog)
         self.assertIn('lines.push("--game-dir".into());', handoff)
         self.assertIn("lines.push(handoff.game_home.to_string_lossy().into_owned());", handoff)
+        # Volt-only BackgroundMode values are normalized for Starling v0.9.1's Config::load
+        # (so it does not unwrap_or_default to open_directly = false) and restored on reload.
+        self.assertIn('"volt_background_mode"', handoff)
+        self.assertIn('matches!(mode, "solid" | "gradient")', handoff)
+        self.assertIn('"volt_background_mode"', catalog)
+        # Tapping Play while background session pre-warm is running queues launch on completion.
+        action = launcher[launcher.index("fn action(&mut self, events: &ActiveEventLoop)"):]
+        self.assertIn("if self.session_worker.is_some()", action[:800])
+        self.assertIn("self.launching = true;", action[:800])
 
 
 if __name__ == "__main__":

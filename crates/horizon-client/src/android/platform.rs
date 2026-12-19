@@ -323,15 +323,57 @@ pub fn cache_dir() -> Option<std::path::PathBuf> {
 pub fn open_repository() -> bool {
     open_url("https://github.com/decreased890-del/volt-plus")
 }
+fn map_to_game_folder_id(id: &str) -> String {
+    let trimmed = id.trim().trim_matches('/');
+    if trimmed.is_empty() || trimmed == "horizon" || trimmed == "starling" {
+        return "starling".to_owned();
+    }
+    if trimmed.starts_with("starling/") {
+        return trimmed.to_owned();
+    }
+    if trimmed == "musics" || trimmed.starts_with("musics/") {
+        return format!("starling/{trimmed}");
+    }
+    if trimmed == "reports" || trimmed == "recordings" {
+        return "starling".to_owned();
+    }
+    if let Some(rest) = trimmed.strip_prefix('p') {
+        if let Some((num, tail)) = rest.split_once('/') {
+            if !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit()) {
+                let (folder, sub) = match tail.split_once('/') {
+                    Some((f, s)) => (f, Some(s)),
+                    None => (tail, None),
+                };
+                let mapped = match folder {
+                    "worlds" => "saves",
+                    "packs" => "resourcepacks",
+                    "shaders" => "shaderpacks",
+                    "mods" => "mods",
+                    "configuration" => "config",
+                    "musics" => "musics",
+                    "raw_replays" | "rendered_replays" => "replays",
+                    _ => return "starling".to_owned(),
+                };
+                return match sub {
+                    Some(s) if !s.is_empty() => format!("starling/{mapped}/{s}"),
+                    _ => format!("starling/{mapped}"),
+                };
+            }
+        }
+    }
+    "starling".to_owned()
+}
+
 /// Browse our SAF directory through the system file manager, never a private path.
 pub fn open_documents(id: &str) -> bool {
+    let doc_id = map_to_game_folder_id(id);
     with_context(|env, activity| {
         let package = env
             .call_method(activity, "getPackageName", "()Ljava/lang/String;", &[])?
             .l()?;
         let package: String = env.get_string((&package).into())?.into();
         let authority = JObject::from(env.new_string(format!("{package}.documents"))?);
-        let document = JObject::from(env.new_string(id)?);
+        let document = JObject::from(env.new_string(&doc_id)?);
         let uri = env
             .call_static_method(
                 "android/provider/DocumentsContract",
@@ -523,6 +565,14 @@ pub fn show(text: &str) {
 pub fn show_multiline(text: &str) {
     show_editor(text, true);
 }
+pub fn show_key_capture() {
+    MULTILINE.with(|mode| mode.set(false));
+    if crate::native_ime::show_key_capture() {
+        EDIT.with(|e| *e.borrow_mut() = Some(String::new()));
+    } else {
+        log::warn!("Android system keyboard is unavailable");
+    }
+}
 fn show_editor(text: &str, multiline: bool) {
     MULTILINE.with(|mode| mode.set(multiline));
     if crate::native_ime::show(text) {
@@ -565,7 +615,7 @@ pub fn field_at(p: [f32; 2]) -> bool {
     })
 }
 
-/// Only Microsoft's device-code verification pages can be opened by the login panel.
+/// Only Microsoft's sign-in/verification pages and Ely.by's account pages can be opened by the login panel.
 pub fn open_login_url(url: &str) -> Result<(), String> {
     let fixed = [
         "https://www.microsoft.com/link",
@@ -573,6 +623,8 @@ pub fn open_login_url(url: &str) -> Result<(), String> {
         "https://microsoft.com/devicelogin",
         "https://www.microsoft.com/devicelogin",
         "https://aka.ms/mce-reviewappid",
+        "https://ely.by/register",
+        "https://ely.by/skins",
     ]
     .contains(&url);
     let verification = url::Url::parse(url).is_ok_and(|u| {
@@ -602,7 +654,7 @@ pub fn open_login_url(url: &str) -> Result<(), String> {
             && u.fragment().is_none()
     });
     if !fixed && !authorize && !verification {
-        return Err("Unexpected Microsoft sign-in URL.".into());
+        return Err("Unexpected sign-in URL.".into());
     }
     crate::APP.with(|slot| {
         let app = slot.borrow();
@@ -794,6 +846,68 @@ pub fn apply_high_refresh_rate(preferred_hz: u16) {
             "applyHighRefreshRate",
             "(Landroid/app/Activity;I)V",
             &[JValue::Object(activity), JValue::Int(i32::from(preferred_hz))],
+        )?;
+        Ok(())
+    });
+}
+
+/// Whether launching `player_folder` will run stock Starling v0.9.1 for active Compile v2 mods.
+pub fn is_stock_runtime_pending(player_folder: &std::path::Path) -> bool {
+    let player_str = player_folder.to_string_lossy().into_owned();
+    with_context(|env, activity| {
+        let j_player = JObject::from(env.new_string(&player_str)?);
+        env.call_method(
+            activity,
+            "isStockRuntimePending",
+            "(Ljava/lang/String;)Z",
+            &[JValue::Object(&j_player)],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+/// Returns the next launch to the patched Volt UI engine.
+pub fn clear_stock_runtime() {
+    let _ = with_context(|env, activity| {
+        env.call_method(activity, "clearStockRuntime", "()V", &[])?;
+        Ok(())
+    });
+}
+
+/// Comma-separated active mixin mod IDs paused in Volt UI until the user opts into the base runtime.
+pub fn pending_mixin_mods(player_folder: &std::path::Path) -> String {
+    let player_str = player_folder.to_string_lossy().into_owned();
+    with_context(|env, activity| {
+        let j_player = JObject::from(env.new_string(&player_str)?);
+        let obj = env
+            .call_method(
+                activity,
+                "pendingMixinMods",
+                "(Ljava/lang/String;)Ljava/lang/String;",
+                &[JValue::Object(&j_player)],
+            )?
+            .l()?;
+        if obj.is_null() {
+            return Ok(String::new());
+        }
+        let text = jni::objects::JString::from(obj);
+        let value: String = env.get_string(&text)?.into();
+        Ok(value)
+    })
+    .unwrap_or_default()
+}
+
+/// Opens an explicit confirmation dialog before opting `player_folder` into the base v0.9.1 runtime.
+pub fn confirm_compat_runtime(player_folder: &std::path::Path) {
+    let player_str = player_folder.to_string_lossy().into_owned();
+    let _ = with_context(|env, activity| {
+        let j_player = JObject::from(env.new_string(&player_str)?);
+        env.call_method(
+            activity,
+            "confirmCompatRuntime",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&j_player)],
         )?;
         Ok(())
     });

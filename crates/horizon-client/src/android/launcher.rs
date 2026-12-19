@@ -59,6 +59,8 @@ pub(super) struct Launcher {
     install_cancelled: Arc<std::sync::atomic::AtomicBool>,
     install_transfer: crate::catalog::TransferTracker,
     installed_cache: Option<(Instant, bool)>,
+    pub(super) stock_runtime_cache: Option<(Instant, PathBuf, bool)>,
+    pub(super) pending_mixins_cache: Option<(Instant, PathBuf, String)>,
     road_game: Option<cross_road::RoadGame>,
     auto_launch_after_install: bool,
     pub(super) anim: pages::AnimState,
@@ -152,6 +154,17 @@ pub(super) struct Launcher {
     pub(super) last_save_flush: Instant,
     save_tx: mpsc::Sender<LauncherSaveJob>,
     launcher_explicit_opengl: bool,
+    last_redraw_at: Instant,
+    last_rendered_at: Instant,
+    consecutive_skipped_frames: u32,
+    consecutive_render_errors: u32,
+    rendered_frames_since_open: u32,
+    vulkan_opened_at: Instant,
+    vulkan_guard: Option<horizon_client::android_runtime::graphics_startup::Startup>,
+    launcher_vulkan_verified: bool,
+    render_fallback_attempted: bool,
+    opengl_reopen_attempted: bool,
+    wallpaper_fallback_disabled: bool,
 }
 
 enum LauncherSaveJob {
@@ -199,14 +212,17 @@ fn spawn_launcher_save_worker() -> mpsc::Sender<LauncherSaveJob> {
                     if let Some(dir) = path.parent() {
                         let _ = std::fs::create_dir_all(dir);
                     }
-                    s.save(&path);
+                    crate::rust_handoff::save_launcher_options(&path, &s);
                 }
                 if let Some((game_home, mut t)) = touch {
                     let _ = std::fs::create_dir_all(&game_home);
-                    if !t.is_default_preset() {
-                        let _ = t.save_replace_preset(&game_home);
+                    let saved = if !t.is_default_preset() {
+                        t.save_replace_preset(&game_home).is_ok()
                     } else {
-                        let _ = t.save_to(&game_home.join("horizon-touch.json"));
+                        t.save_to(&game_home.join("volt-touch.json")).is_ok()
+                    };
+                    if saved {
+                        crate::rust_handoff::mirror_launcher_touch(&game_home);
                     }
                 }
                 if let Some(ack) = flush_ack {
@@ -232,6 +248,35 @@ impl Launcher {
         ready
     }
 
+    /// Whether tapping Play for the currently selected profile will boot stock Starling v0.9.1
+    /// for active Compile v2 native mods (cached briefly per profile folder).
+    pub(super) fn stock_runtime_pending_for_display(&mut self) -> bool {
+        let game_home = self.catalog.config.game_home(&self.home);
+        if let Some((checked, cached_home, pending)) = self.stock_runtime_cache.as_ref()
+            && checked.elapsed() < Duration::from_secs(2)
+            && *cached_home == game_home
+        {
+            return *pending;
+        }
+        let pending = crate::platform::is_stock_runtime_pending(&game_home);
+        self.stock_runtime_cache = Some((Instant::now(), game_home, pending));
+        pending
+    }
+
+    /// Comma-separated active mixin mod IDs paused to keep Volt UI (cached briefly per profile).
+    pub(super) fn pending_mixins_for_display(&mut self) -> String {
+        let game_home = self.catalog.config.game_home(&self.home);
+        if let Some((checked, cached_home, mixins)) = self.pending_mixins_cache.as_ref()
+            && checked.elapsed() < Duration::from_secs(2)
+            && *cached_home == game_home
+        {
+            return mixins.clone();
+        }
+        let mixins = crate::platform::pending_mixin_mods(&game_home);
+        self.pending_mixins_cache = Some((Instant::now(), game_home, mixins.clone()));
+        mixins
+    }
+
     /// Whether a new wallpaper video frame should be pulled this redraw.
     /// Pulling a frame copies a full-screen RGBA image through JNI and
     /// re-uploads it as a texture, which saturates the memory bandwidth of
@@ -248,6 +293,31 @@ impl Launcher {
         true
     }
 
+    fn live_wallpaper_disabled(&self) -> bool {
+        let ram_mib = horizon_client::android_runtime::total_ram_mib();
+        self.wallpaper_fallback_disabled
+            || cfg!(target_pointer_width = "32")
+            || (ram_mib > 0 && ram_mib <= 4_200)
+    }
+    fn launcher_wallpaper_size(size: [u32; 2], viewport: [u32; 2]) -> [u32; 2] {
+        // 720p-class phones with 8 GB RAM (e.g. Unisoc T606 / Mali-G57 MP1)
+        // bypass is_low_ram_android() yet still stall when reading back full
+        // 1080p RGBA (8.3 MiB/frame) via glReadPixels; cap to 960x540 (2 MiB).
+        let short_edge = viewport[0].min(viewport[1]);
+        if cfg!(target_os = "android")
+            && short_edge > 0
+            && short_edge <= 720
+            && (size[0] > 960 || size[1] > 540)
+        {
+            let cap = (960.0 / size[0] as f64).min(540.0 / size[1] as f64);
+            [
+                ((size[0] as f64 * cap).floor() as u32 & !1).max(2),
+                ((size[1] as f64 * cap).floor() as u32 & !1).max(2),
+            ]
+        } else {
+            size
+        }
+    }
     fn start_wallpaper(&mut self) {
         if !self.catalog.config.use_wallpaper_background {
             crate::native_ime::wallpaper_stop();
@@ -259,7 +329,8 @@ impl Launcher {
         if let Some(rel) = self.catalog.config.custom_wallpaper_path.clone() {
             let path = self.home.join(&rel);
             if path.is_file() {
-                if self.catalog.config.custom_wallpaper_is_video {
+                let disable_live_video = self.live_wallpaper_disabled();
+                if self.catalog.config.custom_wallpaper_is_video && !disable_live_video {
                     self.custom_photo_rgba = None;
                     self.custom_photo_loaded_path = None;
                     self.custom_photo_dirty = false;
@@ -270,12 +341,19 @@ impl Launcher {
                         .as_ref()
                         .map(|r| [r.config.width, r.config.height])
                         .unwrap_or(src);
-                    self.wallpaper_frame_size = crate::wallpapers::frame_size(src, viewport);
+                    self.wallpaper_frame_size = Self::launcher_wallpaper_size(
+                        crate::wallpapers::frame_size(src, viewport),
+                        viewport,
+                    );
                     if let Err(e) =
                         crate::native_ime::wallpaper_start(&path, src, self.wallpaper_frame_size)
                     {
                         self.wallpaper_status = format!("Video unavailable: {e}");
                     }
+                    return;
+                } else if self.catalog.config.custom_wallpaper_is_video {
+                    crate::native_ime::wallpaper_stop();
+                    self.wallpaper_has_frame = false;
                     return;
                 } else {
                     crate::native_ime::wallpaper_stop();
@@ -327,6 +405,14 @@ impl Launcher {
             }
         }
         let i = crate::wallpapers::effective_index(self.catalog.config.wallpaper_index);
+        if self.live_wallpaper_disabled() {
+            // On 2-4 GB RAM phones (or after a Vulkan stall fallback), continuous
+            // MediaPlayer + EGL glReadPixels decoding saturates GPU/memory bandwidth
+            // and freezes the dashboard. Keep the crisp static poster background instead.
+            crate::native_ime::wallpaper_stop();
+            self.wallpaper_has_frame = false;
+            return;
+        }
         if i == crate::wallpapers::DEFAULT_INDEX
             && let Err(error) = crate::wallpapers::ensure_bundled_default(&self.home)
         {
@@ -339,7 +425,10 @@ impl Launcher {
             if std::fs::metadata(&path).is_ok_and(|m| m.len() == item.size) {
                 let viewport = self.renderer.as_ref().map(|r| [r.config.width, r.config.height])
                     .unwrap_or([item.width, item.height]);
-                self.wallpaper_frame_size = crate::wallpapers::frame_size([item.width, item.height], viewport);
+                self.wallpaper_frame_size = Self::launcher_wallpaper_size(
+                    crate::wallpapers::frame_size([item.width, item.height], viewport),
+                    viewport,
+                );
                 if let Err(e) = crate::native_ime::wallpaper_start(&path, [item.width, item.height], self.wallpaper_frame_size) {
                     self.wallpaper_status = format!("Video unavailable: {e}");
                 }
@@ -544,7 +633,11 @@ impl Launcher {
                     horizon_client::osk::Output::Close => false,
                 };
                 if handled {
-                    let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
+                    horizon_client::touch::Settings::flush_async_saves();
+                    if tc.settings.save_to(&game_home.join("volt-touch.json")).is_ok() {
+                        crate::rust_handoff::mirror_launcher_touch(&game_home);
+                    }
+                    self.pending_touch_settings_save = false;
                     crate::platform::hide();
                 }
             }
@@ -556,7 +649,11 @@ impl Launcher {
                         &output,
                     ))
             {
-                let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
+                horizon_client::touch::Settings::flush_async_saves();
+                if tc.settings.save_to(&game_home.join("volt-touch.json")).is_ok() {
+                    crate::rust_handoff::mirror_launcher_touch(&game_home);
+                }
+                self.pending_touch_settings_save = false;
                 if horizon_client::touch_ui::output_dismisses(&output) {
                     crate::platform::hide();
                 }
@@ -624,7 +721,15 @@ impl Launcher {
                 horizon_client::osk::Output::Key(_) => {}
             }
         } else {
+            let was_profile = matches!(
+                self.catalog.editing,
+                Some("profile_name" | "profile_desc")
+            );
             self.catalog.edit(output, &self.home);
+            if was_profile && self.catalog.editing.is_none() {
+                self.pending_touch_settings_save = false;
+                self.invalidate_settings_cache();
+            }
         }
     }
 
@@ -749,11 +854,12 @@ impl Launcher {
                 // the block keeps every launch safe in between, and picking the pack again
                 // is what lifts it (shader_catalog::install).
                 horizon_client::shader_guard::block(&shader_home, &pack);
+                crate::rust_handoff::sync_graphics_to_launcher(&shader_home);
                 let options = shader_home.join("options.txt");
                 let mut settings = horizon_client::settings::Settings::load(&options);
                 if !settings.horizon.shader_pack.trim().is_empty() {
                     settings.horizon.shader_pack.clear();
-                    settings.save(&options);
+                    crate::rust_handoff::save_launcher_options(&options, &settings);
                 }
                 let mut changed = false;
                 if !catalog.config.shader_compatibility {
@@ -828,7 +934,7 @@ impl Launcher {
         if let Err(error) = crate::rust_handoff::sync_control_settings(&game_home) {
             log::warn!("Cannot synchronize the game's touch layout: {error}");
         }
-        let touch_file = game_home.join("horizon-touch.json");
+        let touch_file = game_home.join("volt-touch.json");
         if !touch_file.exists() {
             let touch = horizon_client::touch::Settings::default_mcpe();
             if let Some(dir) = touch_file.parent() {
@@ -904,8 +1010,12 @@ impl Launcher {
             );
         }
         let initial_game_home = catalog.config.game_home(&home);
+        let _ = crate::game_launch::ensure_game_home(&initial_game_home);
+        let _ = crate::rust_handoff::sync_control_settings(&initial_game_home);
+        crate::rust_handoff::consolidate_volt_files(&initial_game_home, false);
+        crate::rust_handoff::sync_graphics_to_launcher(&initial_game_home);
         let mouse_touch =
-            horizon_client::touch::Settings::load_from(&initial_game_home.join("horizon-touch.json"));
+            horizon_client::touch::Settings::load_from(&initial_game_home.join("volt-touch.json"));
         let skin_online = skin_online::SkinOnlineState::new(&home);
         let mut wallpaper_previews = std::array::from_fn(|_| None);
         let mut wallpaper_preview_palettes = [None; crate::wallpapers::WALLPAPERS.len()];
@@ -978,6 +1088,8 @@ impl Launcher {
             feedback: None,
             install: Arc::default(),
             installed_cache: None,
+            stock_runtime_cache: None,
+            pending_mixins_cache: None,
             install_paused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             install_cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             install_transfer: Default::default(),
@@ -1057,6 +1169,17 @@ impl Launcher {
             last_save_flush: Instant::now(),
             save_tx: spawn_launcher_save_worker(),
             launcher_explicit_opengl: false,
+            last_redraw_at: Instant::now() - Duration::from_secs(1),
+            last_rendered_at: Instant::now(),
+            consecutive_skipped_frames: 0,
+            consecutive_render_errors: 0,
+            rendered_frames_since_open: 0,
+            vulkan_opened_at: Instant::now(),
+            vulkan_guard: None,
+            launcher_vulkan_verified: false,
+            render_fallback_attempted: false,
+            opengl_reopen_attempted: false,
+            wallpaper_fallback_disabled: false,
         }
     }
 
@@ -1067,28 +1190,28 @@ impl Launcher {
     }
 
     pub(super) fn game_settings(&mut self) -> horizon_client::settings::Settings {
-        let path = self.catalog.config.game_home(&self.home).join("options.txt");
+        let game_home = self.catalog.config.game_home(&self.home);
+        let path = game_home.join("options.txt");
         if let Some((cached_path, cached)) = &self.cached_game_settings
             && cached_path == &path
         {
             return cached.clone();
         }
+        crate::rust_handoff::sync_graphics_to_launcher(&game_home);
         let loaded = horizon_client::settings::Settings::load(&path);
         self.cached_game_settings = Some((path, loaded.clone()));
         loaded
     }
 
     pub(super) fn touch_settings(&mut self) -> horizon_client::touch::Settings {
-        let path = self
-            .catalog
-            .config
-            .game_home(&self.home)
-            .join("horizon-touch.json");
+        let game_home = self.catalog.config.game_home(&self.home);
+        let path = game_home.join("volt-touch.json");
         if let Some((cached_path, cached)) = &self.cached_touch_settings
             && cached_path == &path
         {
             return cached.clone();
         }
+        let _ = crate::rust_handoff::sync_control_settings(&game_home);
         let loaded = horizon_client::touch::Settings::load_from(&path);
         self.cached_touch_settings = Some((path, loaded.clone()));
         self.mouse_touch = loaded.clone();
@@ -1329,7 +1452,6 @@ impl Launcher {
             Page::Mods => LauncherSection::Mods,
             Page::Shaders => LauncherSection::Shaders,
             Page::Packs => LauncherSection::Resources,
-            Page::Replays => LauncherSection::Replays,
             Page::Skins | Page::SkinOnline => LauncherSection::Account,
             Page::Music => LauncherSection::Music,
             Page::Settings => match self.catalog.settings_category {
@@ -1370,6 +1492,174 @@ impl Launcher {
         let _ = std::fs::write(self.home.join("android-error.txt"), error.to_string());
     }
 
+    fn request_immediate_redraw(&self) {
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+    fn reset_render_health(&mut self) {
+        self.last_rendered_at = Instant::now();
+        self.consecutive_skipped_frames = 0;
+        self.consecutive_render_errors = 0;
+        self.rendered_frames_since_open = 0;
+    }
+    fn clear_vulkan_guard(&mut self) {
+        if let Some(guard) = self.vulkan_guard.take() {
+            guard.complete();
+        }
+    }
+    fn sync_vulkan_guard(&mut self) {
+        let is_vulkan = self
+            .renderer
+            .as_ref()
+            .is_some_and(|r| r.info.backend == wgpu::Backend::Vulkan);
+        if is_vulkan {
+            if !self.launcher_vulkan_verified {
+                // Supersedes the renderer's frame-1 marker so a post-frame-1 Vulkan
+                // deadlock still triggers the 2-strike OpenGL ES fallback after relaunch.
+                self.vulkan_opened_at = Instant::now();
+                self.vulkan_guard = horizon_client::android_runtime::graphics_startup::begin();
+            }
+        } else {
+            self.clear_vulkan_guard();
+        }
+    }
+    fn recover_renderer(&mut self, events: &ActiveEventLoop, reason: &str) -> bool {
+        let was_vulkan = self
+            .renderer
+            .as_ref()
+            .is_some_and(|r| r.info.backend == wgpu::Backend::Vulkan);
+        let should_fallback_to_gl = was_vulkan && !self.render_fallback_attempted;
+        let should_reopen_gl = !was_vulkan
+            && !self.opengl_reopen_attempted
+            && (self.renderer.is_none()
+                || self.renderer.as_ref().is_some_and(|r| r.device_lost())
+                || self.consecutive_render_errors >= 2);
+        if !should_fallback_to_gl && !should_reopen_gl {
+            return false;
+        }
+        if should_fallback_to_gl {
+            self.render_fallback_attempted = true;
+            self.wallpaper_fallback_disabled = true;
+            self.clear_vulkan_guard();
+            log::warn!("Launcher Vulkan renderer failed/stalled ({reason}); switching to OpenGL ES");
+            crate::diagnostics::heartbeat("launcher_opengl_fallback", || {
+                serde_json::json!({ "reason": reason })
+            });
+            self.catalog.config.renderer = crate::catalog::RendererMode::OpenGl;
+            if let Err(error) = self.catalog.config.save(&self.home) {
+                log::warn!("Could not save OpenGL ES fallback setting: {error}");
+            }
+            self.catalog.status = "Vulkan stalled on this device; switched to OpenGL ES for stability. You can change Rendering mode in Settings.".into();
+        } else {
+            self.opengl_reopen_attempted = true;
+            log::warn!("Launcher renderer failed ({reason}); reopening OpenGL ES window");
+            crate::diagnostics::heartbeat("launcher_renderer_reopen", || {
+                serde_json::json!({ "reason": reason })
+            });
+        }
+        crate::native_ime::wallpaper_stop();
+        self.wallpaper_has_frame = false;
+        if let Some(mut renderer) = self.renderer.take() {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                renderer.suspend_surface();
+                let _ = renderer.device.poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(Duration::from_millis(250)),
+                });
+                drop(renderer);
+            }));
+        }
+        self.gui = None;
+        self.window = None;
+        horizon_client::ui_theme::reset_atlas();
+        self.reset_render_health();
+        self.last_redraw_at = Instant::now() - Duration::from_secs(1);
+        match self.open_guarded(events) {
+            Ok(()) => {
+                self.error = None;
+                self.request_immediate_redraw();
+            }
+            Err(error) => {
+                self.fail(error);
+            }
+        }
+        true
+    }
+    fn handle_redraw_requested(&mut self, events: &ActiveEventLoop) -> Result<()> {
+        let frame_start = Instant::now();
+        let (res, panicked) =
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.draw_pages())) {
+                Ok(res) => (res, false),
+                Err(_) => {
+                    horizon_client::ui_theme::reset_atlas();
+                    (
+                        Err("Recovered from an unexpected launcher UI draw error".into()),
+                        true,
+                    )
+                }
+            };
+        let now = Instant::now();
+        let presented = matches!(res, Ok(true));
+        self.last_redraw_at =
+            if !presented || now.saturating_duration_since(frame_start) >= Duration::from_millis(8)
+            {
+                now
+            } else {
+                frame_start
+            };
+        match res {
+            Ok(true) => {
+                self.consecutive_skipped_frames = 0;
+                self.consecutive_render_errors = 0;
+                self.last_rendered_at = now;
+                self.rendered_frames_since_open =
+                    self.rendered_frames_since_open.saturating_add(1);
+                if self.vulkan_guard.is_some()
+                    && self.rendered_frames_since_open >= 8
+                    && now.saturating_duration_since(self.vulkan_opened_at)
+                        >= Duration::from_secs(6)
+                {
+                    self.launcher_vulkan_verified = true;
+                    self.clear_vulkan_guard();
+                }
+                Ok(())
+            }
+            Ok(false) => {
+                let can_stall = self.focused
+                    && self
+                        .renderer
+                        .as_ref()
+                        .is_some_and(|r| !r.suspended && !r.surface_retry_pending());
+                if can_stall {
+                    self.consecutive_skipped_frames =
+                        self.consecutive_skipped_frames.saturating_add(1);
+                    if self.consecutive_skipped_frames >= 3
+                        && now.saturating_duration_since(self.last_rendered_at)
+                            >= Duration::from_secs(3)
+                    {
+                        self.recover_renderer(events, "repeated skipped or timed-out frames");
+                    }
+                }
+                Ok(())
+            }
+            Err(error) => {
+                self.consecutive_render_errors = self.consecutive_render_errors.saturating_add(1);
+                let message = error.to_string();
+                let inner_panic = message.contains("frame panic");
+                let lost = self.renderer.as_ref().is_some_and(|r| r.device_lost())
+                    || message.contains("was lost");
+                if (panicked || inner_panic || lost || self.consecutive_render_errors >= 2)
+                    && self.recover_renderer(events, &message)
+                {
+                    Ok(())
+                } else {
+                    Err(error)
+                }
+            }
+        }
+    }
+
     /// `open` with a panic in it (a graphics driver that refuses the window in
     /// a way that panics, say) turned into the error the launcher shows: the
     /// launcher must never be the thing that takes the process down.
@@ -1392,6 +1682,7 @@ impl Launcher {
         // never compounds with whole-frame scaling, blurs the overlay, or traps GUI scale at 1.
         crate::display::set_scale(crate::display::RenderScale::default());
         horizon_client::android_runtime::configure_gpu(false);
+        let mut reused = false;
         if let (Some(renderer), Some(window)) = (&mut self.renderer, &self.window) {
             if let Ok(Some(size)) = crate::display::prepare(window) {
                 renderer.resize(size[0], size[1]);
@@ -1399,6 +1690,11 @@ impl Launcher {
             renderer.recreate_surface()?;
             let size = window.inner_size();
             renderer.resize(size.width, size.height);
+            reused = true;
+        }
+        if reused {
+            self.reset_render_health();
+            self.sync_vulkan_guard();
             return Ok(());
         }
         let window = Arc::new(
@@ -1471,19 +1767,45 @@ impl Launcher {
         self.custom_photo_dirty = true;
         self.custom_poster_dirty = true;
         self.bg_poster_dirty = true;
+        self.reset_render_health();
+        self.sync_vulkan_guard();
         Ok(())
     }
 
+    fn editor_picking_key(&self) -> bool {
+        self.control_editor
+            .as_ref()
+            .and_then(|tc| tc.editor.as_ref())
+            .is_some_and(|ed| {
+                ed.picker_step != horizon_client::touch::PickerStep::None || ed.key_picker
+            })
+    }
     fn request_back(&mut self) {
         if crate::platform::active() && self.control_editor.is_some() {
             crate::platform::hide();
+            if let Some(tc) = &mut self.control_editor
+                && let Some(ed) = &mut tc.editor
+                && (ed.picker_step != horizon_client::touch::PickerStep::None || ed.key_picker)
+            {
+                ed.picker_step = horizon_client::touch::PickerStep::None;
+                ed.key_picker = false;
+            }
             return;
         }
         crate::platform::hide();
         if let Some(tc) = &mut self.control_editor {
             let game_home = self.catalog.config.game_home(&self.home);
             if tc.request_editor_back() {
-                let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
+                let saved = if !tc.settings.is_default_preset() {
+                    tc.settings.save_replace_preset(&game_home).is_ok()
+                } else {
+                    tc.settings.save_to(&game_home.join("volt-touch.json")).is_ok()
+                };
+                if saved {
+                    crate::rust_handoff::mirror_launcher_touch(&game_home);
+                }
+                self.pending_touch_settings_save = false;
+                self.invalidate_settings_cache();
                 self.control_editor = None;
             }
             return;
@@ -1573,12 +1895,24 @@ impl Launcher {
         if self.exit_confirmation
             || self.chooser.is_some()
             || self.worker.is_some()
-            || self.session_worker.is_some()
             || self.launch_pending_tick
         {
             return Ok(());
         }
         if self.login.pending() {
+            return Ok(());
+        }
+        if self.session_worker.is_some() {
+            // A background session pre-warm may already be running when Play is tapped; mark
+            // the launch pending so completion proceeds directly into the game.
+            if !self.launching {
+                self.launching = true;
+                self.error = None;
+                self.catalog.status = "Preparing account session and appearance...".into();
+                if let Some(window) = &self.window {
+                    window.request_redraw();
+                }
+            }
             return Ok(());
         }
         crate::diagnostics::heartbeat(
@@ -1594,6 +1928,7 @@ impl Launcher {
         let replay_for_volt = self.pending_replay.is_some();
         if !replay_for_volt {
             if !crate::rust_handoff::resources_ready(&self.home) {
+                self.launching = false;
                 if self.worker.is_none() {
                     let Some(library_dir) = crate::platform::native_library_dir() else {
                         return Err("Android could not locate the app's native libraries.".into());
@@ -1706,13 +2041,14 @@ impl Launcher {
             }
 
             crate::platform::hide();
+            self.flush_pending_saves(true);
             self.catalog.config.save(&self.home)?;
             self.catalog.config.apply_experimental_to_game(&self.home);
             let keypad_path = self
                 .catalog
                 .config
                 .game_home(&self.home)
-                .join("horizon-keypad.json");
+                .join("volt-keypad.json");
             if self.catalog.config.keypad_controls && !keypad_path.exists() {
                 if let Some(dir) = keypad_path.parent() {
                     std::fs::create_dir_all(dir)?;
@@ -1809,11 +2145,15 @@ impl Launcher {
                 gpu_batching: self.catalog.config.renderer == crate::catalog::RendererMode::Vulkan,
             };
             self.flush_pending_saves(true);
+            self.clear_vulkan_guard();
             crate::native_ime::wallpaper_stop();
             self.wallpaper_has_frame = false;
             crate::rust_handoff::launch(&handoff)?;
+            self.invalidate_settings_cache();
             self.launching = false;
             self.installed_cache = None;
+            self.stock_runtime_cache = None;
+            self.pending_mixins_cache = None;
             self.catalog.status = "rust is running.".into();
             return Ok(());
         }
@@ -1882,7 +2222,7 @@ impl Launcher {
                 .catalog
                 .config
                 .game_home(&self.home)
-                .join("horizon-keypad.json");
+                .join("volt-keypad.json");
             if self.catalog.config.keypad_controls && !keypad_path.exists() {
                 if let Some(dir) = keypad_path.parent() {
                     std::fs::create_dir_all(dir)?;
@@ -2036,6 +2376,7 @@ impl Launcher {
             crate::document_store::set_game_active(true);
             let game = match crate::game_launch::start_with_handoff(request, || {
                 // Stop decoding while the game owns the Android window.
+                self.clear_vulkan_guard();
                 crate::native_ime::wallpaper_stop();
                 self.wallpaper_has_frame = false;
                 self.custom_photo_dirty = true;
@@ -2138,6 +2479,18 @@ impl ApplicationHandler for Launcher {
             return;
         }
         let had_window = self.window.is_some();
+        if !self.pending_game_settings_save && !self.pending_touch_settings_save {
+            horizon_client::touch::Settings::flush_async_saves();
+            let game_home = self.catalog.config.game_home(&self.home);
+            let _ = crate::rust_handoff::sync_control_settings(&game_home);
+            crate::rust_handoff::consolidate_volt_files(
+                &game_home,
+                crate::platform::is_stock_runtime_pending(&game_home),
+            );
+            crate::rust_handoff::sync_graphics_to_launcher(&game_home);
+            self.invalidate_settings_cache();
+        }
+        self.login.wake();
         if let Err(error) = self.open_guarded(events) {
             let msg = error.to_string();
             self.fail(error);
@@ -2146,6 +2499,13 @@ impl ApplicationHandler for Launcher {
                 events.exit();
             }
         } else {
+            // Some Android 9/10 skins (e.g. XOS/HiOS) omit a fresh Focused(true)
+            // after Resumed, leaving the loop idle after suspended() cleared
+            // self.focused. Restore focus and request an immediate redraw.
+            self.focused = true;
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
             self.start_wallpaper();
         }
     }
@@ -2159,6 +2519,7 @@ impl ApplicationHandler for Launcher {
         }
         self.drag = None;
         self.focused = false;
+        self.clear_vulkan_guard();
         crate::native_ime::wallpaper_stop();
         // Keep the last texture while Android briefly loses focus (screenshots,
         // notification shade); decoding restarts after the surface resumes.
@@ -2213,24 +2574,34 @@ impl ApplicationHandler for Launcher {
                     .as_ref()
                     .map(|r| [r.config.width, r.config.height])
                     .unwrap_or([size.width, size.height]);
-                if self.catalog.config.custom_wallpaper_path.is_some()
-                    && self.catalog.config.custom_wallpaper_is_video
-                {
-                    let target =
-                        crate::wallpapers::frame_size(self.custom_video_source_size, viewport);
-                    if size.width > 0 && size.height > 0 && target != self.wallpaper_frame_size {
-                        self.start_wallpaper();
-                    }
-                } else if self.catalog.config.custom_wallpaper_path.is_none()
-                    && let Some(item) = crate::wallpapers::WALLPAPERS.get(
-                        crate::wallpapers::effective_index(self.catalog.config.wallpaper_index),
-                    )
-                {
-                    let target = crate::wallpapers::frame_size([item.width, item.height], viewport);
-                    if size.width > 0 && size.height > 0 && target != self.wallpaper_frame_size {
-                        self.start_wallpaper();
+                if !self.live_wallpaper_disabled() {
+                    if self.catalog.config.custom_wallpaper_path.is_some()
+                        && self.catalog.config.custom_wallpaper_is_video
+                    {
+                        let target = Self::launcher_wallpaper_size(
+                            crate::wallpapers::frame_size(self.custom_video_source_size, viewport),
+                            viewport,
+                        );
+                        if size.width > 0 && size.height > 0 && target != self.wallpaper_frame_size
+                        {
+                            self.start_wallpaper();
+                        }
+                    } else if self.catalog.config.custom_wallpaper_path.is_none()
+                        && let Some(item) = crate::wallpapers::WALLPAPERS.get(
+                            crate::wallpapers::effective_index(self.catalog.config.wallpaper_index),
+                        )
+                    {
+                        let target = Self::launcher_wallpaper_size(
+                            crate::wallpapers::frame_size([item.width, item.height], viewport),
+                            viewport,
+                        );
+                        if size.width > 0 && size.height > 0 && target != self.wallpaper_frame_size
+                        {
+                            self.start_wallpaper();
+                        }
                     }
                 }
+                self.request_immediate_redraw();
                 Ok(())
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -2238,11 +2609,36 @@ impl ApplicationHandler for Launcher {
                 self.focus = None;
                 self.pending_focus = None;
                 self.cursor = (position.x, position.y);
+                if self.control_editor.is_some() && self.mouse_down {
+                    self.control_editor_pointer(
+                        u64::MAX,
+                        position.x,
+                        position.y,
+                        TouchPhase::Moved,
+                    );
+                }
+                self.request_immediate_redraw();
                 Ok(())
             }
             WindowEvent::Touch(touch) => {
                 crate::touch_input(true);
+                if touch.phase == TouchPhase::Started
+                    && !self.focused
+                    && self.renderer.as_ref().is_some_and(|r| !r.suspended)
+                {
+                    // HiOS/XOS overlays can send Focused(false) and omit Focused(true);
+                    // a direct touch on the live window confirms it is back in front.
+                    self.focused = true;
+                    self.reset_render_health();
+                    crate::device_runtime::set_out_of_sight(false);
+                    self.request_immediate_redraw();
+                }
                 self.touch_event(events, touch)
+            }
+            WindowEvent::Focused(true) => {
+                self.reset_render_health();
+                self.request_immediate_redraw();
+                Ok(())
             }
             WindowEvent::Focused(false) => {
                 crate::diagnostics::heartbeat("launcher_background", || serde_json::json!({}));
@@ -2259,7 +2655,26 @@ impl ApplicationHandler for Launcher {
                 ..
             } => {
                 crate::touch_input(false);
-                if state == ElementState::Pressed {
+                self.request_immediate_redraw();
+                if self.control_editor.is_some() {
+                    if state == ElementState::Pressed {
+                        self.mouse_down = true;
+                        self.control_editor_pointer(
+                            u64::MAX,
+                            self.cursor.0,
+                            self.cursor.1,
+                            TouchPhase::Started,
+                        );
+                    } else if std::mem::take(&mut self.mouse_down) {
+                        self.control_editor_pointer(
+                            u64::MAX,
+                            self.cursor.0,
+                            self.cursor.1,
+                            TouchPhase::Ended,
+                        );
+                    }
+                    Ok(())
+                } else if state == ElementState::Pressed {
                     self.mouse_down = true;
                     Ok(())
                 } else if std::mem::take(&mut self.mouse_down) {
@@ -2286,19 +2701,18 @@ impl ApplicationHandler for Launcher {
                 } else {
                     self.catalog.scroll = (self.catalog.scroll - y).max(0.0);
                 }
+                self.request_immediate_redraw();
                 Ok(())
             }
-            WindowEvent::RedrawRequested => {
-                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.draw_pages())) {
-                    Ok(res) => res,
-                    Err(_) => {
-                        horizon_client::ui_theme::reset_atlas();
-                        Err("Recovered from an unexpected launcher UI draw error".into())
-                    }
-                }
-            }
+            WindowEvent::RedrawRequested => self.handle_redraw_requested(events),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                if event.physical_key
+                self.request_immediate_redraw();
+                if self.editor_picking_key() {
+                    if !event.repeat {
+                        self.type_key(event);
+                    }
+                    Ok(())
+                } else if event.physical_key
                     == winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape)
                     || event.logical_key
                         == winit::keyboard::Key::Named(winit::keyboard::NamedKey::BrowserBack)
@@ -2322,6 +2736,7 @@ impl ApplicationHandler for Launcher {
             }
             WindowEvent::Ime(winit::event::Ime::Commit(text)) => {
                 self.edit_text(horizon_client::osk::Output::Text(text));
+                self.request_immediate_redraw();
                 Ok(())
             }
             _ => Ok(()),
@@ -2361,35 +2776,29 @@ impl ApplicationHandler for Launcher {
         if self.game.is_some() {
             return;
         }
-        let suspended = self.renderer.as_ref().is_some_and(|r| r.suspended);
-        // Background launcher windows cannot present, so avoid repeatedly
-        // waking the GPU/CPU until focus or surface availability returns.
-        if !suspended && self.focused {
-            if let Some(window) = &self.window {
-                window.request_redraw();
-            }
-        }
+        let suspended = self.renderer.as_ref().map_or(true, |r| r.suspended);
+        let low_ram = horizon_client::android_runtime::is_low_ram_android();
         if suspended || !self.focused {
+            let wait_ms = if self.login.pending() { 150 } else { 250 };
             events.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(50),
-            ));
-        } else if (self.catalog.config.max_fps_mode || self.catalog.config.super_perf_mode)
-            && !self.catalog.config.battery_perf_mode
-        {
-            events.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(12),
+                Instant::now() + Duration::from_millis(wait_ms),
             ));
         } else {
             let live_wallpaper =
                 self.wallpaper_has_frame && self.catalog.config.use_wallpaper_background;
-            let frame_ms = if self.worker.is_some()
+            let theme_animated = !low_ram && {
+                let theme = horizon_client::ui_theme::active_theme();
+                (theme.is_horizon || theme.is_nightly || theme.is_custom)
+                    && !horizon_client::ui_theme::motion::reduced_motion()
+                    && !horizon_client::ui_theme::motion::launcher_animations_disabled()
+            };
+            let active_ui = self.worker.is_some()
                 || self.wallpaper_worker.is_some()
                 || self.tutorial.is_animating()
                 || self.launching
                 || self.session_worker.is_some()
                 || self.catalog.busy()
                 || self.drag.is_some()
-                || self.login.pending()
                 || self.control_editor.is_some()
                 || self
                     .catalog
@@ -2397,30 +2806,43 @@ impl ApplicationHandler for Launcher {
                     .as_ref()
                     .is_some_and(|m| m.loading)
                 || self.anim.is_active()
-                || live_wallpaper
-                || ({
-                    let theme = horizon_client::ui_theme::active_theme();
-                    (theme.is_horizon || theme.is_nightly || theme.is_custom)
-                        && !horizon_client::ui_theme::motion::reduced_motion()
-                        && !horizon_client::ui_theme::motion::launcher_animations_disabled()
-                })
+                || theme_animated
                 || self.wardrobe.is_animating()
                 || (self.catalog.page == Page::SkinOnline && self.skin_online.is_animating())
                 || self
                     .feedback
-                    .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(280))
-            {
-                16
+                    .is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(280));
+            let frame_ms = if active_ui {
+                if low_ram || self.catalog.config.battery_perf_mode { 33 } else { 16 }
+            } else if live_wallpaper {
+                100
+            } else if self.login.pending() {
+                120
+            } else if low_ram {
+                200
             } else {
-                50
+                80
             };
-            events.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(frame_ms),
-            ));
+            // On Android winit, calling request_redraw() unconditionally here sets
+            // ALooper's poll timeout to Duration::ZERO, defeating frame_ms pacing and
+            // busy-spinning the single-core GPU / main thread.
+            let now = Instant::now();
+            let interval = Duration::from_millis(frame_ms);
+            let elapsed = now.saturating_duration_since(self.last_redraw_at);
+            if elapsed >= interval {
+                if let Some(window) = &self.window {
+                    window.request_redraw();
+                    self.last_redraw_at = now;
+                }
+                events.set_control_flow(ControlFlow::WaitUntil(now + interval));
+            } else {
+                events.set_control_flow(ControlFlow::WaitUntil(self.last_redraw_at + interval));
+            }
         }
     }
     fn exiting(&mut self, events: &ActiveEventLoop) {
         self.flush_pending_saves(true);
+        self.clear_vulkan_guard();
         if let Some(game) = &mut self.game {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 game.exiting(events);
@@ -2464,6 +2886,8 @@ impl Launcher {
         if let Some(result) = self.worker.as_ref().and_then(|w| w.try_recv().ok()) {
             self.worker = None;
             self.installed_cache = None;
+            self.stock_runtime_cache = None;
+            self.pending_mixins_cache = None;
             if self.install_cancelled.load(std::sync::atomic::Ordering::Relaxed) {
                 self.road_game = None;
                 self.auto_launch_after_install = false;
@@ -2487,17 +2911,18 @@ impl Launcher {
             && let Some(ed) = &mut tc.editor
             && std::mem::take(&mut ed.keyboard_request)
         {
-            let text = if ed.picker_step != horizon_client::touch::PickerStep::None || ed.key_picker
-            {
-                String::new()
-            } else if ed.editing_button_label {
-                ed.button_label_input.clone()
-            } else if ed.editing_save_desc {
-                ed.save_desc_input.clone()
+            if ed.picker_step != horizon_client::touch::PickerStep::None || ed.key_picker {
+                crate::platform::show_key_capture();
             } else {
-                ed.save_name_input.clone()
-            };
-            crate::platform::show(&text);
+                let text = if ed.editing_button_label {
+                    ed.button_label_input.clone()
+                } else if ed.editing_save_desc {
+                    ed.save_desc_input.clone()
+                } else {
+                    ed.save_name_input.clone()
+                };
+                crate::platform::show(&text);
+            }
         }
         for out in crate::platform::poll() {
             if matches!(out, horizon_client::osk::Output::Enter) {
@@ -2520,14 +2945,23 @@ impl Launcher {
         self.wardrobe.poll();
         self.skin_online.poll();
         if let Some(notice) = crate::documents::poll() {
+            horizon_client::internet_music::invalidate_offline_cache();
+            horizon_client::internet_music::register_extra_root(
+                &self.catalog.config.game_home(&self.home),
+            );
             self.wardrobe.reload();
+            if self.catalog.page == Page::Music {
+                self.catalog.music_status = notice.text.clone();
+            }
             self.catalog.status = notice.text;
             if notice.changed {
                 self.catalog.refresh(&self.home);
                 self.catalog.refresh_worlds(&self.home);
                 self.catalog.refresh_screenshots(&self.home);
                 if notice.kind.is_some()
-                    || (self.catalog.page != Page::Inventory && self.catalog.page != Page::Skins)
+                    || (self.catalog.page != Page::Inventory
+                        && self.catalog.page != Page::Skins
+                        && self.catalog.page != Page::Music)
                 {
                     self.catalog.show_installed(notice.kind);
                 }

@@ -411,13 +411,11 @@ private fun HorizonPlayDashboard(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "CHANGELOG — MINECRAFT 26.3 • HORIZON ANDROID v1.1.2",
+                            text = "CHANGELOG — MINECRAFT 26.3 • HORIZON ANDROID v1.2.4",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                        Text("• Uncapped Max FPS (260 FPS) with Vulkan non-blocking swapchain & 120Hz+ display")
-                        Text("• Native horizon-port-pack compiler (.jar -> .hmod + .hnmod) & Modrinth auto-port")
-                        Text("• Google Sans typography, Jetpack Compose Material You UI & GoyControl snap-grid")
+                        Text("• Touch-ready Skin & Cape wardrobe with real previews and sync status")
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton(onClick = {}) { Text("Discord") }

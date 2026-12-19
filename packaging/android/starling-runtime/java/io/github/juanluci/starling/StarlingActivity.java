@@ -75,6 +75,9 @@ import javax.crypto.spec.GCMParameterSpec;
 public class StarlingActivity extends NativeActivity {
     /** Game directory selected by the Volt Plus launcher for this profile. */
     public static final String EXTRA_GAME_FOLDER = "dev.horizon.android.GAME_FOLDER";
+    private static final String LAUNCHER_OPEN_MARKER = "launcher-open";
+    private static final String LAUNCHER_PLAY_MARKER = "launcher-play";
+    private static final String HOST_LAUNCHER_ACTIVITY = "dev.horizon.android.HorizonActivity";
 
     private GameRecording gameRecording;
     private DisplayPreferences displayPreferences;
@@ -85,12 +88,23 @@ public class StarlingActivity extends NativeActivity {
     private static final int MOD_PERMISSIONS = 3;
     /** The launcher's file picker (Horizon Android's): its answer goes to nativeDocumentResult. */
     private static final int PICK_DOCUMENT = 4101;
+    /** In-game Music's tab file picker for adding local songs directly into musics/. */
+    private static final int PICK_MUSIC = 4104;
+    private volatile String pendingMusicPlaylist;
 
     /** The build with native mods this game runs (loadGame), or null for the APK's own. */
     private File modBuild;
+    /** True when loadGame() booted the bundled unmodified Starling v0.9.1 runtime for mods. */
+    private boolean stockRuntimeActive;
 
     /** The build with native mods loaded in place of the APK's library (android_lib.rs). */
     private static final String GAME_LIBRARY = "STARLING_GAME_LIBRARY";
+    /** The patched Volt entry library dispatched by the thin `libsunrise_android.so` trampoline. */
+    private static final String ENTRY_LIBRARY = "VOLT_ENTRY_LIBRARY";
+    /** Whether the bundled stock v0.9.1 dynamic runtime is available for Compile v2 native mods. */
+    private static final String STOCK_RUNTIME = "VOLT_STOCK_RUNTIME";
+    /** Set while handing `starling_on_create` over to the bundled stock runtime (cleared inside). */
+    private static final String STOCK_RUNTIME_ACTIVE = "VOLT_STOCK_RUNTIME_ACTIVE";
     /** This install of the APK (NativeMods.stamp), for game/native_builds.rs. */
     private static final String APK_STAMP = "STARLING_APK";
 
@@ -121,6 +135,15 @@ public class StarlingActivity extends NativeActivity {
                 // The game then marks no build as made for this install: none loads.
             }
         }
+        stockRuntimeActive = false;
+        try {
+            Os.unsetenv(GAME_LIBRARY);
+            Os.unsetenv(ENTRY_LIBRARY);
+            Os.unsetenv(STOCK_RUNTIME_ACTIVE);
+            Os.setenv(STOCK_RUNTIME, NativeMods.stockLibrary(this) != null ? "1" : "0", true);
+        } catch (ErrnoException e) {
+            // Leave stock runtime unset; native_builds falls back cleanly.
+        }
         File build = NativeMods.chosen(this, versionName());
         if (build != null) {
             try {
@@ -135,6 +158,37 @@ public class StarlingActivity extends NativeActivity {
                     // Nothing was set.
                 }
                 NativeMods.failed(this, e.getMessage());
+            }
+        }
+        File stock = NativeMods.chosenStock(this);
+        if (stock != null) {
+            try {
+                Os.setenv(GAME_LIBRARY, stock.getPath(), true);
+                Os.setenv(STOCK_RUNTIME_ACTIVE, "1", true);
+                System.load(stock.getPath());
+                // Do not point `modBuild` at read-only `nativeLibraryDir`.
+                modBuild = null;
+                stockRuntimeActive = true;
+                return;
+            } catch (UnsatisfiedLinkError | ErrnoException e) {
+                try {
+                    Os.unsetenv(GAME_LIBRARY);
+                    Os.unsetenv(STOCK_RUNTIME_ACTIVE);
+                } catch (ErrnoException ignored) {
+                    // Nothing was set.
+                }
+                NativeMods.failedStock(this, e.getMessage());
+            }
+        }
+        File volt = NativeMods.voltLibrary(this);
+        if (volt != null) {
+            try {
+                // Keep STARLING_GAME_LIBRARY unset so native_builds.rs::running() stays None.
+                Os.setenv(ENTRY_LIBRARY, volt.getPath(), true);
+                System.load(volt.getPath());
+                return;
+            } catch (ErrnoException e) {
+                throw new UnsatisfiedLinkError("VOLT_ENTRY_LIBRARY: " + e.getMessage());
             }
         }
         System.loadLibrary("sunrise_android");
@@ -180,6 +234,37 @@ public class StarlingActivity extends NativeActivity {
                 : null;
     }
 
+    /** Whether the next launch for `playerDir` would use the stock base v0.9.1 runtime. */
+    public static boolean isStockRuntimePending(Context context, String playerDir) {
+        return NativeMods.stockLibrary(context) != null
+                && NativeMods.isStockRuntimePending(context, playerDir);
+    }
+
+    /** Returns the next launch to Volt UI while keeping API-only mods staged on hybrid arm64. */
+    public static void clearStockRuntime(Context context) {
+        if (NativeMods.voltLibrary(context) != null) {
+            NativeMods.clearCompatOptIn(context);
+        } else {
+            NativeMods.clearStock(context);
+        }
+    }
+
+    /** Comma-separated active mixin mod IDs paused in Volt UI until the user opts into stock v0.9.1. */
+    public static String pendingMixinMods(Context context, String playerDir) {
+        if (NativeMods.voltLibrary(context) == null || NativeMods.stockLibrary(context) == null) {
+            return "";
+        }
+        return NativeMods.pendingMixinOptInLabel(context, playerDir);
+    }
+
+    /** Records explicit opt-in to the bundled base v0.9.1 runtime for active mixin mods. */
+    public static boolean enableCompatRuntime(Context context, String playerDir) {
+        if (NativeMods.stockLibrary(context) == null) {
+            return false;
+        }
+        return NativeMods.setCompatOptIn(context, playerDir);
+    }
+
     /** Worlds/packs path shared by Open Folder and the Files document provider.
      * Runtime resources/accounts remain in the separate private bootstrap home. */
     static String playerFolder(Context context) {
@@ -201,15 +286,71 @@ public class StarlingActivity extends NativeActivity {
         String selected = playerFolder(context);
         // A profile can contain short-lived session files. Only player files may be
         // exported by the DocumentsProvider, even when the folder is in shared storage.
-        return selected != null
+        GameFolder folder = selected != null
                 ? new GameFolder(new File(selected), true)
                 : new GameFolder(context.getFilesDir(), true);
+        return folder.withSharedMusics(new File(context.getFilesDir(), "musics"));
     }
 
-    /** The game folder selected for this launch, else Starling's normal shared folder. */
+    static String bootstrapFolder(Context context, String requested) {
+        return requested != null && !requested.isEmpty()
+                ? requested
+                : context.getFilesDir().getAbsolutePath();
+    }
+
+    /** Returns true and removes the marker when Starling asked to return to its launcher UI. */
+    static boolean consumeLauncherOpen(Context context) {
+        File marker = new File(context.getFilesDir(), LAUNCHER_OPEN_MARKER);
+        if (!marker.isFile()) return false;
+        marker.delete();
+        return true;
+    }
+
+    /** Ensures Starling's ha_launcher::start() enters Start::Game directly instead of its own
+     * dashboard by clearing any stale launcher-open marker and creating launcher-play. */
+    static void prepareDirectGameLaunch(Context context) {
+        File filesDir = context.getFilesDir();
+        if (!filesDir.isDirectory()) filesDir.mkdirs();
+        new File(filesDir, LAUNCHER_OPEN_MARKER).delete();
+        File play = new File(filesDir, LAUNCHER_PLAY_MARKER);
+        if (!play.isFile()) {
+            try {
+                play.createNewFile();
+            } catch (java.io.IOException ignored) {
+                // android-launcher.json open_directly remains as fallback.
+            }
+        }
+    }
+
+    /** Builds a GameActivity intent anchored to the private bootstrap folder with direct-play
+     * markers prepared so restarts, retries, and file-open entries bypass Starling's dashboard. */
+    static Intent directGameIntent(Context context, String requested) {
+        prepareDirectGameLaunch(context);
+        Intent game = new Intent(context, GameActivity.class);
+        game.putExtra(EXTRA_GAME_FOLDER, bootstrapFolder(context, requested));
+        game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return game;
+    }
+
+    /** Routes Starling's in-game "Launcher" restart back to Volt Plus's HorizonActivity. */
+    static boolean openHostLauncher(Context context) {
+        try {
+            Intent launcher = new Intent();
+            launcher.setClassName(context.getPackageName(), HOST_LAUNCHER_ACTIVITY);
+            launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            context.startActivity(launcher);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException e) {
+            return false;
+        }
+    }
+
+    /** The private bootstrap folder for this launch; defaults to getFilesDir() instead of shared
+     * storage so startup markers and resources remain anchored here while --game-dir and
+     * .volt-player-folder direct player files to the selected profile. */
     private String gameFolder() {
-        String selected = getIntent().getStringExtra(EXTRA_GAME_FOLDER);
-        return selected != null && !selected.isEmpty() ? selected : sharedFolder(this);
+        Intent intent = getIntent();
+        return bootstrapFolder(this, intent != null ? intent.getStringExtra(EXTRA_GAME_FOLDER) : null);
     }
 
     public void openDiagnostics() {
@@ -236,11 +377,31 @@ public class StarlingActivity extends NativeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        prepareDirectGameLaunch(this);
         StartupRecovery.begin(this);
         loadGame();
+        String playerDir = playerFolder(this);
+        if (playerDir != null && !playerDir.isEmpty()) {
+            GameFolder.migrateLegacyNames(new File(playerDir), stockRuntimeActive);
+        }
         // Before super.onCreate starts the game's thread, which reads it first thing.
         onStorage(gameFolder());
         super.onCreate(savedInstanceState);
+        if (stockRuntimeActive) {
+            Toast.makeText(
+                    this,
+                    "Running base Rust v0.9.1 for active native mods. Disable them or tap Return to Volt UI in the launcher.",
+                    Toast.LENGTH_LONG).show();
+        } else {
+            String skippedMixins = pendingMixinMods(this, playerFolder(this));
+            if (!skippedMixins.isEmpty()) {
+                Toast.makeText(
+                        this,
+                        "Skipped mixin mod(s) to keep Volt UI: " + skippedMixins
+                                + ". Enable the base runtime in Mods or the launcher to run them.",
+                        Toast.LENGTH_LONG).show();
+            }
+        }
         displayPreferences = new DisplayPreferences(this);
         gameRecording = new GameRecording(this);
         // Made here, on the UI thread: the game reads and writes it from its own.
@@ -321,11 +482,13 @@ public class StarlingActivity extends NativeActivity {
         super.onResume();
         displayPreferences.listen(true);
         displayPreferences.layout();
+        VoltMusicPlayer.get().onAppResume();
     }
 
     @Override
     protected void onPause() {
         displayPreferences.listen(false);
+        VoltMusicPlayer.get().onAppPause();
         super.onPause();
     }
 
@@ -528,22 +691,96 @@ public class StarlingActivity extends NativeActivity {
         } else if (requestCode == PICK_DOCUMENT) {
             nativeDocumentResult(requestCode, resultCode,
                     data == null || data.getData() == null ? null : data.getData().toString());
+        } else if (requestCode == PICK_MUSIC) {
+            final String playlist = pendingMusicPlaylist;
+            pendingMusicPlaylist = null;
+            if (resultCode == RESULT_OK && data != null) {
+                importPickedMusic(data, playlist);
+            }
         }
     }
 
     @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == GameRecording.REQUEST_AUDIO && gameRecording != null) {
+            gameRecording.onPermissionResult(grantResults);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent != null) setIntent(intent);
+    }
+
+    @Override
     protected void onStop() {
-        GameRecordingService.finishNow();
-        stopService(new Intent(this, GameRecordingService.class));
+        if (!GameRecording.isPending()) {
+            GameRecording.stopNow();
+            GameRecordingService.finishNow();
+            stopService(new Intent(this, GameRecordingService.class));
+        }
         super.onStop();
     }
 
     @Override
     protected void onDestroy() {
         // The world was saved when the game left the screen (game/saving.rs, save_for_background).
+        VoltMusicPlayer.get().stop();
+        GameRecording.stopNow();
         GameRecordingService.finishNow();
         android.os.Process.killProcess(android.os.Process.myPid());
         super.onDestroy();
+    }
+
+    /** JNI entry points invoked by the in-game Volt overlay Record tab. */
+    public String startRecording(int quality, int fps, boolean withControls) {
+        return GameRecording.start(this, quality, fps, withControls, GameRecording.AUDIO_NONE);
+    }
+
+    public String startRecording(int quality, int fps, boolean withControls, int audioMode) {
+        return GameRecording.start(this, quality, fps, withControls, audioMode);
+    }
+
+    /** JNI entry points invoked by the in-game Volt overlay Music's tab. */
+    public void musicPlayQueue(
+            String[] ids,
+            String[] urls,
+            String[] fallbacks,
+            String[] titles,
+            String[] artists,
+            long[] durationsMs,
+            int startIndex,
+            String playlistName) {
+        VoltMusicPlayer.get().setCacheDir(getCacheDir());
+        VoltMusicPlayer.get().playQueue(
+                ids, urls, fallbacks, titles, artists, durationsMs, startIndex, playlistName);
+    }
+    public void musicTogglePause() { VoltMusicPlayer.get().togglePause(); }
+    public void musicNext() { VoltMusicPlayer.get().next(); }
+    public void musicPrev() { VoltMusicPlayer.get().prev(); }
+    public void musicSeekBy(long deltaMs) { VoltMusicPlayer.get().seekByMs(deltaMs); }
+    public void musicSeekTo(long posMs) { VoltMusicPlayer.get().seekToMs(posMs); }
+    public void musicSetVolume(float vol) { VoltMusicPlayer.get().setVolume(vol); }
+    public void musicSetMuted(boolean muted) { VoltMusicPlayer.get().setMuted(muted); }
+    public void musicStop() { VoltMusicPlayer.get().stop(); }
+    public String musicSnapshot() { return VoltMusicPlayer.get().snapshot(); }
+
+    public String stopRecording() {
+        return GameRecording.stop();
+    }
+
+    public String recordingStatus() {
+        return GameRecording.status();
+    }
+
+    public String recordingPrefs() {
+        return GameRecording.prefs();
+    }
+
+    public android.view.Surface recordingSurface() {
+        return GameRecording.surface();
     }
 
     /** Put the on-screen keyboard away, however it was shown. */
@@ -729,7 +966,7 @@ public class StarlingActivity extends NativeActivity {
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         message.setSpan(new StyleSpan(Typeface.BOLD), 0, warning.length(),
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        message.append("\n\nThe game another server sends back runs inside Starling with full "
+        message.append("\n\nThe game another server sends back runs inside Rust with full "
                 + "access, including your worlds and your signed-in account. Only use a server you "
                 + "run yourself or fully trust. Your native mods are the only files sent to it.");
 
@@ -750,7 +987,7 @@ public class StarlingActivity extends NativeActivity {
                         }
                     }
                 })
-                .setNeutralButton("Use Starling's", new DialogInterface.OnClickListener() {
+                .setNeutralButton("Use Volt's", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         NativeMods.chooseBuildServer(StarlingActivity.this, null);
@@ -822,8 +1059,40 @@ public class StarlingActivity extends NativeActivity {
      * player's language: the world's mods, the launcher, the files moving); null for the default.
      */
     public void restart(String message) {
+        GameRecording.stopNow();
+        // Clear one-shot quick-play launch arguments so a restart lands cleanly on the title screen.
+        String gf = gameFolder();
+        for (File dir : new File[] { getFilesDir(), gf != null ? new File(gf) : null }) {
+            if (dir == null) {
+                continue;
+            }
+            try {
+                File argsFile = new File(dir, "sunrise-args.txt");
+                if (argsFile.isFile()) {
+                    java.util.List<String> lines = java.nio.file.Files.readAllLines(
+                            argsFile.toPath(), java.nio.charset.StandardCharsets.UTF_8);
+                    java.util.List<String> kept = new java.util.ArrayList<>();
+                    boolean skipNext = false;
+                    for (String line : lines) {
+                        if (skipNext) {
+                            skipNext = false;
+                            continue;
+                        }
+                        if ("--quickPlaySingleplayer".equals(line.trim())) {
+                            skipNext = true;
+                            continue;
+                        }
+                        kept.add(line);
+                    }
+                    java.nio.file.Files.write(
+                            argsFile.toPath(), kept, java.nio.charset.StandardCharsets.UTF_8);
+                }
+            } catch (java.io.IOException ignored) {
+            }
+        }
         Intent again = new Intent(this, LauncherActivity.class);
         again.putExtra(LauncherActivity.AFTER, android.os.Process.myPid());
+        again.putExtra(EXTRA_GAME_FOLDER, gameFolder());
         if (message != null && !message.isEmpty()) {
             again.putExtra(LauncherActivity.MESSAGE, message);
         }
@@ -857,6 +1126,217 @@ public class StarlingActivity extends NativeActivity {
                 }
             }
         });
+    }
+
+    /** Opens Android's file picker (multi-select) to add local songs into the shared musics
+     * folder and optionally attach them to {@code playlistName}. */
+    public boolean pickMusicFiles(final String playlistName) {
+        pendingMusicPlaylist = (playlistName != null && !playlistName.trim().isEmpty())
+                ? playlistName.trim()
+                : null;
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivityForResult(intent, PICK_MUSIC);
+                } catch (ActivityNotFoundException e) {
+                    pendingMusicPlaylist = null;
+                }
+            }
+        });
+        return true;
+    }
+
+    private static String sanitizeAudioFilename(String raw) {
+        String base = (raw == null || raw.trim().isEmpty()) ? "song.mp3" : raw.trim();
+        int slash = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
+        if (slash >= 0) {
+            base = base.substring(slash + 1);
+        }
+        StringBuilder sb = new StringBuilder(base.length());
+        for (int i = 0; i < base.length(); i++) {
+            char c = base.charAt(i);
+            if (c < 0x20 || c == ':' || c == '*' || c == '?' || c == '"'
+                    || c == '<' || c == '>' || c == '|' || c == '/' || c == '\\') {
+                sb.append('_');
+            } else {
+                sb.append(c);
+            }
+        }
+        String cleaned = sb.toString().replace("..", "_").trim();
+        while (cleaned.startsWith(".")) {
+            cleaned = cleaned.substring(1).trim();
+        }
+        if (cleaned.isEmpty()) {
+            cleaned = "song.mp3";
+        }
+        return cleaned;
+    }
+
+    private static boolean isSupportedAudioName(String name) {
+        int dot = name.lastIndexOf('.');
+        if (dot < 0) return false;
+        String ext = name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+        switch (ext) {
+            case "mp3":
+            case "wav":
+            case "ogg":
+            case "opus":
+            case "flac":
+            case "aac":
+            case "m4a":
+            case "aiff":
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private void importPickedMusic(Intent data, final String playlistName) {
+        final java.util.List<android.net.Uri> uris = new java.util.ArrayList<>();
+        android.content.ClipData clip = data.getClipData();
+        if (clip != null && clip.getItemCount() > 0) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                android.net.Uri u = clip.getItemAt(i) != null ? clip.getItemAt(i).getUri() : null;
+                if (u != null) uris.add(u);
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        if (uris.isEmpty()) return;
+        final Context appCtx = getApplicationContext();
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                File musicsDir = new File(appCtx.getFilesDir(), "musics");
+                musicsDir.mkdirs();
+                new File(musicsDir, "downloaded").mkdirs();
+                StringBuilder pendingLines = new StringBuilder();
+                int imported = 0;
+                int skipped = 0;
+                final long maxBytes = 256L * 1024L * 1024L;
+                byte[] buf = new byte[65536];
+                for (android.net.Uri uri : uris) {
+                    String display = null;
+                    try (android.database.Cursor c = appCtx.getContentResolver().query(
+                            uri,
+                            new String[] {android.provider.OpenableColumns.DISPLAY_NAME},
+                            null, null, null)) {
+                        if (c != null && c.moveToFirst() && !c.isNull(0)) {
+                            display = c.getString(0);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    String name = sanitizeAudioFilename(display != null ? display : "song.mp3");
+                    if (!isSupportedAudioName(name)) {
+                        String mime = null;
+                        try {
+                            mime = appCtx.getContentResolver().getType(uri);
+                        } catch (Throwable ignored) {
+                        }
+                        if (mime != null && mime.toLowerCase(java.util.Locale.ROOT).startsWith("audio/")
+                                && name.indexOf('.') < 0) {
+                            String ext = android.webkit.MimeTypeMap.getSingleton()
+                                    .getExtensionFromMimeType(mime.toLowerCase(java.util.Locale.ROOT));
+                            name = name + "." + (ext != null && !ext.isEmpty() ? ext : "mp3");
+                        }
+                    }
+                    if (!isSupportedAudioName(name)) {
+                        skipped++;
+                        continue;
+                    }
+                    File part = new File(musicsDir, ".import-" + System.nanoTime() + ".part");
+                    try (java.io.InputStream in = appCtx.getContentResolver().openInputStream(uri);
+                         java.io.OutputStream out = new java.io.FileOutputStream(part)) {
+                        if (in == null) {
+                            skipped++;
+                            part.delete();
+                            continue;
+                        }
+                        long total = 0;
+                        int n;
+                        boolean tooBig = false;
+                        while ((n = in.read(buf)) >= 0) {
+                            total += n;
+                            if (total > maxBytes) {
+                                tooBig = true;
+                                break;
+                            }
+                            out.write(buf, 0, n);
+                        }
+                        out.flush();
+                        if (tooBig || total == 0) {
+                            skipped++;
+                            part.delete();
+                            continue;
+                        }
+                    } catch (Throwable ignored) {
+                        skipped++;
+                        part.delete();
+                        continue;
+                    }
+                    int dot = name.lastIndexOf('.');
+                    String stem = dot > 0 ? name.substring(0, dot) : name;
+                    String ext = dot > 0 ? name.substring(dot) : "";
+                    File dest = null;
+                    for (int i = 0; i < 1000; i++) {
+                        File cand = new File(musicsDir, i == 0 ? name : stem + " (" + i + ")" + ext);
+                        if (!cand.exists()) {
+                            dest = cand;
+                            break;
+                        }
+                    }
+                    if (dest == null || !part.renameTo(dest)) {
+                        part.delete();
+                        skipped++;
+                        continue;
+                    }
+                    imported++;
+                    if (playlistName != null) {
+                        String cleanPl = playlistName.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ');
+                        pendingLines.append(cleanPl).append('\t').append(dest.getAbsolutePath()).append('\n');
+                    }
+                }
+                if (imported > 0) {
+                    try {
+                        File musicMeta = new File(appCtx.getFilesDir(), "music");
+                        musicMeta.mkdirs();
+                        File pendingFile = new File(musicMeta, ".pending-playlist-adds");
+                        java.nio.file.Files.write(
+                                pendingFile.toPath(),
+                                pendingLines.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                                java.nio.file.StandardOpenOption.CREATE,
+                                java.nio.file.StandardOpenOption.APPEND);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                final int ok = imported;
+                final int bad = skipped;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        String msg;
+                        if (ok > 0 && playlistName != null) {
+                            msg = "Added " + ok + " song(s) to \"" + playlistName + "\"";
+                        } else if (ok > 0) {
+                            msg = "Added " + ok + " song(s) to Exported Music's";
+                        } else if (bad > 0) {
+                            msg = "Choose audio files (.mp3, .ogg, .m4a, .wav, .flac)";
+                        } else {
+                            return;
+                        }
+                        android.widget.Toast.makeText(appCtx, msg, android.widget.Toast.LENGTH_SHORT).show();
+                    }
+                });
+            }
+        }, "volt-music-import");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** The system's file picker; the file chosen goes to the game's import inbox. */
@@ -1020,7 +1500,7 @@ public class StarlingActivity extends NativeActivity {
         if (clipboard == null) {
             return false;
         }
-        clipboard.setPrimaryClip(ClipData.newPlainText("Starling", text));
+        clipboard.setPrimaryClip(ClipData.newPlainText("Rust", text));
         return true;
     }
 

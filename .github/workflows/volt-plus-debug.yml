@@ -3,10 +3,9 @@ run-name: Volt Plus Debug · ${{ inputs.source_version || github.sha }}
 
 on:
   push:
-    branches: [arena/de46e022-volt-plus, android, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus, arena/f1f1bff4-volt-plus, arena/db2f6b54-volt-plus, arena/3aa4cc35-volt-plus, arena/1c7e0647-volt-plus, arena/846fde20-volt-plus, arena/89c1bf9f-volt-plus, arena/8aaaef3d-volt-plus, arena/9d28a79d-volt-plus, arena/45187433-volt-plus, arena/884cc6b2-volt-plus]
+    branches: [arena/de46e022-volt-plus, android, arena/16c8aaea-volt-plus, arena/d8a7f449-volt-plus, arena/f1f1bff4-volt-plus, arena/db2f6b54-volt-plus, arena/3aa4cc35-volt-plus, arena/1c7e0647-volt-plus, arena/846fde20-volt-plus, arena/89c1bf9f-volt-plus, arena/8aaaef3d-volt-plus, arena/9d28a79d-volt-plus, arena/45187433-volt-plus, arena/884cc6b2-volt-plus, arena/327a4b2b-volt-plus]
     paths:
       - 'crates/**'
-      - 'starling-engine/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
@@ -46,7 +45,7 @@ concurrency:
 jobs:
   build:
     # Only trusted branches can use the CI signing identity; never PRs.
-    if: (github.ref == 'refs/heads/arena/de46e022-volt-plus' || github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus' || github.ref == 'refs/heads/arena/d8a7f449-volt-plus' || github.ref == 'refs/heads/arena/f1f1bff4-volt-plus' || github.ref == 'refs/heads/arena/db2f6b54-volt-plus' || github.ref == 'refs/heads/arena/0d71fa46-volt-plus' || github.ref == 'refs/heads/arena/3aa4cc35-volt-plus' || github.ref == 'refs/heads/arena/1c7e0647-volt-plus' || github.ref == 'refs/heads/arena/846fde20-volt-plus' || github.ref == 'refs/heads/arena/89c1bf9f-volt-plus' || github.ref == 'refs/heads/arena/8aaaef3d-volt-plus' || github.ref == 'refs/heads/arena/9d28a79d-volt-plus' || github.ref == 'refs/heads/arena/45187433-volt-plus' || github.ref == 'refs/heads/arena/884cc6b2-volt-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: (github.ref == 'refs/heads/arena/de46e022-volt-plus' || github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus' || github.ref == 'refs/heads/arena/d8a7f449-volt-plus' || github.ref == 'refs/heads/arena/f1f1bff4-volt-plus' || github.ref == 'refs/heads/arena/db2f6b54-volt-plus' || github.ref == 'refs/heads/arena/0d71fa46-volt-plus' || github.ref == 'refs/heads/arena/3aa4cc35-volt-plus' || github.ref == 'refs/heads/arena/1c7e0647-volt-plus' || github.ref == 'refs/heads/arena/846fde20-volt-plus' || github.ref == 'refs/heads/arena/89c1bf9f-volt-plus' || github.ref == 'refs/heads/arena/8aaaef3d-volt-plus' || github.ref == 'refs/heads/arena/9d28a79d-volt-plus' || github.ref == 'refs/heads/arena/45187433-volt-plus' || github.ref == 'refs/heads/arena/884cc6b2-volt-plus' || github.ref == 'refs/heads/arena/327a4b2b-volt-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -113,7 +112,7 @@ jobs:
             sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)
           fi
           test -x "$sdkmanager"
-          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'platforms;android-35' 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358'
           rustup show
           case "$ABI" in
             arm64-v8a) target=aarch64-linux-android ;;
@@ -123,18 +122,51 @@ jobs:
           esac
           rustup target add "$target"
           rustup component add rust-src
+          if [[ "$ABI" == "arm64-v8a" ]]; then
+            ok=0
+            for attempt in 1 2 3 4; do
+              if rustup toolchain install 1.99.1 --profile minimal --component rust-src --target aarch64-linux-android --no-self-update; then
+                ok=1
+                break
+              fi
+              echo "rustup install 1.99.1 failed (attempt $attempt); retrying..."
+              sleep $((attempt * 5))
+            done
+            test "$ok" -eq 1
+          fi
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         id: native-cache
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
+            ~/.cargo/bin/cargo-ndk
             .local/ci-target
             .local/android/starling-cache
-          key: android-debug-${{ runner.os }}-${{ matrix.abi }}-${{ inputs.profile || 'fast' }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-${{ inputs.source_version || 'current' }}-${{ github.sha }}
+            .local/android/volt-ui091
+            .local/android/volt-ui091-staged
+          key: android-debug-dyn1-${{ runner.os }}-${{ matrix.abi }}-${{ inputs.profile || 'fast' }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-${{ inputs.source_version || 'current' }}-${{ github.sha }}
           restore-keys: |
+            android-debug-dyn1-${{ runner.os }}-${{ matrix.abi }}-${{ inputs.profile || 'fast' }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-
             android-debug-${{ runner.os }}-${{ matrix.abi }}-${{ inputs.profile || 'fast' }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-
             android-dev-${{ runner.os }}-${{ matrix.abi }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'packaging/android/build.gradle', 'tools/fetch_starling_apk.py') }}-
+      - name: Install cargo-ndk and swap for arm64 dynamic build
+        if: matrix.abi == 'arm64-v8a'
+        run: |
+          if [[ "$(cargo ndk --version 2>/dev/null || true)" != "cargo-ndk 3.5.4" ]]; then
+            cargo install --locked cargo-ndk --version 3.5.4 --force
+          fi
+          rm -rf .local/ci-target/volt-ui091-tls
+          sudo swapoff -a || true
+          where=/mnt size=20G
+          avail=$(df --output=avail -BG "$where" 2>/dev/null | tail -1 | tr -dc 0-9)
+          if [ "${avail:-0}" -lt 30 ]; then where=$RUNNER_TEMP size=10G; fi
+          sudo fallocate -l "$size" "$where/release.swap"
+          sudo chmod 600 "$where/release.swap"
+          sudo mkswap "$where/release.swap" > /dev/null
+          sudo swapon "$where/release.swap"
+          free -h
+          echo "CARGO_BUILD_JOBS=3" >> "$GITHUB_ENV"
       - name: Check public source and packaging boundaries
         run: python3 tools/check_public_tree.py
       - name: Test the selected release source
@@ -143,11 +175,14 @@ jobs:
       - name: Test the current branch source
         if: inputs.source_version != 'v1.1.4'
         run: |
-          python3 -m unittest discover -s tests -p 'test_android_release_audit.py'
-          python3 -m unittest discover -s tests -p 'test_volt_engine_ui.py'
-          python3 -m unittest discover -s tests -p 'test_volt_followup.py'
-          python3 -m unittest discover -s tests -p 'test_volt_control_runtime.py'
-          python3 -m unittest discover -s tests -p 'test_android_rust_bundle.py'
+          set -eo pipefail
+          {
+            python3 -m unittest discover -s tests -p 'test_android_release_audit.py'
+            python3 -m unittest discover -s tests -p 'test_volt_engine_ui.py'
+            python3 -m unittest discover -s tests -p 'test_volt_followup.py'
+            python3 -m unittest discover -s tests -p 'test_volt_control_runtime.py'
+            python3 -m unittest discover -s tests -p 'test_android_rust_bundle.py'
+          } 2>&1 | tee "$RUNNER_TEMP/volt-debug-build.log"
       - name: Prepare private engine inputs from official downloads
         run: |
           set -o pipefail
@@ -173,7 +208,7 @@ jobs:
           log = Path(os.environ['RUNNER_TEMP']) / 'volt-debug-build.log'
           if log.is_file():
               lines = log.read_text(errors='replace').splitlines()
-              hits = [i for i, l in enumerate(lines) if 'error[' in l or l.lstrip().startswith('error:') or 'FAILURE:' in l or '.java:' in l or 'Debug APK failed' in l or 'Traceback (most recent call last)' in l]
+              hits = [i for i, l in enumerate(lines) if 'error[' in l or l.lstrip().startswith('error:') or 'FAILURE:' in l or 'FAIL:' in l or 'ERROR:' in l or 'FAILED' in l or 'CalledProcessError' in l or 'AssertionError' in l or 'ValueError' in l or '.java:' in l or 'Debug APK failed' in l or 'Traceback (most recent call last)' in l]
               if not hits:
                   hits = [max(0, len(lines) - 10)]
               for idx in hits[:40]:
@@ -243,8 +278,11 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
+            ~/.cargo/bin/cargo-ndk
             .local/ci-target
             .local/android/starling-cache
+            .local/android/volt-ui091
+            .local/android/volt-ui091-staged
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
       - name: Remove signing key
         if: always()

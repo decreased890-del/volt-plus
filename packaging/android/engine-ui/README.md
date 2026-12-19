@@ -1,57 +1,65 @@
 # Volt UI on Starling v0.9.1
 
-`volt-ui.patch` applies to source commit `8eb271b31629aa7941618596b70ca93fc576fcb5`.
-It changes only the reviewed UI/theme/language files and the Controllers display name. It does not touch the launcher,
-account handoff, control input routing or rendering implementation. Boot logs are hidden in
-the loading UI, not deleted from diagnostic logging. Removed Options buttons do
-not delete their underlying screens or upstream attribution material.
+`volt-ui.patch` applies to pinned Starling source commit
+`8eb271b31629aa7941618596b70ca93fc576fcb5` (v0.9.1).
 
-The builder verifies the source archive digest and patch applicability. It uses
-v0.9.1's `build_apk.py` TLS/build-std/compiler-runtime flags, requiring rust-src,
-and validates runtime symbols plus 16 KB ELF LOAD alignment. A self-contained
-engine replaces the stock engine; hashed stock Rust dylibs and libemutls are not
-mixed with it. Java/GPU helpers and the v0.9.1 assets are kept. Private native
-symbols are saved separately. The custom game build ID prevents treating native
-mods compiled for the stock engine as compatible.
+The builder (`tools/volt_engine_ui.py`) verifies the source archive SHA-256 and
+patch applicability, copies `assets/volt-mark.rgba` to
+`crates/sunrise-client/assets/volt/volt-mark.rgba`, and builds
+`libsunrise_android.so` using v0.9.1's `build_apk.py` TLS, `build-std`,
+compiler-runtime, and 16 KB page-alignment flags (requiring `rust-src`). The
+self-contained static engine replaces the stock `libsunrise_android.so`; hashed
+stock Rust dylibs and `libemutls.so` are removed, while the official v0.9.1
+APK's assets and Java/GPU helper libraries remain intact. Private native debug
+symbols are saved under `.local/android/native-symbols/sunrise/<abi>`. A custom
+`SUNRISE_GAME_BUILD_ID` prevents loading native mods compiled against the
+unmodified stock engine.
 
-Python tests and CI packaging cannot establish device runtime stability. Earlier
-custom-build crashes have no confirmed diagnosis; device testing is required.
+## Reviewed patch summary (103 files)
 
-Android title cleanup hides the account-switch button and the title-only player/
-Customize widget together with its hit regions. Skin rendering in worlds and
-inventories is untouched. The built-in mod keeps ID `sunrise_controllers` while
-its display name becomes `Controllers`; Catalog buttons use the `Browse` locale
-label. These changes are the first checked batch of the remaining screenshot list.
-
-The next overlay batch removes the utility (`...`) opener and its hit target.
-The Control Hub opener is gated with `pad_in_menu()` in both draw and touch
-handling, so it is absent during gameplay but available on title, pause and
-other screens. Opening gameplay closes any retained hub/drag state. The V+ mark
-is cropped and downsampled directly from the supplied artwork to a 96x96 RGBA
-atlas image; it is not an AI-redrawn approximation. `assets/volt-mark.png` is its
-human-viewable equivalent. Raw RGBA avoids adding a decode path at runtime.
-
-Controls and Browse page layout adaptation, directory changes and verified
-account/control interoperability are separate unfinished work; changing the
-hub title/icon alone does not implement those layouts.
-
-## Follow-up implementation
-
-Controls now opts into resource-pack pixel fonts, squared slate panels and
-On/Off buttons, with a left navigation rail, bottom-left Done, scrollable live
-settings and a contextual help footer. Browse uses the same pixel typography
-and slate geometry, left shelf/search navigation, a real project list and
-existing install/update/remove/status actions. No mock catalog listings ship.
-Only these page instances opt into the added `minecraft` UI flag; gameplay HUD
-and layout-editor rendering retain the upstream defaults.
-
-Four key slots from launcher-converted imported presets survive load, press/swipe
-and release with per-finger token ownership. The runtime shares the launcher's
-binding vocabulary, layer/hidden schema, drawer/show/hide/visibility actions,
-prefilled chat text and held-scroll repeat behavior. Keyboard/menu aliases remain
-supported. MCPE retains its single-binding rule. The dependency-free Rust host
-harness tests actual patched action/ownership methods in CI, with geometry stubbed.
-
-Import conversion remains in Volt's existing launcher; this patch does not add
-another importer or a Java overlay. Arbitrary foreign features and on-device
-compatibility are not established by these tests; do not claim 100% compatibility.
+- **Splash screen (`ui_theme.rs`, `android_control_theme.rs`)**: renames the
+  Android loading wordmark from `Starling` to `Volt` and hides the on-screen
+  boot log overlay on Android (`draw_boot_log` returns early; diagnostic logs
+  themselves are untouched).
+- **Title screen (`title/preset_buttons.rs`, `own_skin.rs`,
+  `mobile_controls/mod.rs`)**: hides the Android top-left account-switch button
+  and the title-only player model + `Customize...` widget, and resets
+  `utility_offset_y` to `0.0`. World and inventory skin rendering are untouched.
+- **Settings, Mods & Skin (`game/interface/options.rs`,
+  `game/interface/options/starling.rs`, `options_ui.rs`,
+  `options_ui/starling.rs`, `own_skin/wardrobe.rs`, `settings_shell.rs`,
+  `touch/mod.rs`, `mod_catalog.rs`, `en_us.json`,
+  `extras/mods/controllers/sunrise-mod.toml`)**:
+  preserves Starling's original Settings landing page, labels, and menu entries;
+  displays the built-in mod `sunrise_controllers` as `Controllers` (keeping its
+  persistent ID) and renames the `Catalog` button and header label to `Browse`.
+  The Android Mods and Skin
+  pages use a shared satin-obsidian panel with responsive dp geometry, readable
+  mod status rows and cached mod icons, native-build progress, real skin-head
+  thumbnails, cape and body-layer controls, and an offline-name editor that
+  keeps the existing IME and validation path. Click, drag, wheel and finger
+  scrolling share the same layout and hit targets; wardrobe preview rotation,
+  pending save/sync actions and failed-sync retry remain connected to the
+  existing options events. The renderer intentionally leaves
+  `options_ui/layout.rs` untouched.
+- **Overlay icon & Volt+ Control Studio (`android_control_theme.rs`,
+  `android_control_ui.rs`, `assets/volt-mark.{png,rgba}`)**: embeds the
+  cropped transparent `128x128` `V+` mark (`65536` bytes straight RGBA,
+  unmasked via `Cache::image_raw` / `Ui::image_tinted`) on both the MCPE
+  top-left pill and the GoyControl floating button (keeping both visible across
+  gameplay and menus per `settings.show_control_hub`), and styles the Control
+  Hub as the dark-and-silver `VOLT+ CONTROL STUDIO` layout with a 5-tab bar,
+  two-column `RECOMMENDED` dashboard (`RecLayout`, stacking vertically below
+  `480 dp`), and `In-Game Animations` / `Pause in the Background` moved to the
+  bottom of `ADVANCED`.
+- **In-game hotbar gestures & persistence (`mobile_controls/mod.rs`,
+  `saving_client/starling.rs`)**: adds hotbar slide-to-select, `380 ms` hold to
+  drop (`action:key.drop` with haptic feedback), and `320 ms` same-slot
+  double-tap to swap offhand (`action:key.swapOffhand`); flushes open
+  `Screen::Options` / touch settings when backgrounding on Android and saves
+  options on `OpenLauncher` / `ForceKill`.
+- **Imported 4-key custom controls (`android_controls.rs`,
+  `android_controls/{custom,layout}.rs`, `mobile_controls/mod.rs`)**: preserves
+  4-slot imported button bindings with per-finger token ownership, layer/drawer
+  actions, `toggle_keyboard` / `send_text:` / `open_menu` aliases, and held
+  scroll repeat.

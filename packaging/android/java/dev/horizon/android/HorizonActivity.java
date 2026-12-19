@@ -12,6 +12,8 @@ public final class HorizonActivity extends android.app.NativeActivity {
     private static volatile int sCopyFilesTotal = 0;
     private static volatile String sCopyCurrentFile = "";
     private static volatile boolean sKeepScreenOn = false;
+    private static int sLastSurfaceId = 0;
+    private static float sLastSurfaceFrameRate = -1.0f;
 
     private native void nativeDocumentResult(int request, int result, String uri);
     // Native methods are registered against the actual loaded game library.
@@ -104,6 +106,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
     @Override protected void onCreate(android.os.Bundle savedInstanceState) {
         loadGame();
         super.onCreate(savedInstanceState);
+        applyImmersiveBars();
         applyHighRefreshRate(this, 0);
         hideOsPointer(this);
     }
@@ -248,9 +251,46 @@ public final class HorizonActivity extends android.app.NativeActivity {
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
+            applyImmersiveBars();
             applyKeepScreenOn(getWindow());
             applyHighRefreshRate(this, 0);
             hideOsPointer(this);
+        }
+    }
+
+    private void applyImmersiveBars() {
+        try {
+            android.view.Window window = getWindow();
+            if (window == null) return;
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                android.view.WindowManager.LayoutParams lp = window.getAttributes();
+                lp.layoutInDisplayCutoutMode =
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                window.setAttributes(lp);
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                window.setDecorFitsSystemWindows(false);
+                android.view.WindowInsetsController ctrl = window.getInsetsController();
+                if (ctrl != null) {
+                    ctrl.hide(android.view.WindowInsets.Type.statusBars()
+                            | android.view.WindowInsets.Type.navigationBars());
+                    ctrl.setSystemBarsBehavior(
+                            android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            } else {
+                android.view.View decor = window.getDecorView();
+                if (decor != null) {
+                    decor.setSystemUiVisibility(
+                            android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                    | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                    | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                    | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                    | android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                                    | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                }
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -428,6 +468,9 @@ public final class HorizonActivity extends android.app.NativeActivity {
                         }
                     }
                     android.view.WindowManager.LayoutParams lp = window.getAttributes();
+                    int oldModeId = lp.preferredDisplayModeId;
+                    float oldRefreshRate = lp.preferredRefreshRate;
+                    int oldFlags = lp.flags;
                     float targetRate = 0.0f;
                     if (best != null) {
                         lp.preferredDisplayModeId = best.getModeId();
@@ -442,10 +485,17 @@ public final class HorizonActivity extends android.app.NativeActivity {
                     } else {
                         lp.flags &= ~android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
                     }
-                    window.setAttributes(lp);
-                    applyKeepScreenOn(window);
+                    boolean attrsChanged = lp.preferredDisplayModeId != oldModeId
+                            || Math.abs(lp.preferredRefreshRate - oldRefreshRate) > 0.01f
+                            || lp.flags != oldFlags;
+                    if (attrsChanged) {
+                        window.setAttributes(lp);
+                    }
+                    if (lp.flags != oldFlags) {
+                        applyKeepScreenOn(window);
+                    }
 
-                    if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    if (android.os.Build.VERSION.SDK_INT >= 30 && targetRate > 0.0f) {
                         try {
                             android.view.View decor = window.getDecorView();
                             if (decor instanceof android.view.ViewGroup) {
@@ -455,7 +505,13 @@ public final class HorizonActivity extends android.app.NativeActivity {
                                     if (child instanceof android.view.SurfaceView) {
                                         android.view.Surface s = ((android.view.SurfaceView) child).getHolder().getSurface();
                                         if (s != null && s.isValid()) {
-                                            s.setFrameRate(targetRate, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+                                            int surfaceId = System.identityHashCode(s);
+                                            if (surfaceId != sLastSurfaceId
+                                                    || Math.abs(targetRate - sLastSurfaceFrameRate) > 0.01f) {
+                                                s.setFrameRate(targetRate, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+                                                sLastSurfaceId = surfaceId;
+                                                sLastSurfaceFrameRate = targetRate;
+                                            }
                                         }
                                     }
                                 }
@@ -784,6 +840,58 @@ public final class HorizonActivity extends android.app.NativeActivity {
     public String starlingGameDirectory() {
         String shared = io.github.juanluci.starling.StarlingActivity.sharedFolder(this);
         return shared != null ? shared : getFilesDir().getAbsolutePath();
+    }
+
+    /** Whether launching `playerFolder` will run stock Starling v0.9.1 for Compile v2 mods. */
+    public boolean isStockRuntimePending(final String playerFolder) {
+        return io.github.juanluci.starling.StarlingActivity.isStockRuntimePending(
+                this, playerFolder);
+    }
+
+    /** Returns the next launch to the patched Volt UI engine. */
+    public void clearStockRuntime() {
+        io.github.juanluci.starling.StarlingActivity.clearStockRuntime(this);
+    }
+
+    /** Comma-separated active mixin mod IDs paused to keep Volt UI, or empty. */
+    public String pendingMixinMods(final String playerFolder) {
+        return io.github.juanluci.starling.StarlingActivity.pendingMixinMods(
+                this, playerFolder);
+    }
+
+    /** Shows an explicit confirmation dialog before opting into the base v0.9.1 runtime for mixin mods. */
+    public void confirmCompatRuntime(final String playerFolder) {
+        final String mixins = pendingMixinMods(playerFolder);
+        if (mixins == null || mixins.isEmpty()) {
+            return;
+        }
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                new android.app.AlertDialog.Builder(HorizonActivity.this)
+                        .setTitle("Base runtime required")
+                        .setMessage("These native mods patch engine internals (mixins) and cannot "
+                                + "load inside Volt UI: " + mixins + ".\n\n"
+                                + "Switching temporarily runs the unmodified base v0.9.1 runtime "
+                                + "without Volt UI or fixes. Tap Return to Volt UI at any time to "
+                                + "switch back while keeping API-only mods active.")
+                        .setNegativeButton("Stay in Volt UI", null)
+                        .setPositiveButton("Use base runtime",
+                                new android.content.DialogInterface.OnClickListener() {
+                                    @Override
+                                    public void onClick(
+                                            android.content.DialogInterface dialog, int which) {
+                                        io.github.juanluci.starling.StarlingActivity
+                                                .enableCompatRuntime(
+                                                        HorizonActivity.this, playerFolder);
+                                    }
+                                })
+                        .show();
+            }
+        });
     }
 
     /** Launch Starling in process `:rust` using the launcher-selected profile directory. */

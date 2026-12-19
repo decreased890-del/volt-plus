@@ -1147,7 +1147,7 @@ fn import_zalith(value: &Value, file_name: &str) -> Result<Settings, String> {
             btn.third_key = tokens.get(2).cloned().unwrap_or_default();
             btn.fourth_key = tokens.get(3).cloned().unwrap_or_default();
             btn.custom_label = label;
-            btn.always_visible = in_menu;
+            btn.always_visible = tokens.iter().any(|t| t == "action:horizon.toggle_controls");
             btn.layer_id = layer_uuid.clone();
             btn.hidden = layer_hide;
             btn.layouts = [placement; 3];
@@ -1251,35 +1251,42 @@ fn push_fcl_button(
     let mut passthrough = false;
     let mut toggleable = false;
     let mut swipeable = false;
+    let mut picked_primary_event = false;
 
+    // Pick only the highest-priority event that defines behavior (press > click > long-press)
+    // so a single tap never fires press, click, and long-press actions simultaneously.
     for ev_name in ["pressEvent", "clickEvent", "longPressEvent"] {
         let Some(ev) = ev_root.get(ev_name).filter(|v| v.is_object()) else {
             continue;
         };
-        passthrough |= ev["pointerFollow"].as_bool().unwrap_or(false);
-        toggleable |= ev["autoKeep"].as_bool().unwrap_or(false);
-        swipeable |= ev["movable"].as_bool().unwrap_or(false);
+        if picked_primary_event {
+            break;
+        }
+        let mut ev_tokens = Vec::new();
+        let ev_pass = ev["pointerFollow"].as_bool().unwrap_or(false);
+        let ev_toggle = ev["autoKeep"].as_bool().unwrap_or(false);
+        let ev_swipe = ev["swipeable"].as_bool().unwrap_or(false);
         if ev["openMenu"].as_bool().unwrap_or(false)
-            && !tokens.iter().any(|t| t == "action:horizon.open_menu")
+            && !ev_tokens.iter().any(|t| t == "action:horizon.open_menu")
         {
-            tokens.push("action:horizon.open_menu".to_owned());
+            ev_tokens.push("action:horizon.open_menu".to_owned());
         }
         if ev["input"].as_bool().unwrap_or(false)
-            && !tokens.iter().any(|t| t == "action:horizon.toggle_keyboard")
+            && !ev_tokens.iter().any(|t| t == "action:horizon.toggle_keyboard")
         {
-            tokens.push("action:horizon.toggle_keyboard".to_owned());
+            ev_tokens.push("action:horizon.toggle_keyboard".to_owned());
         }
         if ev["switchTouchMode"].as_bool().unwrap_or(false)
-            && !tokens.iter().any(|t| t == "mouse.virtual.toggle")
+            && !ev_tokens.iter().any(|t| t == "mouse.virtual.toggle")
         {
-            tokens.push("mouse.virtual.toggle".to_owned());
+            ev_tokens.push("mouse.virtual.toggle".to_owned());
         }
         if let Some(txt) = ev["outputText"].as_str()
             && !txt.is_empty()
         {
             let tok = format!("action:horizon.send_text:{txt}");
-            if !tokens.contains(&tok) {
-                tokens.push(tok);
+            if !ev_tokens.contains(&tok) {
+                ev_tokens.push(tok);
             }
         }
         if let Some(bind) = ev["bindViewGroup"].as_array() {
@@ -1291,8 +1298,8 @@ fn push_fcl_button(
                 .collect();
             if !ids.is_empty() {
                 let tok = format!("action:horizon.switch_layer:{}", ids.join(","));
-                if !tokens.contains(&tok) {
-                    tokens.push(tok);
+                if !ev_tokens.contains(&tok) {
+                    ev_tokens.push(tok);
                 }
             }
         }
@@ -1302,8 +1309,17 @@ fn push_fcl_button(
                     && let Some(tok) = token_from_event(parsed, "")
                     && CustomButton::valid_token(&tok)
                 {
-                    tokens.push(tok);
+                    ev_tokens.push(tok);
                 }
+            }
+        }
+        if !ev_tokens.is_empty() || ev_pass || ev_toggle || ev_swipe {
+            passthrough |= ev_pass;
+            toggleable |= ev_toggle;
+            swipeable |= ev_swipe;
+            if !ev_tokens.is_empty() {
+                tokens = ev_tokens;
+                picked_primary_event = true;
             }
         }
     }
@@ -1348,7 +1364,7 @@ fn push_fcl_button(
     out_btn.third_key = tokens.get(2).cloned().unwrap_or_default();
     out_btn.fourth_key = tokens.get(3).cloned().unwrap_or_default();
     out_btn.custom_label = label;
-    out_btn.always_visible = in_menu;
+    out_btn.always_visible = tokens.iter().any(|t| t == "action:horizon.toggle_controls");
     out_btn.layer_id = layer_id.to_owned();
     out_btn.hidden = hidden;
     out_btn.layouts = [placement; 3];
@@ -1723,6 +1739,9 @@ mod tests {
                                         "pointerFollow": false,
                                         "autoKeep": false,
                                         "movable": true
+                                    },
+                                    "longPressEvent": {
+                                        "outputKeycodes": [81]
                                     }
                                 }
                             }
@@ -1735,7 +1754,8 @@ mod tests {
         let s = convert_java_control_json(&json, "fcl.json").unwrap().unwrap();
         assert_eq!(s.custom_buttons.len(), 1);
         assert_eq!(s.custom_buttons[0].key, "key.keyboard.space");
-        assert!(s.custom_buttons[0].layouts[0].swipeable);
+        assert!(s.custom_buttons[0].second_key.is_empty());
+        assert!(!s.custom_buttons[0].layouts[0].swipeable);
         assert!(s.custom_buttons[0].layouts[0].center[0] > 0.8);
     }
 

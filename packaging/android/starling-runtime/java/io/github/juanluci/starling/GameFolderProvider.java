@@ -123,7 +123,10 @@ public final class GameFolderProvider extends DocumentsProvider {
                 ? (folder.takesNew(id) ? Document.FLAG_DIR_SUPPORTS_CREATE : 0)
                 : Document.FLAG_SUPPORTS_WRITE;
         if (!folder.fixed(id)) {
-            flags |= Document.FLAG_SUPPORTS_DELETE | Document.FLAG_SUPPORTS_RENAME;
+            flags |= Document.FLAG_SUPPORTS_DELETE
+                    | Document.FLAG_SUPPORTS_RENAME
+                    | Document.FLAG_SUPPORTS_COPY
+                    | Document.FLAG_SUPPORTS_MOVE;
         }
         MatrixCursor.RowBuilder row = cursor.newRow();
         row.add(Document.COLUMN_DOCUMENT_ID, id);
@@ -154,6 +157,22 @@ public final class GameFolderProvider extends DocumentsProvider {
             case "fsh":
             case "vsh":
                 return "text/plain";
+            case "mp3":
+                return "audio/mpeg";
+            case "ogg":
+                return "audio/ogg";
+            case "opus":
+                return "audio/opus";
+            case "m4a":
+                return "audio/mp4";
+            case "wav":
+                return "audio/wav";
+            case "flac":
+                return "audio/flac";
+            case "aac":
+                return "audio/aac";
+            case "aiff":
+                return "audio/aiff";
             default:
                 String known = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
                 return known != null ? known : "application/octet-stream";
@@ -202,13 +221,113 @@ public final class GameFolderProvider extends DocumentsProvider {
         }
     }
 
+    private static String audioExtensionForMime(String mimeType) {
+        if (mimeType == null) {
+            return null;
+        }
+        String lower = mimeType.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("audio/")) {
+            return null;
+        }
+        switch (lower) {
+            case "audio/mpeg":
+            case "audio/mp3":
+                return ".mp3";
+            case "audio/ogg":
+                return ".ogg";
+            case "audio/opus":
+                return ".opus";
+            case "audio/mp4":
+            case "audio/m4a":
+            case "audio/x-m4a":
+                return ".m4a";
+            case "audio/wav":
+            case "audio/x-wav":
+            case "audio/wave":
+                return ".wav";
+            case "audio/flac":
+            case "audio/x-flac":
+                return ".flac";
+            case "audio/aac":
+            case "audio/aacp":
+                return ".aac";
+            case "audio/aiff":
+            case "audio/x-aiff":
+                return ".aiff";
+            default:
+                String ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(lower);
+                return (ext != null && !ext.isEmpty()) ? "." + ext.toLowerCase(Locale.ROOT) : null;
+        }
+    }
+
     @Override
     public String createDocument(String parent, String mimeType, String name)
             throws FileNotFoundException {
         try {
-            String id = folder().create(parent, name, Document.MIME_TYPE_DIR.equals(mimeType));
+            boolean isFolder = Document.MIME_TYPE_DIR.equals(mimeType);
+            String finalName = name;
+            if (!isFolder && finalName != null && finalName.indexOf('.') < 0) {
+                String ext = audioExtensionForMime(mimeType);
+                if (ext != null) {
+                    finalName = finalName + ext;
+                }
+            }
+            String id = folder().create(parent, finalName, isFolder);
             changed(parent);
             return id;
+        } catch (IOException e) {
+            throw failed(e);
+        }
+    }
+
+    @Override
+    public String copyDocument(String sourceDocumentId, String targetParentDocumentId)
+            throws FileNotFoundException {
+        try {
+            String copied = folder().copy(sourceDocumentId, targetParentDocumentId);
+            changed(targetParentDocumentId);
+            return copied;
+        } catch (IOException e) {
+            throw failed(e);
+        }
+    }
+
+    @Override
+    public String moveDocument(
+            String sourceDocumentId, String sourceParentDocumentId, String targetParentDocumentId)
+            throws FileNotFoundException {
+        try {
+            if (sourceDocumentId == null || sourceDocumentId.indexOf('/') < 0) {
+                throw new FileNotFoundException("Cannot move " + sourceDocumentId);
+            }
+            String oldParent = sourceParentDocumentId != null
+                    ? sourceParentDocumentId
+                    : GameFolder.parent(sourceDocumentId);
+            String moved = folder().move(
+                    sourceDocumentId, sourceParentDocumentId, targetParentDocumentId);
+            changed(oldParent);
+            if (!oldParent.equals(targetParentDocumentId)) {
+                changed(targetParentDocumentId);
+            }
+            return moved;
+        } catch (IOException e) {
+            throw failed(e);
+        }
+    }
+
+    @Override
+    public void removeDocument(String documentId, String parentDocumentId)
+            throws FileNotFoundException {
+        try {
+            if (documentId == null || documentId.indexOf('/') < 0) {
+                throw new FileNotFoundException("Cannot remove " + documentId);
+            }
+            String actualParent = GameFolder.parent(documentId);
+            if (parentDocumentId != null && !parentDocumentId.equals(actualParent)) {
+                throw new FileNotFoundException(documentId + " is not in " + parentDocumentId);
+            }
+            folder().delete(documentId);
+            changed(actualParent);
         } catch (IOException e) {
             throw failed(e);
         }

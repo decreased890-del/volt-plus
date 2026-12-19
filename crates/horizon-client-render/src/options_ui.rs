@@ -502,7 +502,7 @@ impl Opt {
                 (pos - delta).max(0.0)
             }
         };
-        self.set_slider(s, next_pos);
+        set_slider(self, s, next_pos);
     }
     /// The widget message (OptionInstance.toString / CycleButton full name).
     pub fn label(self, s: &Settings) -> Text {

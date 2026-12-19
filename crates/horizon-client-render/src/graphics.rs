@@ -469,7 +469,9 @@ fn bool_text(v: bool) -> &'static str {
 }
 impl Graphics {
     pub fn load(dir: &Path) -> Self {
-        let mut g: Self = fs::read_to_string(dir.join(FILE))
+        let mut g: Self = ["volt-graphics.txt", FILE, "sunrise-graphics.txt"]
+            .into_iter()
+            .find_map(|name| fs::read_to_string(dir.join(name)).ok())
             .map(|t| Self::parse(&t))
             .unwrap_or_default();
         if fs::remove_file(dir.join(HDR_MARKER)).is_ok() && g.hdr {
@@ -636,7 +638,7 @@ impl Graphics {
         true
     }
     pub fn save(&self, dir: &Path) {
-        let _ = fs::write(dir.join(FILE), self.serialize());
+        let _ = fs::write(dir.join("volt-graphics.txt"), self.serialize());
     }
     /// Paper white, in nits: the player's, or on Auto the desktop's SDR white as the
     /// system reports it, else 203 (BT.2408's reference white).

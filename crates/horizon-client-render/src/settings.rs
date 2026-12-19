@@ -349,8 +349,18 @@ impl Settings {
             .parent()
             .map(crate::mod_list::ModList::load)
             .unwrap_or_default();
-        let keypad = crate::keypad::Settings::load(&path.with_file_name("horizon-keypad.json"));
-        let touch = crate::touch::Settings::load_from(&path.with_file_name("horizon-touch.json"));
+        let keypad_path = {
+            let primary = path.with_file_name("volt-keypad.json");
+            if primary.exists() {
+                primary
+            } else if path.with_file_name("horizon-keypad.json").exists() {
+                path.with_file_name("horizon-keypad.json")
+            } else {
+                path.with_file_name("sunrise-keypad.json")
+            }
+        };
+        let keypad = crate::keypad::Settings::load(&keypad_path);
+        let touch = crate::touch::Settings::load_from(&path.with_file_name("volt-touch.json"));
         let settings = match fs::read(path) {
             Ok(bytes) => Self {
                 horizon,
@@ -659,17 +669,46 @@ impl Settings {
         self.to_file().serialize()
     }
     pub fn save(&self, path: &Path) {
-        self.describe_for_crashes();
-        let _ = fs::write(path, self.serialize());
+        self.save_without_touch(path);
+        #[cfg(target_os = "android")]
         if let Some(dir) = path.parent() {
-            self.horizon.save(dir);
-            self.controller.save(dir);
-            let _ = self.keypad.save(&dir.join("horizon-keypad.json"));
-            #[cfg(target_os = "android")]
-            let _ = self.touch.save_to(&dir.join("horizon-touch.json"));
-            self.extras.save(dir);
-            self.mods.save(dir);
+            let _ = self.touch.save_to(&dir.join("volt-touch.json"));
         }
+    }
+    /// Write `options.txt` and its companion files without rewriting `horizon-touch.json`.
+    /// Touch controls are persisted on their own path so saving an unrelated game option
+    /// cannot bump `horizon-touch.json`'s mtime past a newer in-game `sunrise-touch.json`.
+    pub fn save_without_touch(&self, path: &Path) {
+        self.describe_for_crashes();
+        let data = self.serialize();
+        let part = path.with_extension("txt.partial");
+        if fs::write(&part, &data).is_ok() {
+            let _ = fs::rename(&part, path);
+        } else {
+            let _ = fs::write(path, &data);
+        }
+        if let Some(dir) = path.parent() {
+            self.save_companions_without_touch(dir);
+        }
+    }
+    /// Write companion option files (`volt-graphics.txt`, controller, keypad, extras, mods)
+    /// without touching `options.txt` or `volt-touch.json`.
+    pub fn save_companions_without_touch(&self, dir: &Path) {
+        self.describe_for_crashes();
+        self.horizon.save(dir);
+        self.controller.save(dir);
+        let _ = self.keypad.save(&dir.join("volt-keypad.json"));
+        self.extras.save(dir);
+        self.mods.save(dir);
+    }
+    /// Write controller, keypad, and extras companions without clobbering `volt-graphics.txt`
+    /// (which is diff-merged separately to keep engine-only keys) or `volt-mods.txt` (which is
+    /// saved directly by the Mods toggle screen).
+    pub fn save_non_graphics_companions(&self, dir: &Path) {
+        self.describe_for_crashes();
+        self.controller.save(dir);
+        let _ = self.keypad.save(&dir.join("volt-keypad.json"));
+        self.extras.save(dir);
     }
     /// Volume of a sound source (master excluded).
     pub fn volume(&self, source: &str) -> f32 {

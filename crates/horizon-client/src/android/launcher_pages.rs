@@ -82,6 +82,7 @@ fn my3_muted() -> u32 {
 /// Automatically respects `motion::reduced_motion()` on low-end Android hardware.
 pub(crate) struct AnimState {
     pub last_tick: std::time::Instant,
+    pub page_changed_at: std::time::Instant,
     pub last_page: Page,
     pub last_category: SettingsCategory,
     pub last_has_modal: bool,
@@ -110,6 +111,7 @@ impl Default for AnimState {
     fn default() -> Self {
         Self {
             last_tick: std::time::Instant::now(),
+            page_changed_at: std::time::Instant::now(),
             last_page: Page::Play,
             last_category: SettingsCategory::Overview,
             last_has_modal: false,
@@ -179,6 +181,7 @@ impl AnimState {
         if page_changed {
             self.last_page = page;
             self.last_category = category;
+            self.page_changed_at = now;
             self.page_fade = 0.0;
             self.page_slide = 18.0;
         }
@@ -205,6 +208,11 @@ impl AnimState {
         );
         self.page_fade = (self.page_fade + dt * 7.5).min(1.0);
         self.page_slide *= (1.0 - speed).max(0.0);
+        // Never leave a slow/low-end device stuck mid-fade if redraws arrive slowly.
+        if now.duration_since(self.page_changed_at).as_millis() >= 280 {
+            self.page_fade = 1.0;
+            self.page_slide = 0.0;
+        }
         self.sub_tab_t = (self.sub_tab_t + dt * 7.0).min(1.0);
         self.toast_anim = (self.toast_anim + dt * 6.5).min(1.0);
         let modal_target = if has_modal { 1.0 } else { 0.0 };
@@ -219,7 +227,9 @@ impl AnimState {
 
     pub fn trigger_page_transition(&mut self) {
         if !horizon_client::ui_theme::motion::reduced_motion() {
-            self.last_tick = std::time::Instant::now();
+            let now = std::time::Instant::now();
+            self.last_tick = now;
+            self.page_changed_at = now;
             self.page_fade = 0.0;
             self.page_slide = 18.0;
         }
@@ -303,7 +313,7 @@ impl Default for DashboardTutorial {
 }
 
 impl DashboardTutorial {
-    pub const STEP_COUNT: usize = 15;
+    pub const STEP_COUNT: usize = 14;
 
     pub fn is_animating(&self) -> bool {
         self.active
@@ -380,6 +390,8 @@ pub(super) enum Action {
     UiOpacityDelta(i8),
     SettingsCat(SettingsCategory),
     Play,
+    ClearStockRuntime,
+    ConfirmCompatRuntime,
     PauseInstall,
     CancelInstall,
     OpenRoadGame,
@@ -423,6 +435,7 @@ pub(super) enum Action {
     MicrosoftAccount,
     OfflineAccount,
     SubmitEly,
+    CreateElyAccount,
     SavedAccounts,
     SavedPage(bool),
     SelectAccount(usize),
@@ -666,6 +679,7 @@ pub(super) enum Action {
     MusicCloseSave,
     MusicAddToPlaylist(usize),
     MusicCreatePlaylist,
+    MusicImportSongs,
     MusicCreateAndAdd,
     MusicTogglePause,
     MusicNext,
@@ -1032,7 +1046,6 @@ fn page_icon(page: Page) -> Icon {
         Page::Shaders => Icon::Shaders,
         Page::Compiler => Icon::Terminal,
         Page::Installed => Icon::Installed,
-        Page::Replays => Icon::Play,
         Page::Settings => Icon::Settings,
         Page::Skins => Icon::Skins,
         Page::Music => Icon::Music,
@@ -1377,16 +1390,16 @@ impl Launcher {
         true
     }
 
-    pub(super) fn draw_pages(&mut self) -> Result<()> {
+    pub(super) fn draw_pages(&mut self) -> Result<bool> {
         // Page drawing borrows `self` mutably (settings and the project modal do), so lend the
         // renderer and its resources out as plain locals while the frame is built, and put them
         // back whatever the result is.
         let Some(mut r) = self.renderer.take() else {
-            return Ok(());
+            return Ok(false);
         };
         let Some(gui) = self.gui.take() else {
             self.renderer = Some(r);
-            return Ok(());
+            return Ok(false);
         };
         // Restore the classic v1.0 adaptive dark-glass palette over live wallpapers by default;
         // when the user disables live wallpapers or picks a solid/gradient theme preset, apply it.
@@ -1800,9 +1813,9 @@ impl Launcher {
     }
 
     /// Draws one launcher frame with the renderer lent out (see `draw_pages`).
-    fn draw_pages_with(&mut self, r: &mut Renderer, gui: &game::UiResources) -> Result<()> {
+    fn draw_pages_with(&mut self, r: &mut Renderer, gui: &game::UiResources) -> Result<bool> {
         if r.suspended {
-            return Ok(());
+            return Ok(false);
         }
         // Essential launcher controls must not depend on receiving enough redraws
         // to finish a startup animation. Slow devices can otherwise remain with
@@ -1821,10 +1834,16 @@ impl Launcher {
             let mut ui = Ui::mobile(&gui.atlas, &mut b, (0.0, 0.0));
             draw_cross_road(&mut ui, &mut self.targets, road);
             ui.finish();
-            if !r.render(&game::loading_frame(&b))? && !b.patches.is_empty() {
-                horizon_client::ui_theme::reset_atlas();
-            }
-            return Ok(());
+            let rendered = match r.render(&game::loading_frame(&b)) {
+                Ok(rendered) => rendered,
+                Err(error) => {
+                    if !b.patches.is_empty() {
+                        horizon_client::ui_theme::reset_atlas();
+                    }
+                    return Err(error);
+                }
+            };
+            return Ok(rendered);
         }
 
         // Keep the same wallpaper behind the full-screen touch layout editor.
@@ -1848,10 +1867,16 @@ impl Launcher {
             }
             let rendered = r.render(&game::loading_frame(&b));
             self.recycle_wallpaper_buffer(&mut b);
-            if !rendered? && !b.patches.is_empty() {
-                horizon_client::ui_theme::reset_atlas();
-            }
-            return Ok(());
+            let rendered = match rendered {
+                Ok(rendered) => rendered,
+                Err(error) => {
+                    if !b.patches.is_empty() {
+                        horizon_client::ui_theme::reset_atlas();
+                    }
+                    return Err(error);
+                }
+            };
+            return Ok(rendered);
         }
 
         let mut b = HudBatch::new([r.config.width, r.config.height]);
@@ -1913,21 +1938,29 @@ impl Launcher {
         ui.text(Face::Medium, 11.0, 49.0, 63.0, my3_text(), &label);
         self.targets.push((account_rect, Action::Account));
         if top_compact {
-            let bg_w = 72.0;
-            let inv_w = 72.0;
-            let mus_w = 62.0;
-            let rx0 = (w - 12.0 - bg_w).max(216.0);
-            let rx1 = (rx0 - 6.0 - inv_w).max(140.0);
-            let rx2 = (rx1 - 6.0 - mus_w).max(74.0);
-            button(&mut ui, &mut self.targets, [rx2, 12.0, mus_w, 34.0],
-                "Music", Action::OpenMusic, false);
-            button(&mut ui, &mut self.targets, [rx1, 12.0, inv_w, 34.0],
+            // Keep the three action pills strictly to the right of the brand pill (or
+            // on a clean second row if the viewport is very narrow / portrait).
+            let avail = w - 24.0;
+            let single_row_avail = w - 12.0 - 216.0;
+            let (row_y, row_w, row_x_end) = if single_row_avail >= 162.0 {
+                (12.0, single_row_avail.min(220.0), w - 12.0)
+            } else {
+                (54.0, (avail - 108.0).max(144.0).min(avail), w - 12.0)
+            };
+            let gap = 5.0;
+            let btn_w = ((row_w - gap * 2.0) / 3.0).max(44.0);
+            let rx0 = row_x_end - btn_w;
+            let rx1 = rx0 - gap - btn_w;
+            let rx2 = (rx1 - gap - btn_w).max(12.0);
+            button(&mut ui, &mut self.targets, [rx2, row_y, btn_w, 34.0],
+                "Music's", Action::OpenMusic, false);
+            button(&mut ui, &mut self.targets, [rx1, row_y, btn_w, 34.0],
                 "Items", Action::Page(Page::Inventory), self.catalog.page == Page::Inventory);
-            button(&mut ui, &mut self.targets, [rx0, 12.0, bg_w, 34.0],
+            button(&mut ui, &mut self.targets, [rx0, row_y, btn_w, 34.0],
                 "Theme", Action::OpenWallpapers, false);
         } else {
             button(&mut ui, &mut self.targets, [w - 378.0, 12.0, 88.0, 34.0],
-                "Musics", Action::OpenMusic, false);
+                "Music's", Action::OpenMusic, false);
             button(&mut ui, &mut self.targets, [w - 282.0, 12.0, 100.0, 34.0],
                 "Inventory", Action::Page(Page::Inventory), self.catalog.page == Page::Inventory);
             button(&mut ui, &mut self.targets, [w - 174.0, 12.0, 162.0, 34.0],
@@ -1953,33 +1986,77 @@ impl Launcher {
             let dt = self.anim.last_tick.elapsed().as_secs_f32().clamp(0.001, 0.05);
             self.anim.scene_shift += (target_shift - self.anim.scene_shift) * (dt * 10.0).min(1.0);
         }
+        let content_x = (w * 0.25).max(176.0);
         let t = self.anim.scene_shift;
         // The marked left corner, below the account badge and above controls.
         let from = [12.0, 98.0, (w * 0.19).clamp(100.0, 200.0), (h - 180.0).max(90.0)];
         let to = [12.0, 98.0, (w * 0.23 - 18.0).clamp(100.0, 210.0), (h - 114.0).max(90.0)];
         let scene_rect = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t);
         if reveal >= 0.14 {
-            self.wardrobe.draw_scene(&mut ui, scene_rect);
+            if page.is_discover() {
+                let side_x = 12.0_f32;
+                let side_w = (content_x - 24.0 - side_x).max(120.0);
+                let side_top = 104.0_f32;
+                let avail_h = (h - 18.0 - side_top).max(140.0);
+                let gap = 10.0_f32;
+                let btn_h = ((avail_h - gap * 3.0) / 4.0).clamp(38.0, 56.0);
+                let total_h = btn_h * 4.0 + gap * 3.0;
+                let start_y = side_top + ((avail_h - total_h) * 0.32).max(0.0);
+                let categories = [
+                    (Page::Mods, Icon::Mods, "Mods"),
+                    (Page::Packs, Icon::Packs, "Resource packs"),
+                    (Page::Shaders, Icon::Shaders, "Shaders"),
+                    (Page::Worlds, Icon::Folder, "Worlds"),
+                ];
+                let font_size = if side_w < 154.0 { 12.0 } else { 13.0 };
+                let icon_size = 16.5_f32;
+                for (i, (cat_page, icon, label)) in categories.iter().enumerate() {
+                    let by = start_y + i as f32 * (btn_h + gap);
+                    let active = page == *cat_page;
+                    let fill = if active { my3_accent() } else { my3_surface() };
+                    let ink = if active { my3_on_accent() } else { my3_text() };
+                    let border = if active {
+                        color::with_alpha(my3_text(), 0.24)
+                    } else {
+                        my3_border()
+                    };
+                    ui.rounded(side_x, by, side_w, btn_h, 14.0, fill);
+                    ui.stroke_rounded(side_x, by, side_w, btn_h, 14.0, 1.0, border);
+                    ui.icon(*icon, side_x + 14.0, by + (btn_h - icon_size) * 0.5, icon_size, ink);
+                    let face = if active { Face::SemiBold } else { Face::Medium };
+                    let fitted = ui.fit_text(face, font_size, label, (side_w - 46.0).max(40.0));
+                    ui.text(
+                        face,
+                        font_size,
+                        side_x + 38.0,
+                        by + (btn_h - font_size * 1.45) * 0.5,
+                        ink,
+                        &fitted,
+                    );
+                    self.targets.push(([side_x, by, side_w, btn_h], Action::Page(*cat_page)));
+                }
+            } else {
+                self.wardrobe.draw_scene(&mut ui, scene_rect);
+            }
         }
 
         let nav_pages = [
-            Page::Play,
-            Page::Worlds,
-            Page::Mods,
-            Page::Packs,
-            Page::Shaders,
-            Page::ControlsStudio,
-            Page::Installed,
-            Page::Replays,
-            Page::Skins,
-            Page::Settings,
+            (Page::Play, false, "Play"),
+            (self.catalog.discover_page, true, "Discover"),
+            (Page::ControlsStudio, false, "Studio"),
+            (Page::Installed, false, "Installed"),
+            (Page::Skins, false, "Skins"),
+            (Page::Settings, false, "Settings"),
         ];
-        let nav_w = (w - 24.0).min(760.0);
+        let nav_w = (w - 24.0).min(640.0);
         let nav_x = (w - nav_w) * 0.5;
         let nav_y = full_h - 49.0;
         let nav_h = 42.0;
         let nav_step = nav_w / nav_pages.len() as f32;
-        let selected_idx = nav_pages.iter().position(|p| *p == page).unwrap_or(0);
+        let selected_idx = nav_pages
+            .iter()
+            .position(|(p, is_disc, _)| if *is_disc { page.is_discover() } else { *p == page })
+            .unwrap_or(0);
         let has_any_modal = self.catalog.project_modal.is_some() || self.catalog.fm_modal.is_some()
             || self.chooser.is_some() || self.login.visible || self.exit_confirmation;
         self.anim.step(page, self.catalog.settings_category,
@@ -1989,29 +2066,27 @@ impl Launcher {
         ui.stroke_rounded(nav_x, nav_y, nav_w, nav_h, 21.0, 1.0, my3_border());
         ui.rounded(self.anim.nav_pill_y + 3.0, nav_y + 3.0, nav_step - 6.0, nav_h - 6.0,
             18.0, my3_nav_active());
-        for (i, item) in nav_pages.iter().enumerate() {
+        for (i, (item, is_disc, label)) in nav_pages.iter().enumerate() {
             let x = nav_x + i as f32 * nav_step;
             let item_progress = ((reveal - 0.24 - i as f32 * 0.045) * 5.0).clamp(0.0, 1.0);
             if item_progress <= 0.0 { continue; }
             ui.set_stagger_transition(item_progress, x, nav_y);
-            let selected = *item == page;
-            let label = match item {
-                Page::Packs => "Packs",
-                Page::ControlsStudio => "Studio",
-                _ => item.name(),
-            };
-            let icon_x = x + if nav_step < 62.0 { (nav_step - 15.0) * 0.5 } else { 10.0 };
-            ui.icon(page_icon(*item), icon_x, nav_y + 13.0, 15.0, my3_text());
-            if nav_step >= 62.0 {
-                let text = ui.fit_text(if selected { Face::SemiBold } else { Face::Medium }, 11.5, label, nav_step - 31.0);
-                ui.text(if selected { Face::SemiBold } else { Face::Medium }, 11.5,
-                    x + 29.0, nav_y + 12.0, my3_text(), &text);
+            let selected = if *is_disc { page.is_discover() } else { *item == page };
+            let icon = if *is_disc { Icon::Search } else { page_icon(*item) };
+            if nav_step < 62.0 {
+                ui.icon(icon, x + (nav_step - 15.0) * 0.5, nav_y + 13.0, 15.0, my3_text());
+            } else {
+                let face = if selected { Face::SemiBold } else { Face::Medium };
+                let text = ui.fit_text(face, 12.0, label, (nav_step - 34.0).max(20.0));
+                let group_w = 15.0 + 6.0 + ui.measure(face, 12.0, &text);
+                let start_x = x + ((nav_step - group_w) * 0.5).max(8.0);
+                ui.icon(icon, start_x, nav_y + 13.0, 15.0, my3_text());
+                ui.text(face, 12.0, start_x + 21.0, nav_y + 12.0, my3_text(), &text);
             }
             self.targets.push(([x, nav_y, nav_step, nav_h], Action::Page(*item)));
         }
 
         ui.set_stagger_transition(1.0, 0.0, 0.0);
-        let content_x = (w * 0.25).max(176.0);
         let content_w = (w - content_x - 22.0).max(160.0);
         let compact = content_w < 430.0;
         let slide_y = self.anim.page_slide * 0.35;
@@ -2077,6 +2152,12 @@ impl Launcher {
         } else if page == Page::Play {
             use horizon_client::official_install::InstallStage;
             let installed = self.installed_for_display();
+            let stock_pending = installed && self.stock_runtime_pending_for_display();
+            let pending_mixins = if installed && !stock_pending {
+                self.pending_mixins_for_display()
+            } else {
+                String::new()
+            };
             let installing = self.worker.is_some();
             let progress = *self.install.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if installing {
@@ -2148,27 +2229,60 @@ impl Launcher {
                 let label = if is_launching { "Launching rust..." } else if installed {
                     "Play rust"
                 } else { "Play rust (26.3)" };
-                let play_w = (w * 0.34).clamp(210.0, 310.0);
+                if stock_pending && !is_launching {
+                    let pill_w = (w * 0.56).clamp(270.0, 410.0).min((w - 24.0).max(160.0));
+                    let pill_rect = [(w - pill_w) * 0.5, h - 112.0, pill_w, 24.0];
+                    ui.rounded(pill_rect[0], pill_rect[1], pill_rect[2], pill_rect[3], 12.0, my3_surface_high());
+                    ui.stroke_rounded(pill_rect[0], pill_rect[1], pill_rect[2], pill_rect[3], 12.0, 1.0, my3_border());
+                    ui.centered_fit(
+                        Face::Medium,
+                        10.0,
+                        [pill_rect[0] + 10.0, pill_rect[1], pill_rect[2] - 20.0, pill_rect[3]],
+                        my3_text(),
+                        "Base runtime on for mixin mods · Return to Volt UI",
+                    );
+                    self.targets.push((pill_rect, Action::ClearStockRuntime));
+                } else if !pending_mixins.is_empty() && !is_launching {
+                    let pill_w = (w * 0.60).clamp(270.0, 440.0).min((w - 24.0).max(160.0));
+                    let pill_rect = [(w - pill_w) * 0.5, h - 112.0, pill_w, 24.0];
+                    let pill_text = format!("Mixin mods paused ({pending_mixins}) · Review");
+                    ui.rounded(pill_rect[0], pill_rect[1], pill_rect[2], pill_rect[3], 12.0, my3_surface_high());
+                    ui.stroke_rounded(pill_rect[0], pill_rect[1], pill_rect[2], pill_rect[3], 12.0, 1.0, my3_border());
+                    ui.centered_fit(
+                        Face::Medium,
+                        10.0,
+                        [pill_rect[0] + 10.0, pill_rect[1], pill_rect[2] - 20.0, pill_rect[3]],
+                        my3_text(),
+                        &pill_text,
+                    );
+                    self.targets.push((pill_rect, Action::ConfirmCompatRuntime));
+                }
+                let left_w = ((w - 300.0) * 0.44).clamp(150.0, 232.0);
+                let play_w = (w * 0.34).clamp(160.0, 310.0).min((w - left_w - 200.0).max(150.0));
                 let play_rect = [(w - play_w) * 0.5, h - 46.0, play_w, 40.0];
                 ui.rounded(play_rect[0], play_rect[1], play_rect[2], play_rect[3], 20.0, my3_surface_high());
                 ui.stroke_rounded(play_rect[0], play_rect[1], play_rect[2], play_rect[3], 20.0, 1.2, my3_border());
                 ui.icon(Icon::Play, play_rect[0] + 16.0, play_rect[1] + 12.0, 16.0, my3_text());
                 ui.centered_fit(Face::SemiBold, 14.0, [play_rect[0] + 28.0, play_rect[1], play_rect[2] - 36.0, play_rect[3]], my3_text(), label);
                 if !is_launching { self.targets.push((play_rect, Action::Play)); }
-                button(&mut ui, &mut self.targets, [12.0, h - 82.0, 118.0, 32.0], "Touch layout", Action::OpenControlEditor, false);
-                button(&mut ui, &mut self.targets, [136.0, h - 82.0, 108.0, 32.0],
+                let tl_w = ((left_w - 6.0) * 0.52).max(72.0);
+                let pr_w = (left_w - 6.0 - tl_w).max(66.0);
+                button(&mut ui, &mut self.targets, [12.0, h - 82.0, tl_w, 32.0], "Touch layout", Action::OpenControlEditor, false);
+                button(&mut ui, &mut self.targets, [12.0 + tl_w + 6.0, h - 82.0, pr_w, 32.0],
                     &format!("Profile {}", self.catalog.config.profile + 1), Action::Profile, false);
-                button(&mut ui, &mut self.targets, [12.0, h - 44.0, 232.0, 32.0],
+                button(&mut ui, &mut self.targets, [12.0, h - 44.0, left_w, 32.0],
                     &format!("Renderer: {}", self.catalog.config.renderer.label()), Action::Renderer, false);
                 // A compact control within the open lower-right portion of the home scene.
                 // The cluster ends 52 dp before the right edge: the Discord and update
-                // icon buttons live in that corner strip.
-                let gyro_w = 218.0_f32.min((w * 0.26).max(150.0));
+                // icon buttons live in that corner strip, and never collides with Play.
+                let max_gyro = (w - (play_rect[0] + play_rect[2] + 8.0) - 52.0).max(116.0);
+                let gyro_w = 218.0_f32.min((w * 0.26).max(132.0)).min(max_gyro);
                 let gx = w - gyro_w - 52.0;
                 // Dark "Skin Online" box beside the Profile button, matching its style;
                 // it shrinks on tiny screens so it never touches the right-hand cluster.
-                let so_w = (gx - 258.0).clamp(60.0, 104.0);
-                button(&mut ui, &mut self.targets, [250.0, h - 82.0, so_w, 32.0],
+                let so_x = 12.0 + left_w + 6.0;
+                let so_w = (gx - so_x - 8.0).clamp(56.0, 104.0);
+                button(&mut ui, &mut self.targets, [so_x, h - 82.0, so_w, 32.0],
                     "Skin Online", Action::OpenSkinOnline, false);
                 let gy = h - 44.0;
                 ui.rounded(gx, gy, gyro_w, 32.0, 10.0, my3_surface());
@@ -2732,8 +2846,6 @@ impl Launcher {
             self.draw_compiler_page(&mut ui, content_x, content_w, h, compact, slide_y);
         } else if page == Page::Installed {
             self.draw_installed(&mut ui, content_x, content_w, h, compact, slide_y);
-        } else if page == Page::Replays {
-            self.draw_replays_page(&mut ui, content_x, content_w, h, compact, slide_y);
         } else {
             self.draw_settings_page(
                 &mut ui, content_x, content_w, h, compact, slide_y, ime_top_dp,
@@ -3538,17 +3650,24 @@ impl Launcher {
 
         let rendered = r.render(&game::loading_frame(&b));
         self.recycle_wallpaper_buffer(&mut b);
-        let rendered = rendered?;
-        if !rendered && !b.patches.is_empty() {
-            // A suspended/lost surface skips the frame, including its glyph
-            // uploads. Rebuild them next time instead of caching invisible text.
-            horizon_client::ui_theme::reset_atlas();
-        }
+        // `Renderer::render` still submits `b.patches` when a frame is skipped
+        // (`Ok(false)`) on a healthy device, so only reset the atlas on `Err`;
+        // wiping it on every timed-out/skipped frame forces Fonts::load() and
+        // repeated untracked patch uploads on the very next frame.
+        let rendered = match rendered {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                if !b.patches.is_empty() {
+                    horizon_client::ui_theme::reset_atlas();
+                }
+                return Err(error);
+            }
+        };
         if rendered && !self.anim.intro_done {
             self.anim.intro_done = true;
             self.anim.reveal_start = None;
         }
-        Ok(())
+        Ok(rendered)
     }
 
     /// Material Design 3 Library & Content Manager with two top sub-views:
@@ -3791,6 +3910,7 @@ impl Launcher {
         ui.set_clip(None);
     }
 
+    #[allow(dead_code)]
     fn draw_replays_page(
         &mut self,
         ui: &mut Ui,
@@ -5791,7 +5911,7 @@ impl Launcher {
         );
         ui.rounded(pad + 88.0, 18.0, 28.0, 28.0, 8.0, my3_accent_soft());
         ui.icon(Icon::Music, pad + 94.0, 24.0, 16.0, my3_accent());
-        ui.text(Face::SemiBold, 17.5, pad + 124.0, 16.0, my3_text(), "Musics");
+        ui.text(Face::SemiBold, 17.5, pad + 124.0, 16.0, my3_text(), "Music's");
 
         let status_line = if self.catalog.music_status.is_empty() {
             "Stream & download songs"
@@ -5823,11 +5943,12 @@ impl Launcher {
         } else {
             "Downloads".to_owned()
         };
-        let vanilla_w = 104.0;
-        let dl_w = 106.0;
-        let tab_w = 88.0;
-        let right_block_w = vanilla_w + dl_w + tab_w * 2.0 + 18.0;
-        let tabs_x = (w - pad - right_block_w - 4.0).max(pad + 195.0);
+        let vanilla_w = 100.0;
+        let dl_w = 102.0;
+        let add_w = 92.0;
+        let tab_w = 82.0;
+        let right_block_w = vanilla_w + dl_w + add_w + tab_w * 2.0 + 24.0;
+        let tabs_x = (w - pad - right_block_w - 4.0).max(pad + 190.0);
         button(
             ui,
             &mut self.targets,
@@ -5847,7 +5968,15 @@ impl Launcher {
         button(
             ui,
             &mut self.targets,
-            [tabs_x + tab_w * 2.0 + 12.0, 16.0, dl_w, 32.0],
+            [tabs_x + tab_w * 2.0 + 12.0, 16.0, add_w, 32.0],
+            "+ Add Songs",
+            Action::MusicImportSongs,
+            false,
+        );
+        button(
+            ui,
+            &mut self.targets,
+            [tabs_x + tab_w * 2.0 + add_w + 18.0, 16.0, dl_w, 32.0],
             &dl_lbl,
             Action::MusicOpenDownloads,
             active_dl_count > 0,
@@ -5855,7 +5984,7 @@ impl Launcher {
         button(
             ui,
             &mut self.targets,
-            [tabs_x + tab_w * 2.0 + dl_w + 18.0, 16.0, vanilla_w, 32.0],
+            [tabs_x + tab_w * 2.0 + add_w + dl_w + 24.0, 16.0, vanilla_w, 32.0],
             vanilla_lbl,
             Action::MusicToggleDisableVanilla,
             vanilla_off,
@@ -6206,10 +6335,11 @@ impl Launcher {
                 .unwrap_or_else(|| "Favorites".to_owned());
             let is_virtual = internet_music::is_virtual_playlist(&selected_name);
 
-            // Create New Playlist Row
+            // Create New Playlist + Add Own Songs Row
             let new_y = 58.0;
-            let create_w = 132.0;
-            let field_w = (inner_w - create_w - 16.0).max(120.0);
+            let create_w = 128.0;
+            let import_w = 116.0;
+            let field_w = (inner_w - create_w - import_w - 24.0).max(120.0);
             let np_rect = ui.text_field(
                 pad + 4.0,
                 new_y,
@@ -6229,6 +6359,14 @@ impl Launcher {
                 "+ Create Playlist",
                 Action::MusicCreatePlaylist,
                 true,
+            );
+            button(
+                ui,
+                &mut self.targets,
+                [pad + 4.0 + field_w + create_w + 16.0, new_y, import_w, 34.0],
+                "+ Add Songs",
+                Action::MusicImportSongs,
+                selected_name != internet_music::DOWNLOADED_PLAYLIST_NAME,
             );
 
             // Wrapping Playlist Selector Chips so Downloaded & Exported Music's are always visible
@@ -6296,11 +6434,27 @@ impl Launcher {
                 let empty_msg = if selected_name == internet_music::DOWNLOADED_PLAYLIST_NAME {
                     "No downloaded songs yet. Tap the Download icon beside any song in Discover."
                 } else if selected_name == internet_music::EXPORTED_PLAYLIST_NAME {
-                    "Put .mp3 / .ogg / .m4a / .wav / .flac files in the musics folder (File Manager -> Musics) to play offline!"
+                    "No local songs yet. Tap '+ Add Songs from Device' below or drop .mp3/.ogg/.m4a/.wav/.flac files in musics."
                 } else {
-                    "This playlist is empty. Go to Discover and tap + next to any song to add it!"
+                    "This playlist is empty. Add songs from your device below or tap + next to any song in Discover!"
                 };
                 ui.text(Face::Regular, 12.5, pad + 12.0, top + 20.0, my3_muted(), empty_msg);
+                if selected_name != internet_music::DOWNLOADED_PLAYLIST_NAME {
+                    let cta_lbl = if is_virtual {
+                        "+ Add Songs from Device".to_owned()
+                    } else {
+                        format!("+ Add Songs to \"{selected_name}\"")
+                    };
+                    let cta_w = (cta_lbl.len() as f32 * 7.4 + 28.0).clamp(190.0, (inner_w - 24.0).max(190.0));
+                    button(
+                        ui,
+                        &mut self.targets,
+                        [pad + 12.0, top + 46.0, cta_w, 34.0],
+                        &cta_lbl,
+                        Action::MusicImportSongs,
+                        true,
+                    );
+                }
             }
             for (idx, track) in tracks.iter().enumerate() {
                 let y = top + idx as f32 * row_h - self.catalog.scroll;
@@ -8075,7 +8229,7 @@ impl Launcher {
             if ry + 58.0 < list_top || ry > list_bottom {
                 continue;
             }
-            let active = active_style == style && touch_cfg.preset_id == meta.id;
+            let active = active_style == style && touch_cfg.preset_id.eq_ignore_ascii_case(&meta.id);
             let card = [content_x, ry, content_w, 56.0];
             ui.rounded(
                 card[0],
@@ -9454,11 +9608,11 @@ impl Launcher {
                 let btn_scale = format!("{:.0}%", touch_cfg.button_scale * 100.0);
                 let ptr_size = format!("{:.0}%", touch_cfg.virtual_mouse_pointer_scale * 100.0);
                 let gyro_sens = format!("{:.0}%", touch_cfg.gyro_sensitivity * 100.0);
-                let touch_sens_frac = ((touch_cfg.sensitivity - 0.20) / 2.30).clamp(0.0, 1.0);
+                let touch_sens_frac = ((touch_cfg.sensitivity - 0.10) / 9.90).clamp(0.0, 1.0);
                 let btn_scale_frac = ((touch_cfg.button_scale - 0.50) / 1.50).clamp(0.0, 1.0);
                 let ptr_size_frac =
                     ((touch_cfg.virtual_mouse_pointer_scale - 0.50) / 1.50).clamp(0.0, 1.0);
-                let gyro_sens_frac = ((touch_cfg.gyro_sensitivity - 0.20) / 2.80).clamp(0.0, 1.0);
+                let gyro_sens_frac = ((touch_cfg.gyro_sensitivity - 0.10) / 9.90).clamp(0.0, 1.0);
                 let mouse_sens_frac = opts.sensitivity.clamp(0.0, 1.0);
                 let scheme_str = touch_cfg.mode.label();
                 let zone_str = touch_cfg.joystick_style.move_area.label();
@@ -10628,6 +10782,18 @@ impl Launcher {
             other => other,
         };
         match action {
+            Some(Action::ClearStockRuntime) => {
+                crate::platform::clear_stock_runtime();
+                self.stock_runtime_cache = None;
+                self.pending_mixins_cache = None;
+                self.catalog.status = "Next launch uses Volt UI (API-only mods stay active).".into();
+            }
+            Some(Action::ConfirmCompatRuntime) => {
+                let game_home = self.catalog.config.game_home(&self.home);
+                crate::platform::confirm_compat_runtime(&game_home);
+                self.stock_runtime_cache = None;
+                self.pending_mixins_cache = None;
+            }
             Some(Action::PauseInstall) => {
                 let next = !self.install_paused.load(Ordering::Relaxed);
                 self.install_paused.store(next, Ordering::Relaxed);
@@ -10921,12 +11087,16 @@ impl Launcher {
                 let game_home = self.catalog.config.game_home(&self.home);
                 let mut touch = self.touch_settings();
                 touch.switch_control_system(&game_home, style);
+                crate::rust_handoff::mirror_launcher_touch(&game_home);
+                self.pending_touch_settings_save = false;
                 self.invalidate_settings_cache();
                 self.catalog.status = format!(
                     "Control Mode set to {} (Active preset: '{}').",
                     style.label(),
                     touch.preset_name
                 );
+                self.mouse_touch = touch.clone();
+                self.cached_touch_settings = Some((game_home.join("volt-touch.json"), touch));
             }
             Some(Action::ActivateStudioPreset(style, idx)) => {
                 let game_home = self.catalog.config.game_home(&self.home);
@@ -10934,7 +11104,11 @@ impl Launcher {
                 let presets = horizon_client::touch::Settings::list_presets(&game_home, style);
                 if let Some(meta) = presets.get(idx as usize) {
                     touch.select_preset(&game_home, style, &meta.id);
+                    crate::rust_handoff::mirror_launcher_touch(&game_home);
+                    self.pending_touch_settings_save = false;
                     self.invalidate_settings_cache();
+                    self.mouse_touch = touch.clone();
+                    self.cached_touch_settings = Some((game_home.join("volt-touch.json"), touch));
                     self.catalog.status = format!(
                         "Activated {} preset '{}'.",
                         style.label(),
@@ -10949,7 +11123,12 @@ impl Launcher {
                 if let Some(meta) = presets.get(idx as usize) {
                     match touch.delete_preset(&game_home, style, &meta.id) {
                         Ok(()) => {
+                            crate::rust_handoff::mirror_launcher_touch(&game_home);
+                            self.pending_touch_settings_save = false;
                             self.invalidate_settings_cache();
+                            self.mouse_touch = touch.clone();
+                            self.cached_touch_settings =
+                                Some((game_home.join("volt-touch.json"), touch));
                             self.catalog.status = format!(
                                 "Deleted {} preset '{}'.",
                                 style.label(),
@@ -10963,22 +11142,32 @@ impl Launcher {
                 }
             }
             Some(Action::OpenControlEditor) => {
+                self.flush_pending_saves(true);
+                horizon_client::touch::Settings::flush_async_saves();
                 let game_home = self.catalog.config.game_home(&self.home);
+                let _ = crate::rust_handoff::sync_control_settings(&game_home);
                 let mut tc = horizon_client::touch::TouchControls::default();
                 tc.settings = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
+                    &game_home.join("volt-touch.json"),
                 );
                 tc.open_editor();
                 self.control_editor = Some(tc);
             }
             Some(Action::CloseControlEditor) => {
                 if let Some(mut tc) = self.control_editor.take() {
+                    horizon_client::touch::Settings::flush_async_saves();
                     let game_home = self.catalog.config.game_home(&self.home);
-                    if !tc.settings.is_default_preset() {
-                        let _ = tc.settings.save_replace_preset(&game_home);
+                    let saved = if !tc.settings.is_default_preset() {
+                        tc.settings.save_replace_preset(&game_home).is_ok()
                     } else {
-                        let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
+                        tc.settings.save_to(&game_home.join("volt-touch.json")).is_ok()
+                    };
+                    if saved {
+                        crate::rust_handoff::mirror_launcher_touch(&game_home);
                     }
+                    self.mouse_touch = tc.settings.clone();
+                    self.pending_touch_settings_save = false;
+                    self.invalidate_settings_cache();
                     self.catalog.status = format!(
                         "Saved {} preset '{}'.",
                         tc.settings.control_style.label(),
@@ -10996,7 +11185,11 @@ impl Launcher {
                 let presets = horizon_client::touch::Settings::list_presets(&game_home, style);
                 if let Some(meta) = presets.get(idx as usize) {
                     touch.select_preset(&game_home, style, &meta.id);
+                    crate::rust_handoff::mirror_launcher_touch(&game_home);
+                    self.pending_touch_settings_save = false;
                     self.invalidate_settings_cache();
+                    self.mouse_touch = touch.clone();
+                    self.cached_touch_settings = Some((game_home.join("volt-touch.json"), touch));
                     self.catalog.status = format!(
                         "Selected {} preset '{}' ({}).",
                         style.label(),
@@ -11008,8 +11201,9 @@ impl Launcher {
             }
             Some(Action::CopyActivePreset) => {
                 let game_home = self.catalog.config.game_home(&self.home);
+                let _ = crate::rust_handoff::sync_control_settings(&game_home);
                 let touch = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
+                    &game_home.join("volt-touch.json"),
                 );
                 self.catalog.config.preset_edit_mode = "copy".into();
                 self.catalog.config.custom_profile_name = format!("{} Copy", touch.preset_name);
@@ -11023,8 +11217,9 @@ impl Launcher {
             }
             Some(Action::EditActivePresetMeta) => {
                 let game_home = self.catalog.config.game_home(&self.home);
+                let _ = crate::rust_handoff::sync_control_settings(&game_home);
                 let touch = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
+                    &game_home.join("volt-touch.json"),
                 );
                 if touch.is_default_preset() {
                     self.catalog.status = format!(
@@ -11045,8 +11240,9 @@ impl Launcher {
             }
             Some(Action::SaveControlProfileAsNew) => {
                 let game_home = self.catalog.config.game_home(&self.home);
+                let _ = crate::rust_handoff::sync_control_settings(&game_home);
                 let touch = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
+                    &game_home.join("volt-touch.json"),
                 );
                 self.catalog.config.preset_edit_mode = "copy".into();
                 self.catalog.config.custom_profile_name = format!("{} Copy", touch.preset_name);
@@ -11064,7 +11260,12 @@ impl Launcher {
                     let mut touch = self.touch_settings();
                     if let Ok(meta) = touch.save_or_replace_preset_by_name(&game_home, &name, &desc)
                     {
+                        crate::rust_handoff::mirror_launcher_touch(&game_home);
+                        self.pending_touch_settings_save = false;
                         self.invalidate_settings_cache();
+                        self.mouse_touch = touch.clone();
+                        self.cached_touch_settings =
+                            Some((game_home.join("volt-touch.json"), touch));
                         self.catalog.status = format!(
                             "Replaced {} preset '{}' (controls/{}/{}.json).",
                             meta.system.label(),
@@ -11081,8 +11282,9 @@ impl Launcher {
             }
             Some(Action::ExportControlProfile) => {
                 let game_home = self.catalog.config.game_home(&self.home);
+                let _ = crate::rust_handoff::sync_control_settings(&game_home);
                 let touch = horizon_client::touch::Settings::load_from(
-                    &game_home.join("horizon-touch.json"),
+                    &game_home.join("volt-touch.json"),
                 );
                 let clean = horizon_client::touch::Settings::sanitize_profile_name(&touch.preset_id);
                 let suggested_name = format!("horizon-controls-{clean}.json");
@@ -11160,13 +11362,13 @@ impl Launcher {
             }
             Some(Action::TouchSensDelta(delta)) => {
                 self.modify_touch_settings(|t| {
-                    t.sensitivity = (t.sensitivity + delta).clamp(0.10, 3.0);
+                    t.sensitivity = (t.sensitivity + delta).clamp(0.10, 10.0);
                 });
             }
             Some(Action::VirtualMouseSpeedDelta(delta)) => {
                 self.modify_touch_settings(|t| {
                     t.virtual_mouse_sensitivity =
-                        (t.virtual_mouse_sensitivity + delta).clamp(0.25, 3.0);
+                        (t.virtual_mouse_sensitivity + delta).clamp(0.25, 8.0);
                 });
             }
             Some(Action::ButtonScaleDelta(delta)) => {
@@ -11205,7 +11407,7 @@ impl Launcher {
             }
             Some(Action::GyroSensDelta(delta)) => {
                 self.modify_touch_settings(|t| {
-                    t.gyro_sensitivity = (t.gyro_sensitivity + delta).clamp(0.10, 3.0);
+                    t.gyro_sensitivity = (t.gyro_sensitivity + delta).clamp(0.10, 10.0);
                 });
             }
             Some(Action::ToggleVirtualMouseEnabled) => {
@@ -11523,6 +11725,7 @@ impl Launcher {
                     self.login.start_ely();
                 }
             }
+            Some(Action::CreateElyAccount) => self.login.open_ely_register(),
             Some(Action::CloseLogin) => {
                 self.login.hide();
                 crate::platform::hide();
@@ -11572,6 +11775,9 @@ impl Launcher {
                 if page == Page::Settings && self.catalog.page == Page::Settings {
                     self.catalog.settings_category = SettingsCategory::Overview;
                 }
+                if page.is_discover() {
+                    self.catalog.discover_page = page;
+                }
                 self.catalog.page = page;
                 self.catalog.scroll = 0.0;
                 self.error = None;
@@ -11585,8 +11791,6 @@ impl Launcher {
                 } else if page == Page::Inventory {
                     self.catalog.refresh_worlds(&self.home);
                     self.catalog.refresh_screenshots(&self.home);
-                } else if page == Page::Replays {
-                    self.catalog.refresh_replays(&self.home);
                 }
                 self.catalog.browse(&self.home);
                 self.sync_discord_presence();
@@ -12127,6 +12331,8 @@ impl Launcher {
             }
             Some(Action::ChooseRenderer(mode)) => {
                 self.catalog.config.renderer = mode;
+                horizon_client::android_runtime::graphics_startup::clear(&self.home);
+                self.render_fallback_attempted = false;
                 self.mark_config_dirty();
                 self.chooser = None;
             }
@@ -12890,6 +13096,10 @@ impl Launcher {
                 if self.catalog.page != Page::Music {
                     self.catalog.music_return_page = self.catalog.page;
                 }
+                horizon_client::internet_music::register_extra_root(
+                    &self.catalog.config.game_home(&self.home),
+                );
+                horizon_client::internet_music::invalidate_offline_cache();
                 self.catalog.page = Page::Music;
                 self.catalog.scroll = 0.0;
                 self.catalog.editing = None;
@@ -13229,6 +13439,37 @@ impl Launcher {
                     crate::platform::hide();
                 }
             }
+            Some(Action::MusicImportSongs) => {
+                self.catalog.editing = None;
+                crate::platform::hide();
+                let target_playlist = if self.catalog.music_tab_playlists {
+                    let playlists = horizon_client::internet_music::playlists();
+                    let sel = self
+                        .catalog
+                        .music_selected_playlist
+                        .clone()
+                        .filter(|n| playlists.iter().any(|p| p.name == *n))
+                        .or_else(|| playlists.first().map(|p| p.name.clone()));
+                    sel.filter(|n| !horizon_client::internet_music::is_virtual_playlist(n))
+                } else {
+                    None
+                };
+                if target_playlist.is_none() {
+                    self.catalog.music_tab_playlists = true;
+                    self.catalog.music_selected_playlist = Some(
+                        horizon_client::internet_music::EXPORTED_PLAYLIST_NAME.to_owned(),
+                    );
+                }
+                match crate::documents::begin_music_import(self.home.clone(), target_playlist) {
+                    Ok(()) => {
+                        self.catalog.music_status =
+                            "Choose one or more songs from your device...".to_owned();
+                    }
+                    Err(e) => {
+                        self.catalog.music_status = e;
+                    }
+                }
+            }
             Some(Action::MusicCreatePlaylist) => {
                 let name = self.catalog.music_new_playlist_name.trim().to_owned();
                 match horizon_client::internet_music::create_playlist(&name) {
@@ -13338,107 +13579,17 @@ impl Launcher {
             .catalog
             .config
             .game_home(&self.home)
-            .join("horizon-touch.json");
+            .join("volt-touch.json");
         self.mouse_touch = t.clone();
         self.cached_touch_settings = Some((path, t));
         self.pending_touch_settings_save = true;
     }
 
     fn apply_experimental_in_memory(&mut self) {
-        let cfg = self.catalog.config.clone();
-        horizon_client::ui_theme::motion::set_game_animations_disabled(
-            cfg.disable_game_animations,
-        );
-        self.modify_game_settings(|settings| {
-            if cfg.disable_game_animations {
-                settings.horizon.animated_textures = false;
-                settings.chunk_fade = 0.0;
-                settings.view_bobbing = false;
-                settings.menu_blur = 0;
-            } else if !cfg.super_perf_mode {
-                settings.horizon.animated_textures = true;
-                settings.chunk_fade = 1.0;
-                settings.view_bobbing = true;
-            }
-            // Discord drawing on top of the game: the same headroom as the next launch
-            // (`Config::apply_experimental_to_game`), applied now so the switch acts at once.
-            if cfg.discord_overlay_mode {
-                settings.horizon.animated_textures = false;
-                settings.menu_blur = 0;
-                settings.view_bobbing = false;
-                settings.render_distance = settings.render_distance.min(12);
-                settings.simulation_distance = settings.simulation_distance.min(8);
-                settings.horizon.entity_culling = true;
-            }
-            if cfg.super_perf_mode {
-                settings.render_distance = settings.render_distance.min(8);
-                settings.simulation_distance = settings.simulation_distance.min(6);
-                settings.menu_blur = 0;
-                settings.clouds = "false".into();
-                settings.particles = 2;
-                settings.entity_shadows = false;
-                settings.cutout_leaves = false;
-                settings.smooth_lighting = false;
-                settings.graphics_preset = "fast".into();
-                settings.horizon.upload_budget_kib = 1536;
-            }
-            settings.horizon.battery = cfg.battery_perf_mode;
-            if cfg.battery_perf_mode {
-                settings.render_distance = settings.render_distance.min(8);
-                settings.simulation_distance = settings.simulation_distance.min(5);
-                settings.max_fps = 60;
-                settings.vsync = true;
-                settings.menu_blur = 0;
-                settings.horizon.present_mode = horizon_client::graphics::PresentMode::Fifo;
-            } else if cfg.max_fps_mode || cfg.super_perf_mode {
-                settings.max_fps = 260;
-                settings.vsync = false;
-                settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
-                settings.inactivity_fps_limit = "minimized".into();
-            } else if !settings.vsync || settings.max_fps >= 260 {
-                settings.horizon.present_mode = horizon_client::graphics::PresentMode::Immediate;
-                settings.inactivity_fps_limit = "minimized".into();
-            }
-            if cfg.fast_chunk_upload {
-                settings.horizon.upload_budget_kib = settings.horizon.upload_budget_kib.max(4096);
-            } else if !cfg.super_perf_mode {
-                settings.horizon.upload_budget_kib = 2048;
-            }
-            settings.horizon.shader_pack_guard = cfg.shader_pack_guard;
-            settings.horizon.cave_culling = true;
-            settings.horizon.entity_culling = true;
-            // The game's frame limiter sleeps instead of spinning (`game/options.rs::limit_frame`).
-            settings.horizon.pacing = horizon_client::graphics::Pacing::Efficient;
-            if !(cfg.render_scale.percent() == 100 && settings.horizon.resolution_scale > 100) {
-                settings.horizon.resolution_scale = cfg.render_scale.percent().clamp(25, 100);
-            }
-            match cfg.renderer {
-                crate::catalog::RendererMode::OpenGl => {
-                    settings.horizon.api = horizon_client::graphics::GraphicsApi::OpenGl;
-                    settings.file.set(
-                        "preferredGraphicsBackend",
-                        horizon_client::options_file::V::Str("opengl".into()),
-                    );
-                }
-                crate::catalog::RendererMode::Vulkan
-                | crate::catalog::RendererMode::VulkanCompatibility => {
-                    settings.horizon.api = horizon_client::graphics::GraphicsApi::Vulkan;
-                    settings.file.set(
-                        "preferredGraphicsBackend",
-                        horizon_client::options_file::V::Str("vulkan".into()),
-                    );
-                }
-            }
-            crate::catalog::apply_low_memory_gameplay_limits(
-                settings,
-                horizon_client::android_runtime::is_low_ram_android(),
-            );
-        });
-        self.modify_touch_settings(|touch_cfg| {
-            touch_cfg.disable_game_animations = cfg.disable_game_animations;
-            touch_cfg.resolution_scale_percent = cfg.render_scale.percent().clamp(25, 100);
-            touch_cfg.zero_latency_touch = cfg.zero_latency_touch;
-        });
+        self.flush_pending_saves(true);
+        self.catalog.config.apply_experimental_to_game(&self.home);
+        self.invalidate_settings_cache();
+        let _ = self.touch_settings();
     }
 
     fn apply_slider_fraction(&mut self, action: Action, frac: f32) {
@@ -13469,8 +13620,8 @@ impl Launcher {
                 self.modify_game_settings(|s| s.fov = fov.clamp(30.0, 110.0));
             }
             Action::TouchSensDelta(_) => {
-                let v = ((0.10 + t * 2.90) * 100.0).round() / 100.0;
-                self.modify_touch_settings(|ts| ts.sensitivity = v.clamp(0.10, 3.0));
+                let v = ((0.10 + t * 9.90) * 100.0).round() / 100.0;
+                self.modify_touch_settings(|ts| ts.sensitivity = v.clamp(0.10, 10.0));
             }
             Action::MouseSensDelta(_) => {
                 let v = ((0.05 + t * 0.95) * 100.0).round() / 100.0;
@@ -13493,8 +13644,8 @@ impl Launcher {
                 });
             }
             Action::GyroSensDelta(_) => {
-                let v = ((0.10 + t * 2.90) * 100.0).round() / 100.0;
-                self.modify_touch_settings(|ts| ts.gyro_sensitivity = v.clamp(0.10, 3.0));
+                let v = ((0.10 + t * 9.90) * 100.0).round() / 100.0;
+                self.modify_touch_settings(|ts| ts.gyro_sensitivity = v.clamp(0.10, 10.0));
             }
             Action::UiOpacityDelta(_) => {
                 let v = ((0.10 + t * 0.90) * 100.0).round() / 100.0;
@@ -13547,6 +13698,7 @@ impl Launcher {
             && self.catalog.project_modal.is_none()
             && self.catalog.fm_modal.is_none()
             && !self.exit_confirmation
+            && !self.catalog.page.is_discover()
             && self.wardrobe.gesture(&t, self.ui_density())
         {
             if !matches!(t.phase, winit::event::TouchPhase::Moved)
@@ -13566,64 +13718,8 @@ impl Launcher {
         // Route all touches in the MCPE + GoyControl Editor through touch_hud_editor
         // and persist changes directly to the active profile's game_home.
         if self.control_editor.is_some() {
-            let (rw, rh) = self.renderer.as_ref().map_or((1920, 1080), |r| {
-                (r.config.width.max(1), r.config.height.max(1))
-            });
-            let game_home = self.catalog.config.game_home(&self.home);
-            let prev_cwd = std::env::current_dir().ok();
-            let _ = std::env::set_current_dir(&game_home);
-            if let (Some(tc), Some(gui)) = (&mut self.control_editor, &self.gui) {
-                tc.viewport(rw, rh);
-                let mut b = HudBatch::new([rw, rh]);
-                let norm = [
-                    (t.location.x as f32 / rw as f32).clamp(0.0, 1.0),
-                    (t.location.y as f32 / rh as f32).clamp(0.0, 1.0),
-                ];
-                let ended = matches!(t.phase, TouchPhase::Ended | TouchPhase::Cancelled);
-                let closed = horizon_client::touch_ui::touch_hud_editor(
-                    tc,
-                    &mut b,
-                    &gui.atlas,
-                    t.id,
-                    norm,
-                    t.phase == TouchPhase::Started,
-                    ended,
-                );
-                if let Some(ed) = &mut tc.editor
-                    && std::mem::take(&mut ed.keyboard_request)
-                {
-                    let text = if ed.picker_step != horizon_client::touch::PickerStep::None
-                        || ed.key_picker
-                    {
-                        String::new()
-                    } else if ed.editing_button_label {
-                        ed.button_label_input.clone()
-                    } else if ed.editing_save_desc {
-                        ed.save_desc_input.clone()
-                    } else {
-                        ed.save_name_input.clone()
-                    };
-                    crate::platform::show(&text);
-                }
-                if ended {
-                    tc.settings.save_async();
-                }
-                if closed || tc.editor.is_none() {
-                    let _ = tc.settings.save_to(&game_home.join("horizon-touch.json"));
-                    self.catalog.status = format!(
-                        "Saved {} preset '{}' (controls/{}/{}.json).",
-                        tc.settings.control_style.label(),
-                        tc.settings.preset_name,
-                        tc.settings.control_style.storage_subdir(),
-                        tc.settings.preset_id
-                    );
-                    self.control_editor = None;
-                    self.invalidate_settings_cache();
-                }
-            }
-            if let Some(prev) = prev_cwd {
-                let _ = std::env::set_current_dir(prev);
-            }
+            self.mouse_down = false;
+            self.control_editor_pointer(t.id, t.location.x, t.location.y, t.phase);
             return Ok(());
         }
 
@@ -13697,6 +13793,87 @@ impl Launcher {
         }
         Ok(())
     }
+    pub(super) fn control_editor_pointer(
+        &mut self,
+        id: u64,
+        x: f64,
+        y: f64,
+        phase: TouchPhase,
+    ) {
+        let (rw, rh) = self.renderer.as_ref().map_or((1920, 1080), |r| {
+            (r.config.width.max(1), r.config.height.max(1))
+        });
+        let (ww, wh) = self.window.as_ref().map_or((rw, rh), |w| {
+            let s = w.inner_size();
+            (s.width.max(1), s.height.max(1))
+        });
+        let game_home = self.catalog.config.game_home(&self.home);
+        let prev_cwd = std::env::current_dir().ok();
+        let _ = std::env::set_current_dir(&game_home);
+        if let (Some(tc), Some(gui)) = (&mut self.control_editor, &self.gui) {
+            tc.viewport(rw, rh);
+            let mut b = HudBatch::new([rw, rh]);
+            let norm = [
+                (x as f32 / ww as f32).clamp(0.0, 1.0),
+                (y as f32 / wh as f32).clamp(0.0, 1.0),
+            ];
+            let ended = matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled);
+            let closed = horizon_client::touch_ui::touch_hud_editor(
+                tc,
+                &mut b,
+                &gui.atlas,
+                id,
+                norm,
+                phase == TouchPhase::Started,
+                ended,
+            );
+            if let Some(ed) = &mut tc.editor
+                && std::mem::take(&mut ed.keyboard_request)
+            {
+                if ed.picker_step != horizon_client::touch::PickerStep::None || ed.key_picker {
+                    crate::platform::show_key_capture();
+                } else {
+                    let text = if ed.editing_button_label {
+                        ed.button_label_input.clone()
+                    } else if ed.editing_save_desc {
+                        ed.save_desc_input.clone()
+                    } else {
+                        ed.save_name_input.clone()
+                    };
+                    crate::platform::show(&text);
+                }
+            }
+            if ended && !closed && tc.editor.is_some() {
+                tc.settings.save_async();
+            }
+            if closed || tc.editor.is_none() {
+                horizon_client::touch::Settings::flush_async_saves();
+                let saved = if !tc.settings.is_default_preset() {
+                    tc.settings.save_replace_preset(&game_home).is_ok()
+                } else {
+                    tc.settings.save_to(&game_home.join("volt-touch.json")).is_ok()
+                };
+                if saved {
+                    crate::rust_handoff::mirror_launcher_touch(&game_home);
+                }
+                self.mouse_touch = tc.settings.clone();
+                self.pending_touch_settings_save = false;
+                self.catalog.status = format!(
+                    "Saved {} preset '{}' (controls/{}/{}.json).",
+                    tc.settings.control_style.label(),
+                    tc.settings.preset_name,
+                    tc.settings.control_style.storage_subdir(),
+                    tc.settings.preset_id
+                );
+                self.control_editor = None;
+                self.invalidate_settings_cache();
+            }
+        }
+        if let Some(prev) = prev_cwd {
+            let _ = std::env::set_current_dir(prev);
+        }
+    }
+
     pub(super) fn type_key(&mut self, key: KeyEvent) {
         if key.physical_key == PhysicalKey::Code(KeyCode::Escape)
             || key.logical_key
@@ -13722,10 +13899,9 @@ impl Launcher {
             return;
         }
         let out = if editor_picking {
-            match key.physical_key {
-                PhysicalKey::Code(code) => Some(Output::Key(code)),
-                _ => key.text.map(|s| Output::Text(s.into())),
-            }
+            horizon_client::keypad::resolve_key(key.physical_key, &key.logical_key)
+                .map(Output::Key)
+                .or_else(|| key.text.map(|s| Output::Text(s.into())))
         } else {
             match key.physical_key {
                 PhysicalKey::Code(KeyCode::Backspace) => Some(Output::Backspace),
@@ -13758,17 +13934,19 @@ impl Launcher {
 
     fn tutorial_apply_step_page(&mut self, step: usize) {
         let target_page = match step {
-            4 => Page::Worlds,
-            5 => Page::Mods,
-            6 => Page::Packs,
-            7 => Page::ControlsStudio,
-            8 => Page::Shaders,
+            4 => Page::Mods,
+            5 => Page::Packs,
+            6 => Page::Shaders,
+            7 => Page::Worlds,
+            8 => Page::ControlsStudio,
             9 => Page::Installed,
-            10 => Page::Replays,
-            11 => Page::Skins,
-            12 => Page::Settings,
+            10 => Page::Skins,
+            11 => Page::Settings,
             _ => Page::Play,
         };
+        if target_page.is_discover() {
+            self.catalog.discover_page = target_page;
+        }
         if target_page == Page::Settings {
             self.catalog.settings_category = SettingsCategory::Overview;
         }
@@ -13808,11 +13986,11 @@ impl Launcher {
         full_h: f32,
         h: f32,
     ) -> (Icon, &'static str, &'static str, [f32; 4]) {
-        let nav_w = (w - 24.0).min(760.0);
+        let nav_w = (w - 24.0).min(640.0);
         let nav_x = (w - nav_w) * 0.5;
         let nav_y = full_h - 49.0;
         let nav_h = 42.0;
-        let nav_step = nav_w / 10.0;
+        let nav_step = nav_w / 6.0;
         let content_x = (w * 0.25).max(176.0);
         let content_w = (w - content_x - 22.0).max(160.0);
         let content_rect = [
@@ -13857,33 +14035,33 @@ impl Launcher {
                 [8.0, h - 86.0, w - 16.0, 82.0],
             ),
             4 => (
-                Icon::Folder,
-                "Worlds & Multiplayer Servers",
-                "Jump straight into singleplayer worlds, join featured servers, or save your favorite multiplayer server addresses.",
+                Icon::Mods,
+                "Discover — Mods",
+                "Search, preview, and install Horizon & Modrinth mods directly in Discover with automatic version compatibility.",
                 content_rect,
             ),
             5 => (
-                Icon::Mods,
-                "Mods Browser",
-                "Search, preview, and install Horizon & Modrinth mods directly in the launcher with automatic version compatibility.",
+                Icon::Packs,
+                "Discover — Resource Packs",
+                "Browse texture packs, UI overhauls, and audio packs from the left sidebar inside Discover — inspect galleries and install in one tap.",
                 content_rect,
             ),
             6 => (
-                Icon::Packs,
-                "Resource Packs",
-                "Discover texture packs, UI overhauls, and audio packs — inspect galleries and install in one tap.",
+                Icon::Shaders,
+                "Discover — Shaders",
+                "Browse and install shader packs tailored for Android Vulkan and OpenGL ES rendering pipelines.",
                 content_rect,
             ),
             7 => (
-                Icon::Gamepad,
-                "Controls Studio",
-                "Switch between MCPE and GoyControl layouts, customize touch HUD buttons, and tune virtual mouse or gyro aiming.",
+                Icon::Folder,
+                "Discover — Worlds",
+                "Browse community worlds directly from Discover, or manage your saved worlds and servers from Inventory.",
                 content_rect,
             ),
             8 => (
-                Icon::Shaders,
-                "Shaders",
-                "Browse and install shader packs tailored for Android Vulkan and OpenGL ES rendering pipelines.",
+                Icon::Gamepad,
+                "Controls Studio",
+                "Switch between MCPE and GoyControl layouts, customize touch HUD buttons, and tune virtual mouse or gyro aiming.",
                 content_rect,
             ),
             9 => (
@@ -13893,27 +14071,21 @@ impl Launcher {
                 content_rect,
             ),
             10 => (
-                Icon::Play,
-                "Replays & Video Export",
-                "Rewatch recorded gameplay in free-cam and render smooth MP4 clips directly on your device.",
-                content_rect,
-            ),
-            11 => (
                 Icon::Skins,
                 "Skins & Capes Wardrobe",
                 "Import local skin files, equip capes, toggle slim or classic arms, and inspect your 3D character from every angle.",
                 content_rect,
             ),
-            12 => (
+            11 => (
                 Icon::Settings,
                 "Settings & Optimization",
                 "Fine-tune Video resolution & Max FPS, Theme presets, Launcher animations, Diagnostics logs, and Experimental performance boosts.",
                 content_rect,
             ),
-            13 => (
+            12 => (
                 Icon::HorizonLogo,
                 "Floating Navigation Dock",
-                "All 10 dashboard tabs live in this responsive bottom dock — switch between Play, Mods, Controls, Replays, and Settings in one tap.",
+                "All 6 dashboard tabs live in this responsive bottom dock — switch between Play, Discover, Studio, Installed, Skins, and Settings in one tap.",
                 [nav_x - 4.0, nav_y - 3.0, nav_w + 8.0, nav_h + 6.0],
             ),
             _ => {

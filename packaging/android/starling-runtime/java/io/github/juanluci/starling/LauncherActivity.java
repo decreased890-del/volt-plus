@@ -59,7 +59,9 @@ public final class LauncherActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            play();
+                            if (!isFinishing()) {
+                                play(true);
+                            }
                         }
                     });
                 }
@@ -67,14 +69,14 @@ public final class LauncherActivity extends Activity {
         } else if (file != null) {
             final AlertDialog copying =
                     new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                            .setMessage("Handing the file to Starling...")
+                            .setMessage("Handing the file to Rust...")
                             .setCancelable(false)
                             .show();
             receive(this, file, new Runnable() {
                 @Override
                 public void run() {
                     copying.dismiss();
-                    play();
+                    play(false);
                 }
             });
         } else if (StartupRecovery.interrupted(this)) {
@@ -82,15 +84,24 @@ public final class LauncherActivity extends Activity {
                     .putExtra(StartupRecovery.RECOVERY, true));
             finish();
         } else {
-            play();
+            play(false);
         }
     }
 
-    private void play() {
+    private void play(boolean allowReturnToLauncher) {
+        if (allowReturnToLauncher
+                && StarlingActivity.consumeLauncherOpen(this)
+                && StarlingActivity.openHostLauncher(this)) {
+            finish();
+            overridePendingTransition(0, 0);
+            return;
+        }
         // The game's own task (singleTask): it stays in the recents, this one does not.
-        Intent game = new Intent(this, GameActivity.class);
-        game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        startActivity(game);
+        Intent intent = getIntent();
+        String requested = intent != null
+                ? intent.getStringExtra(StarlingActivity.EXTRA_GAME_FOLDER)
+                : null;
+        startActivity(StarlingActivity.directGameIntent(this, requested));
         finish();
         // Straight into the game's black first frame, no window animation between.
         overridePendingTransition(0, 0);
@@ -113,7 +124,7 @@ public final class LauncherActivity extends Activity {
         }
         // The game says why it starts again (the world's mods, the launcher...); else, generic.
         setContentView(new RestartView(this,
-                message != null && !message.isEmpty() ? message : "Starting Starling again…",
+                message != null && !message.isEmpty() ? message : "Starting Rust again…",
                 restartLook(this)));
         View decor = getWindow().getDecorView();
         if (Build.VERSION.SDK_INT >= 30) {
@@ -247,7 +258,7 @@ public final class LauncherActivity extends Activity {
                     (cy - size * 0.065f) * u, paint);
 
             float titleY = cy + size * 0.68f;
-            text("STARLING", cx * u, titleY * u, 24f * u,
+            text("RUST", cx * u, titleY * u, 24f * u,
                     Typeface.create("sans-serif-medium", Typeface.BOLD), textColor);
             float subY = titleY + 32f;
             text("RUST EDITION  •  ANDROID LAUNCHER", cx * u, subY * u, 11.5f * u,

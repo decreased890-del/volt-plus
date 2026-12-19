@@ -148,10 +148,11 @@ pub fn install(
                 let _ = fs::remove_file(path);
             }
         }
+        crate::rust_handoff::sync_graphics_to_launcher(home);
         let options_path = home.join("options.txt");
         let mut settings = horizon_client::settings::Settings::load(&options_path);
         settings.horizon.shader_pack = name.to_owned();
-        settings.save(&options_path);
+        crate::rust_handoff::save_launcher_options(&options_path, &settings);
         // Picking a pack is the player's decision to try it: one that closed the game
         // before gets its chance again (shader_guard::block is what turned it off).
         horizon_client::shader_guard::unblock(home, &name);
@@ -240,10 +241,11 @@ pub fn install_horizon_builtin_shader(
     });
     list.save(home)?;
 
+    crate::rust_handoff::sync_graphics_to_launcher(home);
     let options_path = home.join("options.txt");
     let mut settings = horizon_client::settings::Settings::load(&options_path);
     settings.horizon.shader_pack = file_name.clone();
-    settings.save(&options_path);
+    crate::rust_handoff::save_launcher_options(&options_path, &settings);
     // Picking a pack is the player's decision to try it: one that closed the game
     // before gets its chance again (shader_guard::block is what turned it off).
     horizon_client::shader_guard::unblock(home, &file_name);
@@ -526,10 +528,11 @@ pub fn install_horizon_synthesized_shader(
     });
     list.save(home)?;
 
+    crate::rust_handoff::sync_graphics_to_launcher(home);
     let options_path = home.join("options.txt");
     let mut settings = horizon_client::settings::Settings::load(&options_path);
     settings.horizon.shader_pack = file_name.clone();
-    settings.save(&options_path);
+    crate::rust_handoff::save_launcher_options(&options_path, &settings);
     // Picking a pack is the player's decision to try it: one that closed the game
     // before gets its chance again (shader_guard::block is what turned it off).
     horizon_client::shader_guard::unblock(home, &file_name);

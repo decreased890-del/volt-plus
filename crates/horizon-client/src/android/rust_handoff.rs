@@ -46,39 +46,465 @@ pub fn rust_account_key(volt_key: &str) -> String {
     }
 }
 
-/// Keep both names of the active MCPE/GoyControl layout consistent, without clobbering
-/// a newer in-game edit with a stale launcher snapshot. Preset directories are already shared.
+/// Keep the active MCPE/GoyControl layout consistent across `volt-touch.json` and any legacy
+/// `sunrise-touch.json` / `horizon-touch.json` copies, without clobbering a newer in-game edit
+/// with a stale snapshot. Preset directories are already shared.
 pub fn sync_control_settings(home: &Path) -> Result<(), String> {
-    let launcher = home.join("horizon-touch.json");
+    let volt = home.join("volt-touch.json");
+    let legacy_horizon = home.join("horizon-touch.json");
     let game = home.join("sunrise-touch.json");
     let read = |path: &Path| -> Option<(Vec<u8>, std::time::SystemTime)> {
         let meta = std::fs::metadata(path).ok()?;
-        if !meta.is_file() || meta.len() > 2 * 1024 * 1024 { return None; }
+        if !meta.is_file() || meta.len() > 2 * 1024 * 1024 {
+            return None;
+        }
         let bytes = std::fs::read(path).ok()?;
         let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-        if !value.is_object() || value.get("control_style").is_none() { return None; }
+        if !value.is_object() || value.get("control_style").is_none() {
+            return None;
+        }
         Some((bytes, meta.modified().ok()?))
     };
-    let (source, target) = match (read(&launcher), read(&game)) {
-        (Some((left, lt)), Some((right, rt))) if left != right => {
-            if rt > lt { (right, launcher) } else { (left, game) }
-        }
-        (Some((left, _)), None) => (left, game),
-        (None, Some((right, _))) => (right, launcher),
-        _ => return Ok(()),
-    };
-    // Both engines have some private UI preferences. Keep unknown top-level fields
-    // on the receiving side instead of erasing them when the other engine saves.
-    let mut merged: serde_json::Value = serde_json::from_slice(&source).map_err(|e| e.to_string())?;
-    if let (Some(incoming), Some((previous, _))) = (merged.as_object_mut(), read(&target)) {
-        if let Ok(serde_json::Value::Object(previous)) = serde_json::from_slice(&previous) {
-            for (key, value) in previous { incoming.entry(key).or_insert(value); }
+    let mut best: Option<(&Path, Vec<u8>, std::time::SystemTime, u8)> = None;
+    // Tie-break `volt-touch.json` > `sunrise-touch.json` > `horizon-touch.json` on equal mtime
+    // because Android FUSE/sdcardfs filesystems can truncate mtimes to 1-2 second granularity and
+    // `volt-touch.json` is the canonical file written by both Controls Studio and the bundled engine.
+    for (rank, candidate) in [(0u8, legacy_horizon.as_path()), (1u8, game.as_path()), (2u8, volt.as_path())] {
+        if let Some((bytes, mtime)) = read(candidate) {
+            let replace = match &best {
+                None => true,
+                Some((_, _, bt, br)) => mtime > *bt || (mtime == *bt && rank > *br),
+            };
+            if replace {
+                best = Some((candidate, bytes, mtime, rank));
+            }
         }
     }
-    let source = serde_json::to_vec_pretty(&merged).map_err(|e| e.to_string())?;
-    let part = target.with_extension("handoff.partial");
-    std::fs::write(&part, source).map_err(|e| e.to_string())?;
-    std::fs::rename(part, target).map_err(|e| e.to_string())
+    let Some((winner, source, _, _)) = best else {
+        return Ok(());
+    };
+    let mut targets: Vec<&Path> = Vec::new();
+    if winner != volt.as_path() {
+        targets.push(volt.as_path());
+    }
+    if winner != game.as_path() && game.is_file() {
+        targets.push(game.as_path());
+    }
+    for target in targets {
+        // Both engines have some private UI preferences. Keep unknown top-level fields
+        // on the receiving side instead of erasing them when the other engine saves.
+        let mut merged: serde_json::Value =
+            serde_json::from_slice(&source).map_err(|e| e.to_string())?;
+        let previous_value = read(target)
+            .and_then(|(previous, _)| serde_json::from_slice::<serde_json::Value>(&previous).ok());
+        if let (Some(incoming), Some(serde_json::Value::Object(previous))) =
+            (merged.as_object_mut(), previous_value.as_ref())
+        {
+            for (key, value) in previous {
+                incoming.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        if previous_value.as_ref() == Some(&merged) {
+            continue;
+        }
+        let encoded = serde_json::to_vec_pretty(&merged).map_err(|e| e.to_string())?;
+        let part = target.with_extension("handoff.partial");
+        std::fs::write(&part, encoded).map_err(|e| e.to_string())?;
+        std::fs::rename(part, target).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Atomically mirrors the freshly saved touch layout into `volt-touch.json` (and removes stale
+/// legacy `horizon-touch.json`/`sunrise-touch.json` copies unless stock runtime mirrors them)
+/// right after an explicit launcher Control Studio edit so coarse 1–2 second Android filesystem
+/// timestamps cannot let `sync_control_settings`'s tie-breaker revert it.
+pub fn mirror_launcher_touch(home: &Path) {
+    let volt = home.join("volt-touch.json");
+    let legacy_horizon = home.join("horizon-touch.json");
+    let mtime = |p: &Path| {
+        std::fs::metadata(p)
+            .ok()
+            .filter(|m| m.is_file() && m.len() > 0)
+            .and_then(|m| m.modified().ok())
+    };
+    let source = match (mtime(&volt), mtime(&legacy_horizon)) {
+        (Some(vt), Some(ht)) if ht > vt => &legacy_horizon,
+        (Some(_), _) => &volt,
+        (None, Some(_)) => &legacy_horizon,
+        (None, None) => return,
+    };
+    let Ok(bytes) = std::fs::read(source) else {
+        return;
+    };
+    if bytes.is_empty() {
+        return;
+    }
+    if source != &volt {
+        let part = volt.with_extension("handoff.partial");
+        if std::fs::write(&part, &bytes).is_ok() {
+            let _ = std::fs::rename(part, &volt);
+        }
+    }
+    // Remove superseded legacy touch files so the game folder stays cleanly `volt-*`-named.
+    for old in ["horizon-touch.json", "sunrise-touch.json"] {
+        let p = home.join(old);
+        if p.is_file() && volt.is_file() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// Consolidates legacy `horizon-*`, `sunrise-*`, and `starling-servers.json` files inside `dir`
+/// into their canonical `volt-*` names (newest mtime wins). When `keep_stock_sunrise` is true
+/// (unmodified stock Starling v0.9.1 runtime pending for active Compile v2 native mods), keeps the
+/// primary `sunrise-*` mirror synced; otherwise removes superseded legacy duplicates safely.
+pub fn consolidate_volt_files(dir: &Path, keep_stock_sunrise: bool) {
+    const GROUPS: &[(&str, &[&str])] = &[
+        ("volt-touch.json", &["sunrise-touch.json", "horizon-touch.json"]),
+        ("volt-graphics.txt", &["sunrise-graphics.txt", "horizon-graphics.txt"]),
+        ("volt-extras.txt", &["sunrise-extras.txt", "horizon-extras.txt"]),
+        ("volt-controller.txt", &["sunrise-controller.txt", "horizon-controller.txt"]),
+        ("volt-keypad.json", &["sunrise-keypad.json", "horizon-keypad.json"]),
+        ("volt-mods.txt", &["sunrise-mods.txt", "horizon-mods.txt"]),
+        ("volt-player.txt", &["sunrise-player.txt", "horizon-player.txt"]),
+        ("volt-skins.json", &["sunrise-skins.json"]),
+        ("volt-appearance.json", &["sunrise-appearance.json", "horizon-appearance.json"]),
+        ("volt-servers.json", &["starling-servers.json"]),
+        ("volt-bluemap.txt", &["sunrise-bluemap.txt"]),
+        ("volt.txt", &["sunrise.txt"]),
+    ];
+    for &(canonical_name, legacies) in GROUPS {
+        let canonical = dir.join(canonical_name);
+        let mut best: Option<(std::path::PathBuf, std::time::SystemTime)> = None;
+        if let Ok(meta) = std::fs::metadata(&canonical)
+            && meta.is_file()
+            && meta.len() > 0
+            && let Ok(mt) = meta.modified()
+        {
+            best = Some((canonical.clone(), mt));
+        }
+        for &leg_name in legacies {
+            let cand = dir.join(leg_name);
+            if let Ok(meta) = std::fs::metadata(&cand)
+                && meta.is_file()
+                && meta.len() > 0
+                && let Ok(mt) = meta.modified()
+            {
+                let replace = match &best {
+                    None => true,
+                    Some((_, bt)) => mt > *bt,
+                };
+                if replace {
+                    best = Some((cand, mt));
+                }
+            }
+        }
+        let Some((src, _)) = best else {
+            continue;
+        };
+        if src != canonical
+            && let Ok(bytes) = std::fs::read(&src)
+        {
+            let part = canonical.with_extension("handoff.partial");
+            if std::fs::write(&part, &bytes).is_err()
+                || std::fs::rename(&part, &canonical).is_err()
+            {
+                continue;
+            }
+        }
+        if !canonical.is_file() {
+            continue;
+        }
+        if keep_stock_sunrise {
+            if let Some(&first_leg) = legacies.first()
+                && let Ok(bytes) = std::fs::read(&canonical)
+            {
+                let mirror = dir.join(first_leg);
+                let part = mirror.with_extension("handoff.partial");
+                if std::fs::write(&part, &bytes).is_ok() {
+                    let _ = std::fs::rename(&part, &mirror);
+                }
+            }
+            for &extra_leg in legacies.iter().skip(1) {
+                let p = dir.join(extra_leg);
+                if p.is_file() {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        } else {
+            for &leg_name in legacies {
+                let p = dir.join(leg_name);
+                if p.is_file() {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+    }
+    for old_dir in ["horizon-mods", "horizon-native-mods", "sunrise-mods", "sunrise-native-mods"] {
+        if keep_stock_sunrise && old_dir.starts_with("sunrise-") {
+            continue;
+        }
+        let d = dir.join(old_dir);
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        let mut only_nomedia = true;
+        for entry in rd.flatten() {
+            if entry.file_name() != ".nomedia" {
+                only_nomedia = false;
+                break;
+            }
+        }
+        if only_nomedia {
+            let _ = std::fs::remove_file(d.join(".nomedia"));
+            let _ = std::fs::remove_dir(&d);
+        }
+    }
+}
+
+/// Pull `sunrise-graphics.txt` (and companion `sunrise-{extras,controller,mods,player}.txt`
+/// files) into their `horizon-*` mirrors whenever the bundled game engine wrote a copy with a
+/// newer or equal timestamp (or the launcher copy does not exist yet), so launcher reads always
+/// reflect the player's latest in-game settings.
+pub fn sync_graphics_to_launcher(dir: &Path) {
+    for suffix in [
+        "graphics.txt",
+        "extras.txt",
+        "controller.txt",
+        "mods.txt",
+        "player.txt",
+    ] {
+        let volt = dir.join(format!("volt-{suffix}"));
+        let legacy_engine = dir.join(format!("sunrise-{suffix}"));
+        let launcher = dir.join(format!("horizon-{suffix}"));
+        let pick_meta = |p: &Path| {
+            std::fs::metadata(p)
+                .ok()
+                .filter(|m| m.is_file() && m.len() > 0)
+        };
+        let (engine, engine_meta) = match (pick_meta(&volt), pick_meta(&legacy_engine)) {
+            (Some(vm), Some(lm)) => {
+                if lm.modified().ok() > vm.modified().ok() {
+                    (legacy_engine, lm)
+                } else {
+                    (volt, vm)
+                }
+            }
+            (Some(vm), None) => (volt, vm),
+            (None, Some(lm)) => (legacy_engine, lm),
+            (None, None) => continue,
+        };
+        let should_copy = match (
+            engine_meta.modified().ok(),
+            std::fs::metadata(&launcher).ok().and_then(|m| m.modified().ok()),
+        ) {
+            (Some(et), Some(lt)) => et >= lt,
+            (_, None) => true,
+            _ => false,
+        };
+        if should_copy
+            && let Ok(bytes) = std::fs::read(&engine)
+            && std::fs::read(&launcher).ok().as_deref() != Some(bytes.as_slice())
+        {
+            let part = launcher.with_extension("handoff.partial");
+            if std::fs::write(&part, &bytes).is_ok() {
+                let _ = std::fs::rename(part, &launcher);
+            }
+        }
+    }
+}
+
+/// Apply only the `key:value` entries that changed between `before` and `after` (or all
+/// entries when `engine_path` does not exist yet) into `engine_path`, preserving every
+/// Starling-only key and every untouched in-game line.
+pub fn merge_graphics_changes(engine_path: &Path, before: &str, after: &str) {
+    let parse_map = |text: &str| -> std::collections::BTreeMap<String, String> {
+        let mut map = std::collections::BTreeMap::new();
+        for line in text.lines() {
+            if let Some((k, v)) = line.split_once(':') {
+                map.insert(k.to_owned(), v.to_owned());
+            }
+        }
+        map
+    };
+    let prev = parse_map(before);
+    let next = parse_map(after);
+    let existing = std::fs::read_to_string(engine_path).ok();
+    let mut changed = std::collections::BTreeMap::new();
+    for (k, v) in &next {
+        if existing.is_none() || prev.get(k) != Some(v) {
+            changed.insert(k.clone(), v.clone());
+        }
+    }
+    if changed.is_empty() && existing.is_some() {
+        return;
+    }
+    let mut lines: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    if let Some(base) = existing {
+        for line in base.lines() {
+            if let Some((k, _)) = line.split_once(':')
+                && let Some(new_val) = changed.get(k)
+            {
+                lines.push(format!("{k}:{new_val}"));
+                seen.insert(k.to_owned());
+                continue;
+            }
+            lines.push(line.to_owned());
+        }
+    }
+    for (k, v) in changed {
+        if seen.insert(k.clone()) {
+            lines.push(format!("{k}:{v}"));
+        }
+    }
+    let mut out = lines.join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    let part = engine_path.with_extension("handoff.partial");
+    if std::fs::write(&part, out).is_ok() {
+        let _ = std::fs::rename(part, engine_path);
+    }
+}
+
+/// Save launcher-edited `options.txt` and its companion files without touching
+/// `horizon-touch.json`. Both `options.txt` and `sunrise-graphics.txt` are updated via
+/// atomic diff-only key merges so Starling-only keys, untouched in-game settings, and
+/// files containing unfamiliar lines are never reset or overwritten.
+pub fn save_launcher_options(path: &Path, settings: &horizon_client::settings::Settings) {
+    let dir = path.parent();
+    if let Some(dir) = dir {
+        sync_graphics_to_launcher(dir);
+    }
+    let before = dir
+        .and_then(|d| {
+            std::fs::read_to_string(d.join("volt-graphics.txt"))
+                .or_else(|_| std::fs::read_to_string(d.join("sunrise-graphics.txt")))
+                .or_else(|_| std::fs::read_to_string(d.join("horizon-graphics.txt")))
+                .ok()
+        })
+        .map(|raw| horizon_client::graphics::Graphics::parse(&raw).serialize())
+        .unwrap_or_default();
+    let after = settings.horizon.serialize();
+    let existing_options = path.is_file()
+        && std::fs::metadata(path).is_ok_and(|m| m.len() > 0);
+    if existing_options {
+        let before_options = horizon_client::settings::Settings::load(path).serialize();
+        let after_options = settings.serialize();
+        merge_graphics_changes(path, &before_options, &after_options);
+    } else {
+        let data = settings.serialize();
+        let part = path.with_extension("txt.partial");
+        if std::fs::write(&part, &data).is_ok() {
+            let _ = std::fs::rename(part, path);
+        } else {
+            let _ = std::fs::write(path, &data);
+        }
+    }
+    if let Some(dir) = dir {
+        settings.save_non_graphics_companions(dir);
+        let volt_gfx = dir.join("volt-graphics.txt");
+        merge_graphics_changes(&volt_gfx, &before, &after);
+        let legacy_gfx = dir.join("sunrise-graphics.txt");
+        if legacy_gfx.is_file() {
+            merge_graphics_changes(&legacy_gfx, &before, &after);
+        }
+        let horizon_gfx = dir.join("horizon-graphics.txt");
+        if horizon_gfx.is_file() {
+            merge_graphics_changes(&horizon_gfx, &before, &after);
+        }
+    }
+}
+
+/// Patch only the listed top-level fields in `volt-touch.json` (and `sunrise-touch.json` when
+/// already present) while preserving every other in-game and engine-private touch preference.
+pub fn patch_touch_fields(home: &Path, patches: &[(&str, serde_json::Value)]) {
+    if patches.is_empty() {
+        return;
+    }
+    let _ = sync_control_settings(home);
+    let volt = home.join("volt-touch.json");
+    let game = home.join("sunrise-touch.json");
+    let legacy = home.join("horizon-touch.json");
+    let base_bytes = std::fs::read(&volt)
+        .or_else(|_| std::fs::read(&game))
+        .or_else(|_| std::fs::read(&legacy))
+        .ok();
+    let Some(bytes) = base_bytes else {
+        // No touch file exists yet; let the engine initialize its defaults on first launch
+        // unless we can build from the default MCPE schema with a valid `control_style`.
+        if let Ok(mut value) = serde_json::to_value(horizon_client::touch::Settings::default_mcpe())
+            && let Some(map) = value.as_object_mut()
+        {
+            for (k, v) in patches {
+                map.insert((*k).to_owned(), v.clone());
+            }
+            if let Ok(out) = serde_json::to_vec_pretty(&value) {
+                let part = volt.with_extension("handoff.partial");
+                if std::fs::write(&part, &out).is_ok() {
+                    let _ = std::fs::rename(part, &volt);
+                }
+            }
+        }
+        return;
+    };
+    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return;
+    };
+    let Some(map) = value.as_object_mut() else {
+        return;
+    };
+    let mut dirty = false;
+    for (k, v) in patches {
+        if map.get(*k) != Some(v) {
+            map.insert((*k).to_owned(), v.clone());
+            dirty = true;
+        }
+    }
+    if !dirty {
+        return;
+    }
+    if let Ok(out) = serde_json::to_vec_pretty(&value) {
+        let part = volt.with_extension("handoff.partial");
+        if std::fs::write(&part, &out).is_ok() {
+            let _ = std::fs::rename(part, &volt);
+        }
+        if game.is_file() {
+            let gpart = game.with_extension("handoff.partial");
+            if std::fs::write(&gpart, &out).is_ok() {
+                let _ = std::fs::rename(gpart, &game);
+            }
+        }
+    }
+}
+
+fn copy_mods_tree(from: &Path, to: &Path) {
+    if std::fs::create_dir_all(to).is_err() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(from) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let src = entry.path();
+        if ft.is_dir() {
+            copy_mods_tree(&src, &to.join(entry.file_name()));
+        } else if ft.is_file() {
+            let mut target = to.join(entry.file_name());
+            if target.extension().is_some_and(|e| e == "hmod") {
+                target.set_extension("smod");
+            }
+            let _ = std::fs::copy(&src, &target);
+        }
+    }
 }
 
 /// Synchronizes Volt Plus's `horizon-*` settings, touch controls, and mod lists in `dir` to
@@ -92,6 +518,7 @@ fn sync_horizon_files_to_rust(dir: &Path) {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(rest) = name
             .strip_prefix("horizon")
+            .or_else(|| name.strip_prefix("volt").filter(|r| matches!(*r, "-mods" | "-native-mods")))
             .filter(|rest| rest.starts_with(['-', '_']))
         else {
             continue;
@@ -107,17 +534,7 @@ fn sync_horizon_files_to_rust(dir: &Path) {
             if to.exists() { continue; }
             let _ = std::fs::copy(&from, &to);
         } else if matches!(rest, "-mods" | "-native-mods") {
-            if std::fs::create_dir_all(&to).is_ok()
-                && let Ok(files) = std::fs::read_dir(&from)
-            {
-                for file in files.flatten().filter(|f| f.path().is_file()) {
-                    let mut target = to.join(file.file_name());
-                    if target.extension().is_some_and(|e| e == "hmod") {
-                        target.set_extension("smod");
-                    }
-                    let _ = std::fs::copy(file.path(), &target);
-                }
-            }
+            copy_mods_tree(&from, &to);
         }
     }
 }
@@ -201,7 +618,7 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
                     if frames > 1 && img.height() >= frames {
                         let frame_h = (img.height() / frames).max(1);
                         let mut first = None;
-                        for fi in 0..frames.min(64) {
+                        for fi in 0..frames.min(128) {
                             let cropped = image::imageops::crop_imm(
                                 &img,
                                 0,
@@ -222,8 +639,14 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
                         normalize_frame(img)
                     }
                 })
-                .unwrap_or(raw_bytes);
-            let id = format!("{:x}", Sha256::digest(&normalized_bytes));
+                .unwrap_or_else(|| raw_bytes.clone());
+            // Hash the full sheet for animated capes so two animated capes sharing frame 0
+            // never collide on the same `<id>.png` / `<id>_f*.png` cache key.
+            let id = if extra_frames.len() > 1 {
+                format!("{:x}", Sha256::digest(&raw_bytes))
+            } else {
+                format!("{:x}", Sha256::digest(&normalized_bytes))
+            };
             let game_images = game_home.join("game-wardrobe").join("images");
             let priv_images = private_home.join("game-wardrobe").join("images");
             let _ = std::fs::create_dir_all(&priv_images);
@@ -282,9 +705,10 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
         }
     }
 
-    let profiles_path = game_home.join("sunrise-skins.json");
-    let mut all = std::fs::read(&profiles_path)
-        .ok()
+    let profiles_path = game_home.join("volt-skins.json");
+    let mut all = ["volt-skins.json", "sunrise-skins.json"]
+        .into_iter()
+        .find_map(|name| std::fs::read(game_home.join(name)).ok())
         .and_then(|b| serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&b).ok())
         .unwrap_or_default();
     let model = if slim { "slim" } else { "classic" };
@@ -300,7 +724,7 @@ fn sync_appearance_to_rust(private_home: &Path, game_home: &Path, profile_key: &
     all.insert(profile_key.to_owned(), entry_obj.clone());
     all.insert(String::new(), entry_obj);
     let text = serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?;
-    for target in [profiles_path, private_home.join("sunrise-skins.json")] {
+    for target in [profiles_path, private_home.join("volt-skins.json"), private_home.join("sunrise-skins.json")] {
         let part = target.with_extension("appearance.partial");
         std::fs::write(&part, &text).map_err(|e| e.to_string())?;
         std::fs::rename(part, target).map_err(|e| e.to_string())?;
@@ -408,6 +832,27 @@ fn ensure_direct_launcher_markers(private_home: &Path, storage_root: &Path, prof
     if !name.trim().is_empty() {
         obj.insert("name".into(), serde_json::json!(name.trim()));
     }
+    // Starling v0.9.1's ha_launcher::catalog::Config::load deserializes with
+    // serde_json::from_value(...).unwrap_or_default(), and its BackgroundMode only accepts
+    // "solid" and "gradient". Stash Volt-only variants in an unknown sibling field (restored
+    // in catalog::Config::load) so Starling never falls back to open_directly = false /
+    // onboarding = unseen and opens its own launcher dashboard or onboarding dialog.
+    let volt_background_mode = obj
+        .get_mut("theme")
+        .and_then(|theme| theme.as_object_mut())
+        .and_then(|theme| {
+            let mode = theme.get("background_mode")?.as_str()?;
+            if matches!(mode, "solid" | "gradient") {
+                None
+            } else {
+                let saved = mode.to_owned();
+                theme.insert("background_mode".into(), serde_json::json!("solid"));
+                Some(saved)
+            }
+        });
+    if let Some(mode) = volt_background_mode {
+        obj.insert("volt_background_mode".into(), serde_json::json!(mode));
+    }
     let text = serde_json::to_string_pretty(&obj).map_err(|e| e.to_string())?;
     let part = storage_root.join("android-launcher.rust.partial");
     std::fs::write(&part, format!("{text}\n")).map_err(|e| e.to_string())?;
@@ -482,12 +927,19 @@ pub fn launch(handoff: &RustHandoff) -> Result<(), String> {
         &handoff.offline_name,
     )?;
 
+    let _ = crate::game_launch::ensure_game_home(&handoff.game_home);
     sync_control_settings(&handoff.game_home)?;
+    sync_graphics_to_launcher(&handoff.game_home);
     sync_horizon_files_to_rust(&handoff.private_home);
     sync_horizon_files_to_rust(&handoff.game_home);
 
     let profile_key = sync_accounts_to_rust(&handoff.private_home, &handoff.offline_name)?;
     sync_appearance_to_rust(&handoff.private_home, &handoff.game_home, &profile_key)?;
+
+    // Keep player/game folder cleanly `volt-*`-named; mirror `sunrise-*` only when the
+    // unmodified stock Starling v0.9.1 runtime is about to run for active Compile v2 native mods.
+    let stock_pending = crate::platform::is_stock_runtime_pending(&handoff.game_home);
+    consolidate_volt_files(&handoff.game_home, stock_pending);
 
     write_rust_args(handoff)?;
 
@@ -551,7 +1003,7 @@ pub fn install_controlled(
         }
     }
     if !starling_prepare::exporters::available(&kit) {
-        return Err("The bundled Starling exporter kit is missing or damaged.".into());
+        return Err("The bundled Rust exporter kit is missing or damaged.".into());
     }
 
     // 2. Read the pinned Minecraft version from the bundled Starling prepare-kit's research-lock.json

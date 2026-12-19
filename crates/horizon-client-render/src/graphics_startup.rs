@@ -81,6 +81,11 @@ impl Startup {
 pub fn begin() -> Option<Startup> {
     Startup::at(HOME.get()?)
 }
+pub fn clear(home: &Path) {
+    let _lock = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = std::fs::remove_file(home.join(MARKER));
+    let _ = std::fs::remove_file(home.join(STRIKES));
+}
 #[cfg(test)]
 mod tests {
     use super::*;

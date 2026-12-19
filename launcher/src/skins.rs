@@ -18,6 +18,8 @@ pub const SKIN_ENV: &str = "HORIZON_OFFLINE_SKIN";
 pub const MODEL_ENV: &str = "HORIZON_OFFLINE_SKIN_MODEL";
 pub const CAPE_ENV: &str = "HORIZON_OFFLINE_CAPE";
 pub const MAX_IMPORT_BYTES: usize = 1024 * 1024;
+/// Vertical animated HD cape sheets (e.g. 256×128×64 or re-encoded PNGs) easily exceed 1 MiB.
+pub const MAX_CAPE_IMPORT_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -64,15 +66,22 @@ pub fn dir() -> PathBuf {
 }
 
 pub fn read_file(file: &Path) -> Result<Vec<u8>, String> {
+    read_file_limited(file, MAX_IMPORT_BYTES, "The PNG must be at most 1 MiB.")
+}
+
+pub fn read_cape_file(file: &Path) -> Result<Vec<u8>, String> {
+    read_file_limited(file, MAX_CAPE_IMPORT_BYTES, "The cape PNG must be at most 16 MiB.")
+}
+
+fn read_file_limited(file: &Path, limit: usize, message: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let mut bytes = Vec::new();
     std::fs::File::open(file)
-        .and_then(|file| {
-            file.take(MAX_IMPORT_BYTES as u64 + 1)
-                .read_to_end(&mut bytes)
-        })
+        .and_then(|file| file.take(limit as u64 + 1).read_to_end(&mut bytes))
         .map_err(|e| format!("{}: {e}", file.display()))?;
-    check_size(&bytes)?;
+    if bytes.len() > limit {
+        return Err(message.into());
+    }
     Ok(bytes)
 }
 
@@ -85,6 +94,10 @@ fn check_size(bytes: &[u8]) -> Result<(), String> {
 
 fn dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
     check_size(bytes)?;
+    dimensions_unchecked(bytes)
+}
+
+fn dimensions_unchecked(bytes: &[u8]) -> Result<(u32, u32), String> {
     image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Png)
         .into_dimensions()
         .map_err(|_| "That isn't a PNG picture.".to_string())
@@ -119,40 +132,44 @@ pub fn read_cape(bytes: &[u8]) -> Result<image::RgbaImage, String> {
 /// Validates and decodes a static (64×32, 22×17, HD 2:1) or vertical animated cape sheet.
 /// Returns `(decoded_sheet, frame_count)`.
 pub fn read_cape_sheet(bytes: &[u8]) -> Result<(image::RgbaImage, usize), String> {
-    let (w, h) = dimensions(bytes)?;
-    if (w, h) == (64, 32) || (w, h) == (22, 17) {
-        return Ok((decode(bytes)?, 1));
+    if bytes.len() > MAX_CAPE_IMPORT_BYTES {
+        return Err("The cape PNG must be at most 16 MiB.".into());
     }
-    if w >= 64 && w <= 2048 && w.is_multiple_of(64) {
-        let frame_h = w / 2;
-        if h == frame_h {
-            return Ok((decode(bytes)?, 1));
-        }
-        if h.is_multiple_of(frame_h) && !(w == 64 && h == 64) {
-            let frames = (h / frame_h) as usize;
-            if (2..=64).contains(&frames) {
-                return Ok((decode(bytes)?, frames));
-            }
-        }
+    let (w, h) = dimensions_unchecked(bytes)?;
+    if let Some(frames) = cape_sheet_frames(w, h) {
+        return Ok((decode(bytes)?, frames));
     }
     Err(format!(
         "A cape must be 64×32, 22×17, HD 2:1, or a vertical animated cape sheet (this one is {w}×{h})."
     ))
 }
 
-/// Returns how many vertical frames a decoded cape sheet contains.
-pub fn cape_frame_count(cape: &image::RgbaImage) -> usize {
-    let (w, h) = cape.dimensions();
-    if w >= 64 && w.is_multiple_of(64) {
+fn cape_sheet_frames(w: u32, h: u32) -> Option<usize> {
+    if w == 0 || h == 0 || w > 2048 || h > 16384 {
+        return None;
+    }
+    if w == 22 && h % 17 == 0 {
+        let frames = (h / 17) as usize;
+        if (1..=128).contains(&frames) {
+            return Some(frames);
+        }
+    }
+    if w >= 32 && w.is_multiple_of(2) {
         let frame_h = w / 2;
-        if h > frame_h && h.is_multiple_of(frame_h) && !(w == 64 && h == 64) {
+        if h >= frame_h && h.is_multiple_of(frame_h) {
             let frames = (h / frame_h) as usize;
-            if (2..=64).contains(&frames) {
-                return frames;
+            if (1..=128).contains(&frames) {
+                return Some(frames);
             }
         }
     }
-    1
+    None
+}
+
+/// Returns how many vertical frames a decoded cape sheet contains.
+pub fn cape_frame_count(cape: &image::RgbaImage) -> usize {
+    let (w, h) = cape.dimensions();
+    cape_sheet_frames(w, h).unwrap_or(1)
 }
 
 /// Extracts one cape frame normalized to 64×32 RGBA for preview/thumbnail rendering.
@@ -172,7 +189,15 @@ pub fn cape_frame_64x32(cape: &image::RgbaImage, frame_index: usize) -> image::R
     }
     let frames = cape_frame_count(cape);
     let idx = frame_index % frames.max(1);
-    let frame_h = if frames > 1 { w / 2 } else { h };
+    let frame_h = if frames > 1 {
+        if w == 22 && h.is_multiple_of(17) {
+            17
+        } else {
+            w / 2
+        }
+    } else {
+        h
+    };
     let y0 = (idx as u32) * frame_h;
     let mut out = image::RgbaImage::new(64, 32);
     for dy in 0..32u32 {
