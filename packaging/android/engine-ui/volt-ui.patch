@@ -9794,182 +9794,6 @@ index 5cba0292..4132c42e 100644
      s.entity_distance = t.entity_distance;
      s.cutout_leaves = t.cutout_leaves;
      s.weather_radius = t.weather_radius;
-diff --git a/crates/sunrise-client-render/src/graphics_style.rs b/crates/sunrise-client-render/src/graphics_style.rs
---- a/crates/sunrise-client-render/src/graphics_style.rs
-+++ b/crates/sunrise-client-render/src/graphics_style.rs
-@@ -5,11 +5,30 @@
-     text::Text,
-     ui,
- };
--
-+
--/// Vanilla's greys and chat colours (`menu_style::NEUTRAL`).
-+/// Volt's Android settings palette: deep green glass, high-contrast ink and mint accents.
-+static VOLT_SETTINGS: SettingsColours = SettingsColours {
-+    page: 0x101712,
-+    ink: 0xf1fff6,
-+    ink_soft: 0xb7c9bd,
-+    muted: 0x83968a,
-+    outline: 0x26372d,
-+    accent: 0x56dc91,
-+    face: 0x1d5137,
-+    face_hover: 0x2c704b,
-+    success: 0x56dc91,
-+    warn: 0xf1c36d,
-+    danger: 0xff7b7f,
-+};
-+
-+/// Keep vanilla's neutral settings style on desktop; give Volt's Android settings their own look.
- fn b() -> &'static SettingsColours {
--    &NEUTRAL.settings
-+    if cfg!(target_os = "android") {
-+        &VOLT_SETTINGS
-+    } else {
-+        &NEUTRAL.settings
-+    }
- }
--
-+
- /// What a setting costs in frame time, shown with its description.
- #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-@@ -98,8 +117,25 @@
--
-+
- pub fn fill(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], color: u32) {
-     batch.fill(atlas, x, y, w, h, color);
- }
-+/// A quiet surface for a settings section; the preset card gets a brighter edge and tint.
-+pub fn group_card(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], featured: bool) {
-+    let surface = if featured {
-+        hex(b().accent, 16)
-+    } else {
-+        hex(b().page, 112)
-+    };
-+    let edge = hex(b().ink, if featured { 46 } else { 24 });
-+    fill(batch, atlas, [x, y, w, h], surface);
-+    fill(batch, atlas, [x, y, w, 1.0], edge);
-+    fill(batch, atlas, [x, y + h - 1.0, w, 1.0], edge);
-+    fill(batch, atlas, [x, y + 1.0, 1.0, h - 2.0], edge);
-+    fill(batch, atlas, [x + w - 1.0, y + 1.0, 1.0, h - 2.0], edge);
-+    if featured {
-+        fill(batch, atlas, [x, y + 1.0, 2.0, h - 2.0], accent());
-+    }
-+}
- /// A 1 px ring inside `rect`: the keyboard or controller focus, in white as vanilla draws it.
- pub fn ring(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], color: u32) {
-     batch.fill(atlas, x, y, w, 1.0, color);
-     batch.fill(atlas, x, y + h - 1.0, w, 1.0, color);
-@@ -151,10 +187,15 @@
-     y: f32,
-     on: bool,
-     (lit, live): (bool, bool),
- ) {
-+    let modern = cfg!(target_os = "android");
-     let top = y + ((ROW - 17.0) / 2.0).floor();
--    let orig_rect = [right - 17.0, top, 17.0, 17.0];
-+    let orig_rect = if modern {
-+        [right - 34.0, y + 2.0, 34.0, 16.0]
-+    } else {
-+        [right - 17.0, top, 17.0, 17.0]
-+    };
-     let (rect, lit, live, alpha) =
-         match crate::widgets::resolve_engine_widget(crate::widgets::EngineWidgetInput {
-             bucket: crate::widgets::WidgetBucket::Checkbox,
-             rect: orig_rect,
-@@ -170,8 +211,49 @@
-             crate::widgets::ResolvedEngineWidget::Draw(props) => {
-                 (props.rect, props.hovered, props.active, props.alpha)
-             }
-         };
-+    if modern {
-+        let [x, y, w, h] = rect;
-+        let track = if live && on {
-+            accent()
-+        } else {
-+            hex(b().outline, 255)
-+        };
-+        fill(
-+            batch,
-+            atlas,
-+            rect,
-+            crate::widgets::scale_abgr_alpha(track, alpha),
-+        );
-+        ring(
-+            batch,
-+            atlas,
-+            rect,
-+            crate::widgets::scale_abgr_alpha(hex(b().ink, 36), alpha),
-+        );
-+        let knob = (h - 4.0).max(6.0);
-+        let knob_x = if on { x + w - knob - 2.0 } else { x + 2.0 };
-+        let knob_y = y + (h - knob) / 2.0;
-+        fill(
-+            batch,
-+            atlas,
-+            [knob_x, knob_y, knob, knob],
-+            crate::widgets::scale_abgr_alpha(
-+                if live { hex(b().ink, 255) } else { hex(b().muted, 255) },
-+                alpha,
-+            ),
-+        );
-+        if lit && live {
-+            ring(
-+                batch,
-+                atlas,
-+                rect,
-+                crate::widgets::scale_abgr_alpha(accent(), alpha),
-+            );
-+        }
-+        return;
-+    }
-     let sprite = match (on, lit && live) {
-         (true, true) => "widget/checkbox_selected_highlighted",
-         (true, false) => "widget/checkbox_selected",
-         (false, true) => "widget/checkbox_highlighted",
-@@ -251,9 +333,13 @@
-     let highlighted = match override_hl {
-         Some(forced) => live && forced,
-         None => live && hover,
-     };
--    let sprite_tint = crate::widgets::white_abgr_alpha(alpha);
-+    let sprite_tint = if cfg!(target_os = "android") && highlighted && sprites.is_none() {
-+        crate::widgets::scale_abgr_alpha(accent(), alpha)
-+    } else {
-+        crate::widgets::white_abgr_alpha(alpha)
-+    };
-     let custom = sprites.and_then(|sprites| {
-         let state = if !live {
-             sprites.disabled.as_deref()
-         } else if highlighted {
-@@ -353,13 +439,26 @@
-         };
-     let value = message.as_ref().unwrap_or(value);
-     let [x, y, w, h] = rect;
-     let tint = crate::widgets::scale_abgr_alpha(if live { WHITE } else { muted() }, alpha);
-+    let handle_tint = if cfg!(target_os = "android")
-+        && live
-+        && (hover || state.focused || state.editing || state.held)
-+    {
-+        crate::widgets::scale_abgr_alpha(accent(), alpha)
-+    } else {
-+        tint
-+    };
-     let (track, handle) =
-         ui::slider_sprites_ext(hover, live, state.focused, state.editing, state.held);
-     ui::nine_slice(batch, atlas, track, x, y, w, h, tint);
--    let at = x + (position.clamp(0.0, 1.0) * (w - 8.0)).floor();
--    ui::nine_slice(batch, atlas, handle, at, y, 8.0, h, tint);
-+    let raw = position.clamp(0.0, 1.0) * (w - 8.0).max(0.0);
-+    let at = x + if batch.scale > 0.0 {
-+        (raw * batch.scale).round() / batch.scale
-+    } else {
-+        raw.floor()
-+    };
-+    ui::nine_slice(batch, atlas, handle, at, y, 8.0, h, handle_tint);
-     let color = match label_text_color {
-         Some(argb) => crate::widgets::label_abgr_color(live, Some(argb), alpha),
-         None => crate::widgets::scale_abgr_alpha(if live { WHITE } else { muted() }, alpha),
-     };
 diff --git a/crates/sunrise-client-render/src/hud/batch.rs b/crates/sunrise-client-render/src/hud/batch.rs
 index 27820127..6ed803ce 100644
 --- a/crates/sunrise-client-render/src/hud/batch.rs
@@ -10161,48 +9985,6 @@ diff --git a/crates/sunrise-client-render/src/options_ui.rs b/crates/sunrise-cli
 index 4a77ce10..156b3246 100644
 --- a/crates/sunrise-client-render/src/options_ui.rs
 +++ b/crates/sunrise-client-render/src/options_ui.rs
-@@ -411,16 +411,16 @@ impl Opt {
-             Opt::TouchDynamicAreaY => unit(f64::from(s.touch.dynamic_area_y), 0.0, 1.0),
-             Opt::TouchHorizontalMargin => unit(f64::from(s.touch.horizontal_margin), 0.0, 0.12),
-             Opt::TouchVerticalMargin => unit(f64::from(s.touch.vertical_margin), 0.0, 0.12),
--            Opt::AndroidGyroSensitivity => unit(f64::from(s.touch.gyro_sensitivity), 0.1, 3.0),
--            Opt::TouchSensitivity => unit(f64::from(s.touch.sensitivity), 0.1, 3.0),
-+            Opt::AndroidGyroSensitivity => unit(f64::from(s.touch.gyro_sensitivity), 0.1, 10.0),
-+            Opt::TouchSensitivity => unit(f64::from(s.touch.sensitivity), 0.1, 10.0),
-             Opt::TouchSensitivityHorizontal => {
--                unit(f64::from(s.touch.sensitivity_horizontal), 0.1, 3.0)
-+                unit(f64::from(s.touch.sensitivity_horizontal), 0.1, 10.0)
-             }
-             Opt::TouchSensitivityVertical => {
--                unit(f64::from(s.touch.sensitivity_vertical), 0.1, 3.0)
-+                unit(f64::from(s.touch.sensitivity_vertical), 0.1, 10.0)
-             }
-             Opt::TouchMouseSensitivity => {
--                unit(f64::from(s.touch.virtual_mouse_sensitivity), 0.25, 3.0)
-+                unit(f64::from(s.touch.virtual_mouse_sensitivity), 0.25, 8.0)
-             }
-             Opt::TouchButtonScale => unit(f64::from(s.touch.button_scale), 0.5, 2.0),
- 
-@@ -1074,14 +1074,14 @@ impl Opt {
-             Opt::TouchVerticalMargin => {
-                 s.touch.vertical_margin = ((v * 120.0).round() / 1000.0) as f32
-             }
--            Opt::AndroidGyroSensitivity => s.touch.gyro_sensitivity = (0.1 + v * 2.9) as f32,
--            Opt::TouchSensitivity => s.touch.sensitivity = (0.1 + v * 2.9) as f32,
-+            Opt::AndroidGyroSensitivity => s.touch.gyro_sensitivity = (0.1 + v * 9.9) as f32,
-+            Opt::TouchSensitivity => s.touch.sensitivity = (0.1 + v * 9.9) as f32,
-             Opt::TouchSensitivityHorizontal => {
--                s.touch.sensitivity_horizontal = (0.1 + v * 2.9) as f32
-+                s.touch.sensitivity_horizontal = (0.1 + v * 9.9) as f32
-             }
--            Opt::TouchSensitivityVertical => s.touch.sensitivity_vertical = (0.1 + v * 2.9) as f32,
-+            Opt::TouchSensitivityVertical => s.touch.sensitivity_vertical = (0.1 + v * 9.9) as f32,
-             Opt::TouchMouseSensitivity => {
--                s.touch.virtual_mouse_sensitivity = (0.25 + v * 2.75) as f32
-+                s.touch.virtual_mouse_sensitivity = (0.25 + v * 7.75) as f32
-             }
-             Opt::TouchButtonScale => s.touch.button_scale = (0.5 + v * 1.5) as f32,
- 
 @@ -2239,6 +2239,12 @@ pub struct OptionsUi {
      /// game's options on a phone (`offer_catalog`). The menus before the game can't show it.
      catalog_buttons: bool,
@@ -10273,15 +10055,7 @@ diff --git a/crates/sunrise-client-render/src/options_ui/starling.rs b/crates/su
 index 9b9586a6..8e1b55b8 100644
 --- a/crates/sunrise-client-render/src/options_ui/starling.rs
 +++ b/crates/sunrise-client-render/src/options_ui/starling.rs
-@@ -42,6 +42,7 @@ pub(super) fn with_diagnostics(
- ) -> Vec<(&'static str, Option<Page>)> {
-     let mut all = entries.into();
-     if ON_A_PHONE {
-+        all.retain(|(_, p)| !matches!(p, Some(Page::Video | Page::Credits)));
-         all.push(("starling.diagnostics.title", Some(Page::Diagnostics)));
-     }
-     all
-@@ -338,6 +339,100 @@ pub(super) struct SkinPage {
+@@ -338,6 +338,100 @@ pub(super) struct SkinPage {
      pub(super) actions: Vec<SkinAction>,
  }
 
@@ -10382,7 +10156,7 @@ index 9b9586a6..8e1b55b8 100644
  impl Default for SkinPage {
      fn default() -> Self {
          let mut name = ui::EditBox::new(0.0, 0.0, 270.0, 20.0);
-@@ -615,6 +710,9 @@ impl OptionsUi {
+@@ -615,6 +709,9 @@ impl OptionsUi {
      /// any row but a slider's. Sliders keep their sideways drag, and the pages with drags of their
      /// own (packs, the canvas, calibration, split screen) are left as they are.
      pub fn list_button_at(&mut self, s: &Settings, size: (f32, f32), cursor: (f32, f32)) -> bool {
@@ -10392,7 +10166,7 @@ index 9b9586a6..8e1b55b8 100644
          if self.resource_error.is_some() || self.painting() {
              return false;
          }
-@@ -638,6 +736,9 @@ impl OptionsUi {
+@@ -638,6 +735,9 @@ impl OptionsUi {
      /// Whether `cursor` is on a slider of the settings shell's pages, which a finger takes only
      /// moving clearly sideways (touch.rs, `prefer_slider`).
      pub fn list_slider_at(&mut self, s: &Settings, size: (f32, f32), cursor: (f32, f32)) -> bool {
@@ -10402,7 +10176,7 @@ index 9b9586a6..8e1b55b8 100644
          if self.resource_error.is_some() || self.painting() {
              return false;
          }
-@@ -886,6 +987,11 @@ impl OptionsUi {
+@@ -886,6 +986,11 @@ impl OptionsUi {
      }
 
      pub fn wardrobe_preview_at(&self, size: (f32, f32), cursor: (f32, f32)) -> bool {
@@ -10414,7 +10188,7 @@ index 9b9586a6..8e1b55b8 100644
          self.wardrobe_preview_rect(size.0, size.1)
              .is_some_and(|[x0, y0, x1, y1]| ui::hovered(cursor, x0, y0, x1 - x0, y1 - y0))
      }
-@@ -1216,3 +1322,1049 @@ impl OptionsUi {
+@@ -1216,3 +1321,1049 @@ impl OptionsUi {
          self.catalog_buttons = ON_A_PHONE;
      }
  }
@@ -11611,141 +11385,7 @@ index b4a075da..0821eed7 100644
 diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise-client-render/src/settings_shell.rs
 --- a/crates/sunrise-client-render/src/settings_shell.rs
 +++ b/crates/sunrise-client-render/src/settings_shell.rs
-@@ -148,14 +148,25 @@
-     }
-     /// A slider's value for the pointer at `x`: the handle's middle follows it.
-     pub(crate) fn slider_at(&self, x: f32) -> f64 {
-         let (tx, tw) = self.track();
--        ((f64::from(x) - f64::from(tx) - 5.0) / (f64::from(tw) - 10.0)).clamp(0.0, 1.0)
-+        ((f64::from(x) - f64::from(tx) - 4.0) / (f64::from(tw) - 8.0)).clamp(0.0, 1.0)
-     }
-     /// A row's whole width at `y`.
-     pub(crate) fn row(&self, y: f32) -> [f32; 4] {
-         [self.list_x, y, self.list_w, style::ROW]
-     }
-+}
-+
-+/// How a screen presents one group of rows in the settings list.
-+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-+pub(crate) enum GroupStyle {
-+    /// The plain list used by existing screens.
-+    Plain,
-+    /// A quiet, inset surface around the group.
-+    Card,
-+    /// A featured card, used for General's quick preset control.
-+    Featured,
- }
--
-+
- /// A line of the list at `y` in its content: a page's name (only while
- /// searching, which shows every page), a group's name with the height of the
-@@ -240,9 +251,9 @@
- /// The mark and the screen's name over the search field.
- pub(crate) fn mark(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, title: &str) {
-     let (x, y) = (cols.side_x, cols.side_y);
-     style::fill(batch, atlas, [x, y + 2.0, 6.0, 6.0], style::accent());
--    let sunrise = Text::literal("Sunrise");
-+    let sunrise = Text::literal(if cfg!(target_os = "android") { "Volt" } else { "Sunrise" });
-     batch.text_styled(atlas, &sunrise, x + 10.0, y, style::WHITE, true);
-     let title = Text::literal(title);
-     batch.text_styled(atlas, &title, x, y + 10.0, style::muted(), true);
- }
-@@ -410,8 +421,9 @@
-     cols: &Columns,
-     lines: &[Line<P, S>],
-     scroll: f32,
-     page_name: impl Fn(P) -> String,
-+    group_style: impl Fn(P, &str) -> GroupStyle,
-     mut row: impl FnMut(&mut HudBatch, S, f32),
- ) {
-     let start = batch.vertices.len();
-     let mark = crate::widgets::targets_mark();
-@@ -420,16 +432,40 @@
-     // A group's first row, which has no rule over it.
-     let mut first = false;
-     for line in lines {
-         let y = row_y(line);
-+        let mode = match line.group {
-+            Some((name, _)) if !name.is_empty() => group_style(line.page, name),
-+            _ => GroupStyle::Plain,
-+        };
-+        if let Some((_, rows_height)) = line.group
-+            && mode != GroupStyle::Plain
-+        {
-+            let card_h = line.h() + rows_height;
-+            if y + card_h > cols.top && y < cols.bottom {
-+                style::group_card(
-+                    batch,
-+                    atlas,
-+                    [cols.list_x + 1.0, y, cols.list_w - 2.0, card_h],
-+                    mode == GroupStyle::Featured,
-+                );
-+            }
-+        }
-         let after_name = std::mem::replace(&mut first, line.group.is_some());
-         if !shows(y, line.h()) {
-             continue;
-         }
-         let Some(setting) = line.setting else {
-             let (name, color, dy) = match line.group {
-                 Some(("", _)) => continue,
--                Some((name, _)) => (lang::get(name), style::muted(), 3.0),
-+                Some((name, _)) => {
-+                    let color = match mode {
-+                        GroupStyle::Plain => style::muted(),
-+                        GroupStyle::Card => style::soft(),
-+                        GroupStyle::Featured => style::accent(),
-+                    };
-+                    (lang::get(name), color, 3.0)
-+                }
-                 None => (page_name(line.page), style::accent(), 4.0),
-             };
-             let name = Text::literal(name);
-             batch.text_styled(atlas, &name, cols.list_x + 2.0, y + dy, color, true);
-@@ -557,9 +593,9 @@
-     // The control socket's widget tree, the narrator and a controller's focus.
-     let kind = match slider {
-         Some(value) => crate::widgets::Kind::Slider {
-             value,
--            track: [tx + 5.0, tw - 10.0],
-+            track: [tx + 4.0, tw - 8.0],
-         },
-         None => crate::widgets::Kind::Button,
-     };
-     crate::widgets::record_as(label, rect, live, kind);
-@@ -588,9 +624,16 @@
-         let value = value.unwrap_or_default();
-         let vw = atlas.font.width(value);
-         // Where the control starts, and the value's text for a slider at rest.
-         let start = match (switch, slider) {
--            (Some(_), _) => right - style::CONTROL_H,
-+            (Some(_), _) => {
-+                right
-+                    - if cfg!(target_os = "android") {
-+                        40.0
-+                    } else {
-+                        style::CONTROL_H
-+                    }
-+            }
-             (None, Some(_)) if active => tx,
-             (None, Some(_)) => right - vw,
-             (None, None) => right - vw - 18.0,
-         };
-@@ -1472,8 +1515,13 @@
-     fn note_lines_on(&self, _page: Self::Page) -> usize {
-         self.note_lines()
-     }
-     fn sheets(&self, s: &Settings) -> Vec<Sheet<Self::Page, Self::Row>>;
-+    /// The group's visual treatment, scoped by page so a screen can redesign one section without
-+    /// changing the layout of its other pages.
-+    fn group_style(&self, _page: Self::Page, _group: &str) -> GroupStyle {
-+        GroupStyle::Plain
-+    }
-     /// A fingerprint ([`stamp_of`]) of what `sheets` reads that can change while the screen is
-     /// open, besides through `press`, `slide` and `wheel_step` (the shell builds again after
-     /// those): the rows are built again only when it changes, or the search, the page, the size or
-     /// the language does.
-@@ -1593,8 +1641,10 @@
+@@ -1593,8 +1593,10 @@
      fn pressable_at(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32)) -> bool;
      /// Starling: whether a finger at `at` is on a slider's row: it takes the slider only when it
      /// moves clearly sideways, and scrolls the list otherwise (touch.rs, `prefer_slider`).
@@ -11756,7 +11396,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
      fn discard_draw(&mut self);
      fn draw_background(
          &mut self,
-@@ -1756,8 +1806,13 @@
+@@ -1756,8 +1758,13 @@
  pub(crate) struct Shell<S: Screen> {
      pub(crate) screen: S,
      scroll: ui::Scroll,
@@ -11770,7 +11410,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
      /// The focus came from this screen's keys, so it shows. A click only leaves it for the next
      /// key to go on from: a controller presses with a click and moves its own focus, which would
      /// leave this one lit on the row it pressed.
-@@ -1807,8 +1862,10 @@
+@@ -1807,8 +1814,10 @@
          Self {
              screen: S::default(),
              scroll: ui::Scroll::default(),
@@ -11781,7 +11421,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
              keyed: false,
              can_change_value: false,
              search,
-@@ -1870,8 +1927,11 @@
+@@ -1870,8 +1879,11 @@
          if let Some(page) = self.page
              && !view.pages.iter().any(|p| p.id == page)
          {
@@ -11793,7 +11433,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
          }
          view
      }
-@@ -1920,8 +1980,11 @@
+@@ -1920,8 +1932,11 @@
      /// Open at `page`, in the page list's view.
      pub(crate) fn show(&mut self, page: S::Page) {
          self.reveal_page = true;
@@ -11805,7 +11445,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
      }
      #[cfg(test)]
      pub(crate) fn focus_soon(&mut self, row: S::Row) {
-@@ -1947,8 +2010,11 @@
+@@ -1947,8 +1962,11 @@
          if let Some(from) = on.or(self.page) {
              self.path.push(from);
          }
@@ -11817,7 +11457,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
          self.search.set_value("");
          self.picked = None;
          self.focus = None;
-@@ -2269,8 +2335,11 @@
+@@ -2269,8 +2287,11 @@
      }
      /// Pick `page`: the plate shows it alone or, while searching, scrolls to its matches.
      fn pick(&mut self, page: S::Page, view: &View<S::Page, S::Row>) {
@@ -11829,7 +11469,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
          self.scroll.amount = 0.0;
          if self.query().is_empty() {
              return;
-@@ -2336,8 +2405,10 @@
+@@ -2336,8 +2357,10 @@
                      return Vec::new();
                  };
                  if !crate::widgets::is_programmatic_widget_press() {
@@ -11840,7 +11480,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
                  self.screen.slide(s, row.id, position);
                  self.did(&[DRAGGED]);
                  vec![DRAGGED]
-@@ -2550,8 +2621,12 @@
+@@ -2550,8 +2573,12 @@
      }
      /// A binding row's reset: the binding goes back to its default and, as the reset goes away
      /// with it, the focus to its row.
@@ -11853,7 +11493,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
          outputs.extend(self.screen.reset(s, row));
          self.did(&outputs);
          self.focus = Some(Target::Row(row));
-@@ -2609,9 +2684,9 @@
+@@ -2609,9 +2636,9 @@
              );
              return;
          }
@@ -11864,7 +11504,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
          let value = row
              .value_text()
              .map(|text| if waits { format!("> {text} <") } else { text });
-@@ -2633,9 +2708,16 @@
+@@ -2633,9 +2660,16 @@
                  Value::Switch(on) => Some(on),
                  _ => None,
              },
@@ -11882,17 +11522,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
              },
              live: row.live,
              hover,
-@@ -2739,8 +2821,9 @@
-             &cols,
-             &view.lines,
-             self.scroll.amount,
-             |page| name_of(page).unwrap_or_default(),
-+            |page, group| self.screen.group_style(page, group),
-             |batch, i, y| {
-                 let row = &view.rows[i];
-                 let [rx, ry, rw, rh] = cols.row(y);
-                 let hover = over_list && ui::hovered(cursor, rx, ry, rw, rh);
-@@ -2749,9 +2832,12 @@
+@@ -2749,9 +2783,12 @@
                  // A wait is what the strip says; then the pointer's row wins over the keyboard's.
                  if self.waits(row) {
                      waiting = Some(i);
@@ -11906,7 +11536,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
                  }
                  self.draw_row(batch, atlas, &cols, row, y, over_list.then_some(cursor));
              },
-@@ -2800,10 +2886,17 @@
+@@ -2800,10 +2837,17 @@
          })
      }
      fn slider_at(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32)) -> bool {
@@ -11926,7 +11556,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
      fn discard_draw(&mut self) {
          self.frame_draw = None;
      }
-@@ -3095,11 +3188,35 @@
+@@ -3095,11 +3139,35 @@
              self.scroll.drag(y, cols.top, cols.bottom, view.content);
              return (true, Vec::new());
          }
@@ -11965,7 +11595,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
          (false, Vec::new())
      }
      fn opened_focus(&self) -> Option<[f32; 4]> {
-@@ -3120,16 +3237,21 @@
+@@ -3120,16 +3188,21 @@
      }
      fn release_with_outcome(&mut self) -> (Option<Vec<Output>>, bool) {
          let scrolled = self.scroll.held();
@@ -11987,7 +11617,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
      }
      fn reveal(&mut self, s: &Settings, size: (f32, f32), [x, y, w, h]: [f32; 4]) -> Option<f32> {
          let view = self.view(s, size);
-@@ -3260,8 +3382,11 @@
+@@ -3260,8 +3333,11 @@
              self.can_change_value = false;
              // Back out of a page a link opened, then out of the screen.
              if let Some(from) = self.path.pop() {
@@ -11999,28 +11629,6 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
                  self.focus = None;
                  return Vec::new();
              }
-diff --git a/crates/sunrise-client-render/src/sunrise_ui.rs b/crates/sunrise-client-render/src/sunrise_ui.rs
---- a/crates/sunrise-client-render/src/sunrise_ui.rs
-+++ b/crates/sunrise-client-render/src/sunrise_ui.rs
-@@ -220,8 +220,18 @@
-             Tab::Graphics(graphics_ui::Page::Shaders) => shader_ui::NOTE_LINES,
-             _ => self.note_lines(),
-         }
-     }
-+    fn group_style(&self, page: Tab, group: &str) -> shell::GroupStyle {
-+        if page != Tab::Graphics(graphics_ui::Page::General) {
-+            return shell::GroupStyle::Plain;
-+        }
-+        match group {
-+            "Preset" => shell::GroupStyle::Featured,
-+            "" => shell::GroupStyle::Plain,
-+            _ => shell::GroupStyle::Card,
-+        }
-+    }
-     /// The rows read what the graphics screen's, the pack list's and the extras' read, and the
-     /// selected packs with options.
-     fn stamp(&self, s: &Settings) -> u64 {
-         let packs = self.selected_with_options(s);
 diff --git a/crates/sunrise-client-render/src/shader_ui.rs b/crates/sunrise-client-render/src/shader_ui.rs
 index f1267cd3..c9f8103b 100644
 --- a/crates/sunrise-client-render/src/shader_ui.rs
@@ -12137,95 +11745,12 @@ diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunri
 index 6fa4c016..7927010e 100644
 --- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
 +++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
-@@ -8,7 +8,7 @@
-   "%s settings": "%s settings",
-   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.",
-   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS cap (30 in menus or unfocused), half the workers: less power.",
--  "A Sunrise shader pack.": "A Sunrise shader pack.",
-+  "A Sunrise shader pack.": "A Volt shader pack.",
-   "Actions": "Actions",
-   "Advanced": "Advanced",
-   "Already set up for your display. Only calibrate if HDR looks wrong.": "Already set up for your display. Only calibrate if HDR looks wrong.",
-@@ -134,7 +134,7 @@
-   "Lifts shadows onto your display's darkest black. 0: true black, no lift.": "Lifts shadows onto your display's darkest black. 0: true black, no lift.",
-   "Light sources and the sun shine past white. Off: just as SDR.": "Light sources and the sun shine past white. Off: just as SDR.",
-   "Lighting and entities": "Lighting and entities",
--  "Sunrise Preset": "Sunrise Preset",
-+  "Sunrise Preset": "Volt Preset",
-   "Low cost": "Low cost",
-   "Lower it until the logo just disappears into the black.": "Lower it until the logo just disappears into the black.",
-   "Lowers the frame rate when minimised, or idle too.": "Lowers the frame rate when minimised, or idle too.",
-@@ -207,7 +207,7 @@
-   "Sets the options below together. Changing one makes it Custom.": "Sets the options below together. Changing one makes it Custom.",
-   "Sets the three below full screen, one test picture at a time.": "Sets the three below full screen, one test picture at a time.",
-   "Settings made by the pack's author: they change only this pack.": "Settings made by the pack's author: they change only this pack.",
--  "Shader packs, Sunrise's and shaders/ folder ones, and their options.": "Shader packs, Sunrise's and shaders/ folder ones, and their options.",
-+  "Shader packs, Sunrise's and shaders/ folder ones, and their options.": "Shader packs, Volt's and shaders/ folder ones, and their options.",
-   "Shaders": "Shaders",
-   "Shadow Cache": "Shadow Cache",
-   "Shares your world's tick among threads. Auto: only while that is faster.": "Shares your world's tick among threads. Auto: only while that is faster.",
-@@ -239,7 +239,7 @@
-   "The graphics device was lost: off until the next start.": "The graphics device was lost: off until the next start.",
-   "The shader pack lights the world itself.": "The shader pack lights the world itself.",
-   "The sky and weather, lighting, textures and the image.": "The sky and weather, lighting, textures and the image.",
--  "This feature is not yet available in Sunrise.": "This feature is not yet available in Sunrise.",
-+  "This feature is not yet available in Sunrise.": "This feature is not yet available in Volt.",
-   "Threads that generate, light and mesh chunks. Next start.": "Threads that generate, light and mesh chunks. Next start.",
-   "Translucent Batching": "Translucent Batching",
-   "Turn HDR on to use it.": "Turn HDR on to use it.",
-@@ -332,7 +332,7 @@
-   "sunrise.extras.pregen.tooltip": "Enables /pregen in your single-player and LAN worlds. With cheats enabled, use /pregen start to generate an area before exploring it. Does not enable the command on servers you join.",
-   "sunrise.extras.repro_keys": "Recording shortcuts",
-   "sunrise.extras.repro_keys.tooltip": "F3+R starts or stops a repro recording and F3+E writes its bundle. Off by default: a recording copies the world.",
--  "sunrise.key.category": "Sunrise",
-+  "sunrise.key.category": "Volt",
-   "sunrise.extras.shader_pack_key": "Shader pack key",
-   "sunrise.extras.shader_pack_key.tooltip": "Turns the picked shader pack off and on. Click, then press a key; Escape unbinds it. The pick is remembered across restarts.",
-   "sunrise.extras.ui_sound_reserve": "Keep channels for UI sounds",
-@@ -443,7 +443,7 @@
-   "sunrise.options.chat_delay": "Chat Delay",
-   "sunrise.options.renderDistance.memory": "At this distance chunk meshes can take up to about %s GB of memory, in RAM or graphics memory. For long views, set 32 to 48 and turn on LOD Distance: far terrain costs far less.",
-   "sunrise.options.search": "Search settings...",
--  "sunrise.options.unavailable": "This feature is not yet available in Sunrise.",
-+  "sunrise.options.unavailable": "This feature is not yet available in Volt.",
-   "sunrise.pack.options": "Pack Options",
-   "sunrise.pack.options.general": "General",
-   "sunrise.pack.options.impact": "Performance impact: %s",
-@@ -457,10 +457,10 @@
-   "sunrise.pack.optionsInfo": "Options of this pack",
-   "sunrise.pages.agent": "AI Agent",
-   "sunrise.pages.agent.tooltip": "Let your own AI agent play: sunrise-ctl and MCP clients on this computer.",
--  "sunrise.pages.extras": "Sunrise Extras",
-+  "sunrise.pages.extras": "Volt Extras",
-   "sunrise.pages.extras.tooltip": "Optional additions, all off by default: the game stays vanilla until you turn one on.",
-   "sunrise.pages.mods": "Mods",
--  "sunrise.pages.mods.tooltip": "Mods made for Sunrise, from the sunrise-mods folder. Each runs in a sandbox.",
-+  "sunrise.pages.mods.tooltip": "Mods made for Volt, from the sunrise-mods folder. Each runs in a sandbox.",
-   "sunrise.pages.music": "Music",
-   "sunrise.pages.music.boss": "Boss",
-   "sunrise.pages.music.creative": "Creative",
-@@ -478,11 +478,11 @@
-   "sunrise.pages.open.agent": "AI Agent...",
-   "sunrise.pages.open.graphics": "Graphics...",
-   "sunrise.pages.open.graphics_advanced": "Advanced Graphics...",
--  "sunrise.pages.open.sunrise_settings": "Sunrise Settings...",
-+  "sunrise.pages.open.sunrise_settings": "Volt Settings...",
-   "sunrise.pages.open.mods": "Mods...",
-   "sunrise.pages.open.music": "Music...",
--  "sunrise.pages.settings": "Sunrise Settings",
--  "sunrise.pages.settings.tooltip": "Sunrise's own settings: graphics, controllers, extras and mods.",
-+  "sunrise.pages.settings": "Volt Settings",
-+  "sunrise.pages.settings.tooltip": "Volt's own settings: graphics, controllers, extras and mods.",
-   "sunrise.pages.shader_options": "Shader Options",
-   "sunrise.perf.already_running": "the server is already running a profile",
-   "sunrise.perf.client_only": "Profiling the client only: %s",
-@@ -576,5 +576,7 @@
+@@ -576,5 +576,6 @@
    "sunrise.shaders.iris_compat.row": "%s (Iris compatibility)",
    "sunrise.shaders.iris_compat.runs": "It runs with Iris compatibility.",
    "sunrise.title.not_affiliated": "Not affiliated with Mojang or Microsoft",
 -  "sunrise.title.playing_offline": "Playing offline"
 +  "sunrise.title.playing_offline": "Playing offline",
-+  "Sunrise": "Volt",
 +  "Catalog": "Browse"
  }
 diff --git a/crates/sunrise-client/src/android.rs b/crates/sunrise-client/src/android.rs
@@ -21823,1272 +21348,3 @@ index 5c16816f..fe22fbac 100644
  }
  
  /// `{"projects": {"<id>": {"average", "count"}}}`, keeping only well-formed entries.
-
-diff --git a/crates/sunrise-client-gameplay/src/game/entities/armor_stands_client.rs b/crates/sunrise-client-gameplay/src/game/entities/armor_stands_client.rs
-index b4c774fc..b88f618e 100644
---- a/crates/sunrise-client-gameplay/src/game/entities/armor_stands_client.rs
-+++ b/crates/sunrise-client-gameplay/src/game/entities/armor_stands_client.rs
-@@ -271,2 +271,7 @@ impl ArmorStandAssets {
--
-+
-+fn tint_cosmetic_color(color: u32, tint: u32) -> u32 {
-+    let channel = |shift: u32| ((color >> shift & 255) * (tint >> shift & 255) / 255) << shift;
-+    color & 0xFF00_0000 | channel(0) | channel(8) | channel(16)
-+}
-+
- impl ClientGame<'_> {
-@@ -1188,3 +1193,20 @@ impl ClientGame<'_> {
-     ) -> Vec<WornLayer<'_>> {
--        self.stack_armor_layers(&self.common.armor, hidden_layers)
-+        let mut layers = self.stack_armor_layers(&self.common.armor, hidden_layers);
-+        let tint = if self.client.settings.cosmetics.enabled {
-+            use sunrise_client_render::cosmetics::CosmeticCategory as Category;
-+            match self.client.settings.cosmetics.selection(Category::ToolAndArmorLooks) {
-+                1 => Some(sunrise_client::mobs::render::abgr(0xD7FF9A)),
-+                2 => Some(sunrise_client::mobs::render::abgr(0xC7F4FF)),
-+                3 => Some(sunrise_client::mobs::render::abgr(0xFFE1C4)),
-+                _ => None,
-+            }
-+        } else {
-+            None
-+        };
-+        if let Some(tint) = tint {
-+            for layer in &mut layers {
-+                layer.2 = tint_cosmetic_color(layer.2, tint);
-+            }
-+        }
-+        layers
-     }
-diff --git a/crates/sunrise-client-gameplay/src/game/interface/perspective.rs b/crates/sunrise-client-gameplay/src/game/interface/perspective.rs
-index df156f48..8fe47d96 100644
---- a/crates/sunrise-client-gameplay/src/game/interface/perspective.rs
-+++ b/crates/sunrise-client-gameplay/src/game/interface/perspective.rs
-@@ -33,2 +33,109 @@ use sunrise_world::{
--
-+
-+fn player_cosmetic_quad(
-+    out: &mut Vec<sunrise_client_render::render_geometry::Vertex>,
-+    transform: glam::Mat4,
-+    points: [[f32; 3]; 4],
-+    uv: [f32; 4],
-+    color: u32,
-+    light: u32,
-+) {
-+    let texcoords = [[uv[0], uv[3]], [uv[2], uv[3]], [uv[2], uv[1]], [uv[0], uv[1]]];
-+    for (point, uv) in points.into_iter().zip(texcoords) {
-+        out.push(sunrise_client_render::render_geometry::Vertex {
-+            normal: [0; 4],
-+            pos: transform
-+                .transform_point3(glam::Vec3::from_array(point))
-+                .to_array(),
-+            uv,
-+            layer: 0,
-+            color,
-+            light,
-+            glint_uv: [0.0, 0.0],
-+        });
-+    }
-+}
-+
-+fn player_cosmetic_ring(
-+    out: &mut Vec<sunrise_client_render::render_geometry::Vertex>,
-+    transform: glam::Mat4,
-+    center: [f32; 3],
-+    inner: f32,
-+    outer: f32,
-+    segments: usize,
-+    rotation: f32,
-+    uv: [f32; 4],
-+    color: u32,
-+    light: u32,
-+) {
-+    let segments = segments.max(3);
-+    for i in 0..segments {
-+        let a = rotation + std::f32::consts::TAU * i as f32 / segments as f32;
-+        let b = rotation + std::f32::consts::TAU * (i + 1) as f32 / segments as f32;
-+        let point = |radius: f32, angle: f32| {
-+            [
-+                center[0] + radius * angle.cos(),
-+                center[1],
-+                center[2] + radius * angle.sin(),
-+            ]
-+        };
-+        player_cosmetic_quad(
-+            out,
-+            transform,
-+            [point(outer, a), point(outer, b), point(inner, b), point(inner, a)],
-+            uv,
-+            color,
-+            light,
-+        );
-+    }
-+}
-+
-+fn player_cosmetic_cube(
-+    out: &mut Vec<sunrise_client_render::render_geometry::Vertex>,
-+    transform: glam::Mat4,
-+    center: [f32; 3],
-+    half: [f32; 3],
-+    uv: [f32; 4],
-+    color: u32,
-+    light: u32,
-+) {
-+    let [x, y, z] = center;
-+    let [hx, hy, hz] = half;
-+    let (x0, x1, y0, y1, z0, z1) = (x - hx, x + hx, y - hy, y + hy, z - hz, z + hz);
-+    for face in [
-+        [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0]],
-+        [[x1, y0, z1], [x0, y0, z1], [x0, y1, z1], [x1, y1, z1]],
-+        [[x0, y0, z1], [x0, y0, z0], [x0, y1, z0], [x0, y1, z1]],
-+        [[x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0]],
-+        [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]],
-+        [[x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0]],
-+    ] {
-+        player_cosmetic_quad(out, transform, face, uv, color, light);
-+    }
-+}
-+
-+
-+fn player_cosmetic_tint(color: u32, tint: u32) -> u32 {
-+    let channel = |shift: u32| ((color >> shift & 255) * (tint >> shift & 255) / 255) << shift;
-+    color & 0xFF00_0000 | channel(0) | channel(8) | channel(16)
-+}
-+
-+fn player_tool_tint(selection: u8) -> Option<u32> {
-+    let rgb = match selection {
-+        1 => 0xD7FF9A,
-+        2 => 0xC7F4FF,
-+        3 => 0xFFE1C4,
-+        _ => return None,
-+    };
-+    Some(sunrise_client::mobs::render::abgr(rgb))
-+}
-+
-+fn tint_player_vertices(
-+    vertices: &mut [sunrise_client_render::render_geometry::Vertex],
-+    tint: u32,
-+) {
-+    for vertex in vertices {
-+        vertex.color = player_cosmetic_tint(vertex.color, tint);
-+    }
-+}
-+
- /// `Entity.isInvisible` for the window's player: shared flag 5 as its server
-@@ -873,2 +980,413 @@ impl crate::game::ClientGame<'_> {
-     /// The player's model for the entity pass in third person.
-+    /// Render the local-only accents selected in Volt Settings. Geometry follows the interpolated
-+    /// player transform in third person and in the inventory preview.
-+    fn player_cosmetics_geometry(
-+        &self,
-+        m: &Mob,
-+        camera: glam::DVec3,
-+        alpha: f32,
-+        light: u32,
-+        out: &mut Vec<sunrise_client_render::render_geometry::Vertex>,
-+        preview: bool,
-+    ) {
-+        use sunrise_client_render::cosmetics::CosmeticCategory as Category;
-+        let cosmetics = &self.client.settings.cosmetics;
-+        if !cosmetics.enabled
-+            || self.own_invisible()
-+            || (!preview
-+                && cosmetics.hide_in_first_person
-+                && self.client.camera_type.is_first_person())
-+        {
-+            return;
-+        }
-+        let Some(white) = self.client.gui.atlas.sprites.get("sunrise/white").copied() else {
-+            return;
-+        };
-+        let uv = [white.u0, white.v0, white.u1, white.v1];
-+        let transform = sunrise_client::mobs::render::base_transform(m, alpha, camera);
-+        let palette = cosmetics.palette_rgb();
-+        let primary = sunrise_client::mobs::render::abgr(palette);
-+        let accent_rgb = match cosmetics.palette % 4 {
-+            0 => 0xD7FF9A,
-+            1 => 0xC7F4FF,
-+            2 => 0xE8D5FF,
-+            _ => 0xFFE1C4,
-+        };
-+        let accent = sunrise_client::mobs::render::abgr(accent_rgb);
-+        let phase = if cosmetics.animated && !cosmetics.reduced_effects {
-+            (m.age as f32 + alpha) * 0.08
-+        } else {
-+            0.0
-+        };
-+        let selection = |category| cosmetics.selection(category);
-+        let variant_color = |choice: u8| match choice {
-+            2 => accent,
-+            3 => sunrise_client::mobs::render::abgr(0xFFE1C4),
-+            _ => primary,
-+        };
-+
-+        // Wings: two light, tapered panels; the aurora variant adds a second feather facet.
-+        let wings = selection(Category::Wings);
-+        if wings > 0 {
-+            let flap = if cosmetics.animated && !cosmetics.reduced_effects {
-+                phase.sin() * 0.035
-+            } else {
-+                0.0
-+            };
-+            for side in [-1.0, 1.0] {
-+                let wing = [
-+                    [side * 0.07, 1.48, 0.13],
-+                    [side * 0.30, 1.57, 0.15],
-+                    [side * 0.52, 1.85 + flap, 0.19],
-+                    [side * 0.46, 1.18, 0.18],
-+                ];
-+                player_cosmetic_quad(out, transform, wing, uv, primary, light);
-+                if wings > 1 && !cosmetics.reduced_effects {
-+                    player_cosmetic_quad(
-+                        out,
-+                        transform,
-+                        [
-+                            [side * 0.28, 1.52, 0.14],
-+                            [side * 0.39, 1.59, 0.16],
-+                            [side * 0.49, 1.79 + flap, 0.19],
-+                            [side * 0.37, 1.28, 0.19],
-+                        ],
-+                        uv,
-+                        accent,
-+                        light,
-+                    );
-+                }
-+            }
-+        }
-+
-+        // Headwear: a segmented halo, a visor band, or a compact crown.
-+        match selection(Category::HeadwearAndFaceItems) {
-+            1 => player_cosmetic_ring(
-+                out,
-+                transform,
-+                [0.0, 1.96, 0.0],
-+                0.15,
-+                0.19,
-+                if cosmetics.reduced_effects { 6 } else { 12 },
-+                phase * 0.3,
-+                uv,
-+                accent,
-+                light,
-+            ),
-+            2 => {
-+                for z in [-0.14, 0.14] {
-+                    player_cosmetic_quad(
-+                        out,
-+                        transform,
-+                        [
-+                            [-0.18, 1.64, z],
-+                            [0.18, 1.64, z],
-+                            [0.18, 1.73, z],
-+                            [-0.18, 1.73, z],
-+                        ],
-+                        uv,
-+                        primary,
-+                        light,
-+                    );
-+                }
-+            }
-+            3 => {
-+                player_cosmetic_cube(
-+                    out,
-+                    transform,
-+                    [0.0, 1.79, 0.0],
-+                    [0.19, 0.055, 0.15],
-+                    uv,
-+                    primary,
-+                    light,
-+                );
-+                for x in [-0.12, 0.0, 0.12] {
-+                    player_cosmetic_cube(
-+                        out,
-+                        transform,
-+                        [x, 1.89, 0.0],
-+                        [0.035, 0.075, 0.035],
-+                        uv,
-+                        accent,
-+                        light,
-+                    );
-+                }
-+            }
-+            _ => {}
-+        }
-+
-+        // Back accessories are independent of vanilla capes and elytra.
-+        match selection(Category::BackAccessories) {
-+            1 => player_cosmetic_cube(
-+                out,
-+                transform,
-+                [0.0, 1.31, 0.18],
-+                [0.14, 0.16, 0.08],
-+                uv,
-+                primary,
-+                light,
-+            ),
-+            2 => player_cosmetic_ring(
-+                out,
-+                transform,
-+                [0.0, 1.29, 0.12],
-+                0.28,
-+                0.32,
-+                if cosmetics.reduced_effects { 6 } else { 12 },
-+                phase,
-+                uv,
-+                accent,
-+                light,
-+            ),
-+            3 => player_cosmetic_quad(
-+                out,
-+                transform,
-+                [
-+                    [-0.18, 1.55, 0.12],
-+                    [0.18, 1.55, 0.12],
-+                    [0.15, 0.93, 0.18],
-+                    [-0.15, 0.93, 0.18],
-+                ],
-+                uv,
-+                primary,
-+                light,
-+            ),
-+            _ => {}
-+        }
-+
-+        // Wrist wraps sit on both arms; the Arc Swing choice adds a restrained chest-level ring.
-+        let wraps = selection(Category::HandsAndSwingEffects);
-+        if wraps > 0 {
-+            let wrap_color = if wraps == 2 { accent } else { primary };
-+            for side in [-1.0, 1.0] {
-+                player_cosmetic_cube(
-+                    out,
-+                    transform,
-+                    [side * 0.31, 1.02, 0.0],
-+                    [0.075, 0.055, 0.075],
-+                    uv,
-+                    wrap_color,
-+                    light,
-+                );
-+            }
-+            if wraps > 2 {
-+                player_cosmetic_ring(
-+                    out,
-+                    transform,
-+                    [0.0, 1.13, 0.0],
-+                    0.27,
-+                    0.30,
-+                    if cosmetics.reduced_effects { 6 } else { 10 },
-+                    phase,
-+                    uv,
-+                    accent,
-+                    light,
-+                );
-+            }
-+        }
-+
-+        // A small follower stays beside the player and has no entity, hitbox or AI of its own.
-+        let pet = selection(Category::Pets);
-+        if pet > 0 {
-+            let pet_color = match selection(Category::PetCustomization) {
-+                1 => sunrise_client::mobs::render::abgr(0x63D6FF),
-+                2 => sunrise_client::mobs::render::abgr(0xC38AFF),
-+                3 => sunrise_client::mobs::render::abgr(0xFFAD5C),
-+                _ => primary,
-+            };
-+            let angle = if cosmetics.animated && !cosmetics.reduced_effects {
-+                phase
-+            } else {
-+                0.0
-+            };
-+            let center = if pet == 1 {
-+                [0.43 * angle.cos(), 1.18 + angle.sin() * 0.035, 0.16 + 0.10 * angle.sin()]
-+            } else {
-+                [0.40, 0.23, 0.08]
-+            };
-+            player_cosmetic_cube(
-+                out,
-+                transform,
-+                center,
-+                [0.07, 0.07, 0.07],
-+                uv,
-+                pet_color,
-+                light,
-+            );
-+        }
-+
-+        // Swing effects are tied to the local humanoid swing state, not a timer or server event.
-+        let interaction = selection(Category::BlockInteractionEffects);
-+        if interaction > 0 && m.is_swinging() {
-+            let hand_x = if m.main_arm_left() { -0.31 } else { 0.31 };
-+            player_cosmetic_ring(
-+                out,
-+                transform,
-+                [hand_x, 1.02, 0.12],
-+                0.055,
-+                0.105,
-+                if cosmetics.reduced_effects { 6 } else { 10 },
-+                phase,
-+                uv,
-+                variant_color(interaction),
-+                light,
-+            );
-+        }
-+
-+        // Arrival flair is a small, persistent local gate around the avatar, not a network event.
-+        let arrival = selection(Category::JoinRespawnTeleportEffects);
-+        if arrival > 0 {
-+            let gate_color = variant_color(arrival);
-+            let half_width = 0.45
-+                + if cosmetics.animated && !cosmetics.reduced_effects {
-+                    phase.sin() * 0.015
-+                } else {
-+                    0.0
-+                };
-+            for side in [-1.0, 1.0] {
-+                player_cosmetic_cube(
-+                    out,
-+                    transform,
-+                    [side * half_width, 0.98, 0.24],
-+                    [0.035, 0.90, 0.035],
-+                    uv,
-+                    gate_color,
-+                    light,
-+                );
-+            }
-+            if !cosmetics.reduced_effects {
-+                player_cosmetic_cube(
-+                    out,
-+                    transform,
-+                    [0.0, 1.88, 0.24],
-+                    [half_width, 0.035, 0.035],
-+                    uv,
-+                    gate_color,
-+                    light,
-+                );
-+            }
-+        }
-+
-+        // A short ribbon, underfoot accents, and an aura are simple quads rather than particle
-+        // systems, keeping the local feature inexpensive on mobile devices.
-+        let trail = selection(Category::Trails);
-+        if trail > 0 {
-+            let sway = if cosmetics.animated && !cosmetics.reduced_effects {
-+                phase.sin() * 0.035
-+            } else {
-+                0.0
-+            };
-+            player_cosmetic_quad(
-+                out,
-+                transform,
-+                [
-+                    [-0.10, 0.92, 0.17],
-+                    [0.10, 0.92, 0.17],
-+                    [0.08 + sway, 0.25, 0.48],
-+                    [-0.08 + sway, 0.25, 0.48],
-+                ],
-+                uv,
-+                variant_color(trail),
-+                light,
-+            );
-+        }
-+        let footstep = selection(Category::FootstepsJumpLanding);
-+        if footstep > 0 {
-+            player_cosmetic_ring(
-+                out,
-+                transform,
-+                [0.0, 0.035, 0.0],
-+                0.21,
-+                0.28,
-+                if cosmetics.reduced_effects { 6 } else { 10 },
-+                0.0,
-+                uv,
-+                variant_color(footstep),
-+                light,
-+            );
-+        }
-+        let aura = selection(Category::Auras);
-+        if aura > 0 {
-+            let pulse = if cosmetics.animated && !cosmetics.reduced_effects {
-+                phase.sin() * 0.025
-+            } else {
-+                0.0
-+            };
-+            player_cosmetic_ring(
-+                out,
-+                transform,
-+                [0.0, 0.19, 0.0],
-+                0.34,
-+                0.40 + pulse,
-+                if cosmetics.reduced_effects { 6 } else { 14 },
-+                phase * 0.2,
-+                uv,
-+                variant_color(aura),
-+                light,
-+            );
-+        }
-+        if selection(Category::EmoteProps) > 0 {
-+            let center = if selection(Category::EmoteProps) == 1 {
-+                [-0.27, 1.72, 0.02]
-+            } else {
-+                [0.26, 1.52, 0.04]
-+            };
-+            player_cosmetic_cube(
-+                out,
-+                transform,
-+                center,
-+                [0.055, 0.055, 0.055],
-+                uv,
-+                accent,
-+                light,
-+            );
-+        }
-+        // Emotes are local flair markers over the avatar, not synchronized player animations.
-+        let emote = selection(Category::Emotes);
-+        if emote > 0 {
-+            let emote_center = match emote {
-+                1 => [0.0, 2.08, -0.02],
-+                2 => [-0.09, 2.08, -0.02],
-+                _ => [0.11, 1.92, -0.02],
-+            };
-+            player_cosmetic_cube(
-+                out,
-+                transform,
-+                emote_center,
-+                [0.045, 0.045, 0.045],
-+                uv,
-+                variant_color(emote),
-+                light,
-+            );
-+            if emote == 2 && !cosmetics.reduced_effects {
-+                for side in [-1.0, 1.0] {
-+                    player_cosmetic_cube(
-+                        out,
-+                        transform,
-+                        [side * 0.16, 2.02, -0.02],
-+                        [0.025, 0.025, 0.025],
-+                        uv,
-+                        accent,
-+                        light,
-+                    );
-+                }
-+            }
-+        }
-+        let pose_flair = selection(Category::PosesAndProfileFlair);
-+        if pose_flair > 0 {
-+            player_cosmetic_ring(
-+                out,
-+                transform,
-+                [0.0, 2.02, 0.0],
-+                0.055,
-+                0.075,
-+                if cosmetics.reduced_effects { 6 } else { 8 },
-+                phase,
-+                uv,
-+                variant_color(pose_flair),
-+                light,
-+            );
-+        }
-+    }
-+
-     pub fn player_model_geometry(
-@@ -998,3 +1516,15 @@ impl crate::game::ClientGame<'_> {
-             self.stuck_in_body_geometry(m, self.own_entity_id(), view, hidden, out);
-+            let item_start = out.len();
-             self.held_item_geometry(m, view, true, hidden, None, out);
-+            let tool_tint = player_tool_tint(
-+                self.client
-+                    .settings
-+                    .cosmetics
-+                    .selection(sunrise_client_render::cosmetics::CosmeticCategory::ToolAndArmorLooks),
-+            );
-+            if self.client.settings.cosmetics.enabled
-+                && let Some(tint) = tool_tint
-+            {
-+                tint_player_vertices(&mut out[item_start..], tint);
-+            }
-             // CustomHeadLayer: a pumpkin, skull or other head item.
-@@ -1058,2 +1588,3 @@ impl crate::game::ClientGame<'_> {
-         }
-+        self.player_cosmetics_geometry(m, camera, alpha as f32, packed, out, false);
-     }
-@@ -1202,3 +1733,15 @@ impl crate::game::ClientGame<'_> {
-         if in_world {
-+            let item_start = verts.len();
-             self.held_item_geometry(&m, view, false, hidden, None, &mut verts);
-+            let tool_tint = player_tool_tint(
-+                self.client
-+                    .settings
-+                    .cosmetics
-+                    .selection(sunrise_client_render::cosmetics::CosmeticCategory::ToolAndArmorLooks),
-+            );
-+            if self.client.settings.cosmetics.enabled
-+                && let Some(tint) = tool_tint
-+            {
-+                tint_player_vertices(&mut verts[item_start..], tint);
-+            }
-         }
-@@ -1207,2 +1750,5 @@ impl crate::game::ClientGame<'_> {
-         }
-+        if in_world {
-+            self.player_cosmetics_geometry(&m, camera, 1.0, light, &mut verts, true);
-+        }
-         let who = PlayerRender {
-diff --git a/crates/sunrise-client-render/src/cosmetics.rs b/crates/sunrise-client-render/src/cosmetics.rs
-new file mode 100644
-index 00000000..9e56bddb
---- /dev/null
-+++ b/crates/sunrise-client-render/src/cosmetics.rs
-@@ -0,0 +1,349 @@
-+//! Local, visual-only player cosmetics. Selections are kept in `volt-cosmetics.json`; they are
-+//! deliberately not part of packets, player metadata, or the server-facing options file.
-+use serde::{Deserialize, Serialize};
-+use std::{fs, path::Path};
-+
-+/// The selectable areas in the Cosmetics page. The order is also the on-screen navigation order
-+/// and the stable index used in the local settings file.
-+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-+#[repr(u8)]
-+pub enum CosmeticCategory {
-+    Wings,
-+    Pets,
-+    Emotes,
-+    HandsAndSwingEffects,
-+    Trails,
-+    HeadwearAndFaceItems,
-+    Auras,
-+    FootstepsJumpLanding,
-+    BackAccessories,
-+    PosesAndProfileFlair,
-+    ToolAndArmorLooks,
-+    BlockInteractionEffects,
-+    JoinRespawnTeleportEffects,
-+    PetCustomization,
-+    EmoteProps,
-+    CosmeticSounds,
-+    Collections,
-+    LoadoutPresets,
-+}
-+
-+impl CosmeticCategory {
-+    pub const ALL: [Self; 18] = [
-+        Self::Wings,
-+        Self::Pets,
-+        Self::Emotes,
-+        Self::HandsAndSwingEffects,
-+        Self::Trails,
-+        Self::HeadwearAndFaceItems,
-+        Self::Auras,
-+        Self::FootstepsJumpLanding,
-+        Self::BackAccessories,
-+        Self::PosesAndProfileFlair,
-+        Self::ToolAndArmorLooks,
-+        Self::BlockInteractionEffects,
-+        Self::JoinRespawnTeleportEffects,
-+        Self::PetCustomization,
-+        Self::EmoteProps,
-+        Self::CosmeticSounds,
-+        Self::Collections,
-+        Self::LoadoutPresets,
-+    ];
-+
-+    pub const fn index(self) -> usize {
-+        self as usize
-+    }
-+
-+    pub const fn label(self) -> &'static str {
-+        match self {
-+            Self::Wings => "Wings",
-+            Self::Pets => "Pets",
-+            Self::Emotes => "Emotes",
-+            Self::HandsAndSwingEffects => "Hands & Swing Effects",
-+            Self::Trails => "Trails",
-+            Self::HeadwearAndFaceItems => "Headwear & Face",
-+            Self::Auras => "Auras",
-+            Self::FootstepsJumpLanding => "Footsteps, Jump & Landing",
-+            Self::BackAccessories => "Back Accessories",
-+            Self::PosesAndProfileFlair => "Poses & Profile Flair",
-+            Self::ToolAndArmorLooks => "Tool & Armor Looks",
-+            Self::BlockInteractionEffects => "Block Interaction Effects",
-+            Self::JoinRespawnTeleportEffects => "Join, Respawn & Teleport",
-+            Self::PetCustomization => "Pet Customization",
-+            Self::EmoteProps => "Emote Props",
-+            Self::CosmeticSounds => "Cosmetic Sounds",
-+            Self::Collections => "Collections",
-+            Self::LoadoutPresets => "Loadout Presets",
-+        }
-+    }
-+
-+    pub const fn description(self) -> &'static str {
-+        match self {
-+            Self::Wings => "Animated local wings can be worn alongside your cape.",
-+            Self::Pets => "A small local companion follows your player; it has no hitbox or gameplay effect.",
-+            Self::Emotes => "Add a small local emote marker above your avatar; no network emote is sent.",
-+            Self::HandsAndSwingEffects => "Add wrist accents and a short visual flourish to swings.",
-+            Self::Trails => "A restrained ribbon sits behind your player and can be reduced for clarity.",
-+            Self::HeadwearAndFaceItems => "Select a lightweight halo, visor, or crown-style accent.",
-+            Self::Auras => "Animated, local-only rings around your player.",
-+            Self::FootstepsJumpLanding => "Add a local accent ring under your avatar; movement is unchanged.",
-+            Self::BackAccessories => "A compact visual accessory on the back, independent of a cape.",
-+            Self::PosesAndProfileFlair => "Add a local avatar flair ring; pose and profile data are unchanged.",
-+            Self::ToolAndArmorLooks => "Tint local armor and held items without changing their stats.",
-+            Self::BlockInteractionEffects => "Show a small accent when your local avatar swings or mines.",
-+            Self::JoinRespawnTeleportEffects => "Add a local arrival-gate accent around your avatar; no gameplay effect.",
-+            Self::PetCustomization => "Choose the local companion's accent colour.",
-+            Self::EmoteProps => "Optional small props for your local avatar, visible in world and preview.",
-+            Self::CosmeticSounds => "Sound cues are kept off in this visual-only local cosmetics phase.",
-+            Self::Collections => "Apply one of the built-in local collections, then change any item freely.",
-+            Self::LoadoutPresets => "Save or restore three local cosmetic loadouts at any time.",
-+        }
-+    }
-+
-+    pub const fn choices(self) -> &'static [&'static str] {
-+        match self {
-+            Self::Wings => &["None", "Volt Glider", "Aurora Wings"],
-+            Self::Pets => &["None", "Orbit Wisp", "Volt Cube"],
-+            Self::Emotes => &["None", "Wave", "Cheer", "Salute"],
-+            Self::HandsAndSwingEffects => &["None", "Volt Wraps", "Prism Wraps", "Arc Swing"],
-+            Self::Trails => &["None", "Volt Spark", "Prism Ribbon"],
-+            Self::HeadwearAndFaceItems => &["None", "Halo", "Visor", "Crown"],
-+            Self::Auras => &["None", "Volt Pulse", "Aurora", "Ember"],
-+            Self::FootstepsJumpLanding => &["None", "Pulse Step", "Leaf Step", "Frost Step"],
-+            Self::BackAccessories => &["None", "Signal Pack", "Orbit Ring", "Mini Cape"],
-+            Self::PosesAndProfileFlair => &["None", "Wave Flair", "Hero Flair", "Relaxed Flair"],
-+            Self::ToolAndArmorLooks => &["Default", "Volt", "Aurora", "Ember"],
-+            Self::BlockInteractionEffects => &["None", "Volt Shatter", "Pulse", "Bloom"],
-+            Self::JoinRespawnTeleportEffects => &["None", "Volt Gate", "Aurora Gate", "Pulse Ring"],
-+            Self::PetCustomization => &["Default", "Volt", "Aurora", "Ember"],
-+            Self::EmoteProps => &["None", "Star Orb", "Volt Baton"],
-+            Self::CosmeticSounds => &["Off"],
-+            Self::Collections => &["Volt Starter", "Aurora Journey", "Ember Festival"],
-+            Self::LoadoutPresets => &["Loadout 1", "Loadout 2", "Loadout 3"],
-+        }
-+    }
-+
-+    pub fn from_index(index: usize) -> Self {
-+        Self::ALL[index.min(Self::ALL.len() - 1)]
-+    }
-+}
-+
-+/// Clarity/performance switches; all are presentation-only.
-+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-+pub enum CosmeticToggle {
-+    Enabled,
-+    ReducedEffects,
-+    Animated,
-+    HideInFirstPerson,
-+}
-+
-+/// One named local preset. It contains only appearance choices and a palette index.
-+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-+#[serde(default)]
-+pub struct CosmeticLoadout {
-+    pub name: String,
-+    pub selections: [u8; 18],
-+    pub palette: u8,
-+}
-+
-+impl Default for CosmeticLoadout {
-+    fn default() -> Self {
-+        Self {
-+            name: "Loadout".to_owned(),
-+            selections: [0; 18],
-+            palette: 0,
-+        }
-+    }
-+}
-+
-+/// Locally saved visual choices. `enabled` and `reduced_effects` can be changed at any time; no
-+/// cosmetic changes movement, collision, item behaviour, hitboxes, or network state.
-+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-+#[serde(default)]
-+pub struct CosmeticsSettings {
-+    pub enabled: bool,
-+    pub reduced_effects: bool,
-+    pub animated: bool,
-+    pub hide_in_first_person: bool,
-+    pub palette: u8,
-+    pub selections: [u8; 18],
-+    pub active_loadout: u8,
-+    pub loadouts: [CosmeticLoadout; 3],
-+}
-+
-+impl Default for CosmeticsSettings {
-+    fn default() -> Self {
-+        Self {
-+            enabled: true,
-+            reduced_effects: false,
-+            animated: true,
-+            hide_in_first_person: false,
-+            palette: 0,
-+            selections: [0; 18],
-+            active_loadout: 0,
-+            loadouts: std::array::from_fn(|i| CosmeticLoadout {
-+                name: format!("Loadout {}", i + 1),
-+                ..CosmeticLoadout::default()
-+            }),
-+        }
-+    }
-+}
-+
-+impl CosmeticsSettings {
-+    /// Read the per-install local cosmetics file. Invalid or older data falls back safely to the
-+    /// default look, without affecting `options.txt` or any server profile.
-+    pub fn load(path: &Path) -> Self {
-+        let mut settings = fs::read(path)
-+            .ok()
-+            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
-+            .unwrap_or_default();
-+        settings.sanitize();
-+        settings
-+    }
-+
-+    /// Persist atomically so an interrupted save cannot leave a partial cosmetics profile.
-+    pub fn save(&self, path: &Path) {
-+        let Ok(bytes) = serde_json::to_vec_pretty(self) else {
-+            return;
-+        };
-+        let partial = path.with_extension("json.partial");
-+        if fs::write(&partial, bytes).is_ok() {
-+            let _ = fs::rename(partial, path);
-+        }
-+    }
-+
-+    pub fn sanitize(&mut self) {
-+        self.palette %= 4;
-+        self.active_loadout %= self.loadouts.len() as u8;
-+        for category in CosmeticCategory::ALL {
-+            let count = category.choices().len().max(1) as u8;
-+            self.selections[category.index()] %= count;
-+        }
-+        for loadout in &mut self.loadouts {
-+            loadout.palette %= 4;
-+            for category in CosmeticCategory::ALL {
-+                let count = category.choices().len().max(1) as u8;
-+                loadout.selections[category.index()] %= count;
-+            }
-+        }
-+    }
-+
-+    pub fn selection(&self, category: CosmeticCategory) -> u8 {
-+        self.selections[category.index()]
-+    }
-+
-+    pub fn set_selection(&mut self, category: CosmeticCategory, value: u8) {
-+        let count = category.choices().len().max(1) as u8;
-+        self.selections[category.index()] = value % count;
-+    }
-+
-+    pub fn cycle_selection(&mut self, category: CosmeticCategory, direction: i8) {
-+        let count = category.choices().len().max(1) as i16;
-+        let current = i16::from(self.selection(category));
-+        let next = (current + i16::from(direction)).rem_euclid(count) as u8;
-+        self.set_selection(category, next);
-+    }
-+
-+    pub fn active_loadout(&self) -> usize {
-+        usize::from(self.active_loadout.min(2))
-+    }
-+
-+    pub fn select_loadout(&mut self, slot: usize) {
-+        self.active_loadout = slot.min(2) as u8;
-+    }
-+
-+    pub fn save_loadout(&mut self, slot: usize) {
-+        let slot = slot.min(2);
-+        self.loadouts[slot].selections = self.selections;
-+        self.loadouts[slot].palette = self.palette;
-+        self.active_loadout = slot as u8;
-+    }
-+
-+    pub fn apply_loadout(&mut self, slot: usize) {
-+        let slot = slot.min(2);
-+        self.selections = self.loadouts[slot].selections;
-+        self.palette = self.loadouts[slot].palette;
-+        self.active_loadout = slot as u8;
-+        self.sanitize();
-+    }
-+
-+    /// Apply one built-in collection as a starting point. All individual choices stay editable.
-+    pub fn apply_collection(&mut self, collection: usize) {
-+        self.selections = match collection.min(2) {
-+            0 => [
-+                1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0,
-+            ],
-+            1 => [
-+                2, 1, 2, 2, 2, 1, 2, 3, 2, 2, 2, 3, 2, 2, 1, 0, 1, 0,
-+            ],
-+            _ => [
-+                1, 2, 3, 3, 1, 3, 3, 2, 1, 1, 3, 2, 3, 3, 2, 0, 2, 0,
-+            ],
-+        };
-+        self.palette = [0, 1, 3][collection.min(2)];
-+        self.sanitize();
-+    }
-+
-+    /// A clear palette for geometry rendered with the built-in white atlas texel.
-+    pub const fn palette_rgb(&self) -> u32 {
-+        match self.palette % 4 {
-+            0 => 0x98E83E,
-+            1 => 0x63D6FF,
-+            2 => 0xC38AFF,
-+            _ => 0xFFAD5C,
-+        }
-+    }
-+}
-+
-+#[cfg(test)]
-+mod tests {
-+    use super::*;
-+
-+    #[test]
-+    fn every_agreed_cosmetic_area_has_a_choice_and_description() {
-+        assert_eq!(CosmeticCategory::ALL.len(), 18);
-+        for category in CosmeticCategory::ALL {
-+            assert!(!category.label().is_empty());
-+            assert!(!category.description().is_empty());
-+            assert!(!category.choices().is_empty());
-+        }
-+    }
-+
-+    #[test]
-+    fn choices_and_loadouts_remain_local_and_round_trip() {
-+        let mut settings = CosmeticsSettings::default();
-+        settings.set_selection(CosmeticCategory::Wings, 1);
-+        settings.set_selection(CosmeticCategory::Auras, 2);
-+        settings.palette = 1;
-+        settings.save_loadout(2);
-+        settings.set_selection(CosmeticCategory::Wings, 0);
-+        settings.apply_loadout(2);
-+        assert_eq!(settings.selection(CosmeticCategory::Wings), 1);
-+        assert_eq!(settings.selection(CosmeticCategory::Auras), 2);
-+        assert_eq!(settings.palette_rgb(), 0x63D6FF);
-+    }
-+
-+    #[test]
-+    fn settings_file_round_trips_local_choices_and_loadouts() {
-+        let dir = tempfile::tempdir().unwrap();
-+        let path = dir.path().join("volt-cosmetics.json");
-+        let mut settings = CosmeticsSettings::default();
-+        settings.set_selection(CosmeticCategory::Wings, 2);
-+        settings.palette = 1;
-+        settings.save_loadout(1);
-+        settings.save(&path);
-+        assert_eq!(CosmeticsSettings::load(&path), settings);
-+    }
-+
-+    #[test]
-+    fn invalid_indices_are_sanitized_without_restricting_custom_choices() {
-+        let mut settings = CosmeticsSettings::default();
-+        settings.selections[CosmeticCategory::Wings.index()] = u8::MAX;
-+        settings.palette = u8::MAX;
-+        settings.sanitize();
-+        assert_eq!(settings.selection(CosmeticCategory::Wings), 1);
-+        assert_eq!(settings.palette, 3);
-+        settings.set_selection(CosmeticCategory::Wings, 2);
-+        assert_eq!(settings.selection(CosmeticCategory::Wings), 2);
-+    }
-+}
-diff --git a/crates/sunrise-client-render/src/lib.rs b/crates/sunrise-client-render/src/lib.rs
-index 113f58eb..b0ceb6bf 100644
---- a/crates/sunrise-client-render/src/lib.rs
-+++ b/crates/sunrise-client-render/src/lib.rs
-@@ -44,2 +44,3 @@ pub use sunrise_level::command_block;
- pub mod connected;
-+pub mod cosmetics;
- pub use sunrise_level::containers;
-diff --git a/crates/sunrise-client-render/src/settings.rs b/crates/sunrise-client-render/src/settings.rs
-index 0821eed7..038cceed 100644
---- a/crates/sunrise-client-render/src/settings.rs
-+++ b/crates/sunrise-client-render/src/settings.rs
-@@ -151,2 +151,4 @@ pub struct Settings {
-     pub controller: crate::gamepad::PadSettings,
-+    /// Local-only appearance choices, saved separately from server-facing settings.
-+    pub cosmetics: crate::cosmetics::CosmeticsSettings,
- }
-@@ -238,2 +240,3 @@ impl Default for Settings {
-             controller: Default::default(),
-+            cosmetics: Default::default(),
-         }
-@@ -339,3 +342,3 @@ impl Settings {
-         let keypad = crate::keypad::Settings::load(&keypad_path);
--        let settings = match fs::read(path) {
-+        let mut settings = match fs::read(path) {
-             Ok(bytes) => {
-@@ -360,2 +363,6 @@ impl Settings {
-         };
-+        settings.cosmetics = path
-+            .parent()
-+            .map(|dir| crate::cosmetics::CosmeticsSettings::load(&dir.join("volt-cosmetics.json")))
-+            .unwrap_or_default();
-         // The loaded set is the active one: `keybind` text components show its keys.
-@@ -480,2 +487,3 @@ impl Settings {
-             controller: Default::default(),
-+            cosmetics: Default::default(),
-             auto_jump: f.bool("autoJump"),
-@@ -648,2 +656,3 @@ impl Settings {
-             controller: self.controller.clone(),
-+            cosmetics: self.cosmetics.clone(),
-             keypad: self.keypad.clone(),
-@@ -684,2 +693,3 @@ impl Settings {
-             self.extras.save(dir);
-+            self.cosmetics.save(&dir.join("volt-cosmetics.json"));
-             for (file, e) in sunrise_hooks::settings::engine::save_own(
-diff --git a/crates/sunrise-client-render/src/sunrise_ui.rs b/crates/sunrise-client-render/src/sunrise_ui.rs
-index 290b6a36..4b6c84e1 100644
---- a/crates/sunrise-client-render/src/sunrise_ui.rs
-+++ b/crates/sunrise-client-render/src/sunrise_ui.rs
-@@ -1,5 +1,5 @@
- //! Sunrise Settings: one screen on the settings shell (`settings_shell`) for everything Sunrise
--//! adds to the options. Its pages are the graphics screen's (`graphics_ui`), with the shader packs
--//! listed on Shaders (`shader_ui`), then the selected resource packs' options, then Gameplay (the
--//! extras, `extras_ui`), Tools and Extras. Each page's rows, values and what pressing them does
-+//! adds to the options. Its pages are the graphics screen's (`graphics_ui`), a local Cosmetics
-+//! sheet, the shader packs listed on Shaders (`shader_ui`), the selected resource packs' options,
-+//! Gameplay (the extras, `extras_ui`), Tools and Extras. Each page's rows, values and what pressing them does
- //! stay in the screen they come from: this one hosts them, adds the rows that open other pages,
-@@ -7,2 +7,3 @@
- use crate::{
-+    cosmetics::{CosmeticCategory, CosmeticToggle},
-     extras::Item as ExtraItem,
-@@ -11,3 +12,3 @@ use crate::{
-     lang,
--    options_ui::Page,
-+    options_ui::{Event, Page},
-     settings::Settings,
-@@ -37,2 +38,4 @@ pub enum Tab {
-     Graphics(graphics_ui::Page),
-+    /// Local-only appearance accents for the player model.
-+    Cosmetics,
-     /// The selected resource packs' Polytone options (`pack_options_ui`), a pack a row.
-@@ -47,5 +50,5 @@ pub enum Tab {
--
-+
--/// The pages, in order. Starling: a phone's Display page (orientation, aspect ratio, the camera
--/// cutout and safe zones) after General, as the graphics screen lists it (`Page::ALL`).
--pub const TABS: [Tab; 10 + cfg!(target_os = "android") as usize] = {
-+/// The graphics pages keep Starling's order, including its Android Display page after General;
-+/// the local Cosmetics sheet follows General before the remaining pages.
-+pub const TABS: [Tab; 11 + cfg!(target_os = "android") as usize] = {
-     use graphics_ui::Page as G;
-@@ -53,2 +56,3 @@ pub const TABS: [Tab; 10 + cfg!(target_os = "android") as usize] = {
-         Tab::Graphics(G::General),
-+        Tab::Cosmetics,
-         #[cfg(target_os = "android")]
-@@ -83,2 +87,8 @@ pub(crate) enum SunriseRow {
-     Open(Page),
-+    CosmeticToggle(CosmeticToggle),
-+    CosmeticCycle(CosmeticCategory),
-+    CosmeticPalette,
-+    CosmeticApplyCollection,
-+    CosmeticApplyLoadout,
-+    CosmeticSaveLoadout,
- }
-@@ -241,2 +251,3 @@ impl Screen for SunriseScreen {
-             self.extras.stamp(s),
-+            &s.cosmetics,
-             packs,
-@@ -265,2 +276,3 @@ impl Screen for SunriseScreen {
-                 }
-+                Tab::Cosmetics => cosmetics_sheet(s),
-                 Tab::PackOptions => {
-@@ -321,2 +333,42 @@ impl Screen for SunriseScreen {
-             }
-+            SunriseRow::CosmeticToggle(kind) => {
-+                match kind {
-+                    CosmeticToggle::Enabled => s.cosmetics.enabled = !s.cosmetics.enabled,
-+                    CosmeticToggle::ReducedEffects => {
-+                        s.cosmetics.reduced_effects = !s.cosmetics.reduced_effects
-+                    }
-+                    CosmeticToggle::Animated => s.cosmetics.animated = !s.cosmetics.animated,
-+                    CosmeticToggle::HideInFirstPerson => {
-+                        s.cosmetics.hide_in_first_person = !s.cosmetics.hide_in_first_person
-+                    }
-+                }
-+                vec![Output::Event(Event::Changed)]
-+            }
-+            SunriseRow::CosmeticCycle(category) => {
-+                if category == CosmeticCategory::LoadoutPresets {
-+                    let slot = (s.cosmetics.active_loadout() + if back { 2 } else { 1 }) % 3;
-+                    s.cosmetics.select_loadout(slot);
-+                    s.cosmetics.set_selection(category, slot as u8);
-+                } else {
-+                    s.cosmetics.cycle_selection(category, if back { -1 } else { 1 });
-+                }
-+                vec![Output::Event(Event::Changed)]
-+            }
-+            SunriseRow::CosmeticPalette => {
-+                s.cosmetics.palette = (s.cosmetics.palette + if back { 3 } else { 1 }) % 4;
-+                vec![Output::Event(Event::Changed)]
-+            }
-+            SunriseRow::CosmeticApplyCollection => {
-+                let collection = usize::from(s.cosmetics.selection(CosmeticCategory::Collections));
-+                s.cosmetics.apply_collection(collection);
-+                vec![Output::Event(Event::Changed)]
-+            }
-+            SunriseRow::CosmeticApplyLoadout => {
-+                s.cosmetics.apply_loadout(s.cosmetics.active_loadout());
-+                vec![Output::Event(Event::Changed)]
-+            }
-+            SunriseRow::CosmeticSaveLoadout => {
-+                s.cosmetics.save_loadout(s.cosmetics.active_loadout());
-+                vec![Output::Event(Event::Changed)]
-+            }
-             SunriseRow::Open(page) => vec![Output::Push(page)],
-@@ -377,2 +429,106 @@ impl Screen for SunriseScreen {
--
-+
-+/// The local-only cosmetics sheet and its current choices.
-+fn cosmetics_sheet(s: &Settings) -> Sheet<Tab, SunriseRow> {
-+    use CosmeticCategory as C;
-+    use CosmeticToggle as T;
-+    let cosmetics = &s.cosmetics;
-+    let toggles = vec![
-+        Row::new(
-+            SunriseRow::CosmeticToggle(T::Enabled),
-+            "Cosmetics".into(),
-+            Value::Switch(cosmetics.enabled),
-+        )
-+        .about("Show or hide your local cosmetic accessories.".into()),
-+        Row::new(
-+            SunriseRow::CosmeticToggle(T::ReducedEffects),
-+            "Reduced Effects".into(),
-+            Value::Switch(cosmetics.reduced_effects),
-+        )
-+        .about("Use fewer segments and remove secondary animated details.".into()),
-+        Row::new(
-+            SunriseRow::CosmeticToggle(T::Animated),
-+            "Animated Effects".into(),
-+            Value::Switch(cosmetics.animated),
-+        )
-+        .about("Animate wings, pets, ribbons and aura accents.".into()),
-+        Row::new(
-+            SunriseRow::CosmeticToggle(T::HideInFirstPerson),
-+            "Hide in First Person".into(),
-+            Value::Switch(cosmetics.hide_in_first_person),
-+        )
-+        .about("Keep local accessories out of first-person view.".into()),
-+    ];
-+    let palettes = ["Volt Green", "Aurora Blue", "Prism Violet", "Ember Orange"];
-+    let palette = Row::new(
-+        SunriseRow::CosmeticPalette,
-+        "Color Palette".into(),
-+        Value::Choice(palettes[usize::from(cosmetics.palette % 4)].into()),
-+    )
-+    .about("Choose the primary and highlight colors used by your accessories.".into());
-+    let categories = C::ALL
-+        .into_iter()
-+        .filter(|category| {
-+            !matches!(
-+                *category,
-+                C::Collections | C::LoadoutPresets | C::CosmeticSounds
-+            )
-+        })
-+        .map(|category| {
-+            let value = category.choices()[usize::from(cosmetics.selection(category))];
-+            Row::new(
-+                SunriseRow::CosmeticCycle(category),
-+                category.label().into(),
-+                Value::Choice(value.into()),
-+            )
-+            .about(category.description().into())
-+        })
-+        .collect();
-+    let collection = Row::new(
-+        SunriseRow::CosmeticCycle(C::Collections),
-+        "Collection".into(),
-+        Value::Choice(
-+            C::Collections.choices()[usize::from(cosmetics.selection(C::Collections))].into(),
-+        ),
-+    )
-+    .about("Choose a built-in look, then keep editing individual items.".into());
-+    let active = cosmetics.active_loadout();
-+    let loadout = Row::new(
-+        SunriseRow::CosmeticCycle(C::LoadoutPresets),
-+        "Active Loadout".into(),
-+        Value::Choice(cosmetics.loadouts[active].name.clone()),
-+    )
-+    .about("Choose a slot for Apply Active Loadout or Save Current Look.".into());
-+    let actions = vec![
-+        Row::new(
-+            SunriseRow::CosmeticApplyCollection,
-+            "Apply Selected Collection".into(),
-+            Value::Press,
-+        )
-+        .about("Use this built-in collection as a starting point.".into()),
-+        Row::new(
-+            SunriseRow::CosmeticApplyLoadout,
-+            "Apply Active Loadout".into(),
-+            Value::Press,
-+        )
-+        .about("Restore the active loadout's saved items and palette.".into()),
-+        Row::new(
-+            SunriseRow::CosmeticSaveLoadout,
-+            "Save Current Look".into(),
-+            Value::Press,
-+        )
-+        .about("Replace the active loadout with your current choices.".into()),
-+    ];
-+    Sheet::new(
-+        Tab::Cosmetics,
-+        "Cosmetics".into(),
-+        "Local-only visual choices. Nothing here changes gameplay or is sent to a server. Use third person or the inventory preview to see your look.".into(),
-+        vec![
-+            Group { name: "Clarity", rows: toggles },
-+            Group { name: "Color & Loadouts", rows: vec![palette, collection, loadout] },
-+            Group { name: "Apply & Save", rows: actions },
-+            Group { name: "Appearance", rows: categories },
-+        ],
-+    )
-+}
-+
- /// One group of rows, untitled.
-diff --git a/crates/sunrise-client-render/src/sunrise_ui_tests.rs b/crates/sunrise-client-render/src/sunrise_ui_tests.rs
-index 3c4b694e..f275f9b7 100644
---- a/crates/sunrise-client-render/src/sunrise_ui_tests.rs
-+++ b/crates/sunrise-client-render/src/sunrise_ui_tests.rs
-@@ -34,3 +34,4 @@ fn sheet_of(s: &Settings, tab: Tab) -> Sheet<Tab, SunriseRow> {
- /// Its pages, in order: the graphics screen's, Resource Pack Options after Shaders, then
--/// Gameplay and Tools. Extras exists only when a page is registered for it.
-+/// Cosmetics follows General; the remaining pages are graphics, Gameplay and Tools. Extras exists
-+/// only when a page is registered for it.
- #[test]
-@@ -45,2 +46,3 @@ fn the_pages_are_graphics_then_pack_options_gameplay_and_tools() {
-         Tab::Graphics(G::General),
-+        Tab::Cosmetics,
-         Tab::Graphics(G::Quality),
-@@ -57,2 +59,37 @@ fn the_pages_are_graphics_then_pack_options_gameplay_and_tools() {
--
-+
-+/// Cosmetics is a local-only settings page: its rows drive the appearance model and loadouts.
-+#[test]
-+fn cosmetics_rows_change_local_look_and_loadout() {
-+    use crate::cosmetics::{CosmeticCategory as C, CosmeticToggle as T};
-+
-+    let mut settings = Settings::default();
-+    let mut screen = SunriseScreen::default();
-+    let sheet = sheet_of(&settings, Tab::Cosmetics);
-+    let rows: Vec<SunriseRow> = sheet
-+        .groups
-+        .iter()
-+        .flat_map(|group| group.rows.iter().map(|row| row.id))
-+        .collect();
-+    assert!(rows.contains(&SunriseRow::CosmeticToggle(T::Enabled)));
-+    assert!(rows.contains(&SunriseRow::CosmeticCycle(C::Wings)));
-+    assert!(rows.contains(&SunriseRow::CosmeticApplyCollection));
-+    assert!(rows.contains(&SunriseRow::CosmeticApplyLoadout));
-+    assert!(!rows.contains(&SunriseRow::CosmeticCycle(C::CosmeticSounds)));
-+
-+    screen.press(&mut settings, SunriseRow::CosmeticCycle(C::Wings), false);
-+    assert_eq!(settings.cosmetics.selection(C::Wings), 1);
-+
-+    screen.press(&mut settings, SunriseRow::CosmeticCycle(C::Collections), false);
-+    screen.press(&mut settings, SunriseRow::CosmeticApplyCollection, false);
-+    assert_eq!(settings.cosmetics.selection(C::Wings), 2);
-+
-+    screen.press(&mut settings, SunriseRow::CosmeticSaveLoadout, false);
-+    settings.cosmetics.cycle_selection(C::Wings, 1);
-+    screen.press(&mut settings, SunriseRow::CosmeticApplyLoadout, false);
-+    assert_eq!(settings.cosmetics.selection(C::Wings), 2);
-+
-+    screen.press(&mut settings, SunriseRow::CosmeticToggle(T::Enabled), false);
-+    assert!(!settings.cosmetics.enabled);
-+}
-+
- /// General has Sunrise's preset first and no vanilla preset, and Brightness is under Display.

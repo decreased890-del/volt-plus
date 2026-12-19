@@ -32,7 +32,6 @@
   "horizon.pages.controller_binds": "Kontrolcü Tuş Atamaları",
   "horizon.pages.extras": "Horizon Ekstraları",
   "horizon.pages.settings": "Horizon Ayarları",
-  "horizon.pages.cosmetics": "Volt Kozmetikleri",
   "horizon.pages.agent": "Yapay Zekâ Asistanı",
   "horizon.pages.settings.tooltip": "Horizon'a özel ayarlar: grafikler, kontrolcüler, ekstralar ve modlar.",
   "horizon.pages.graphics.tooltip": "Grafik ayarları. Her ayarın performansa ne kadar yük bindirdiği belirtilir.",

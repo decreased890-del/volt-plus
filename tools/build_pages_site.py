@@ -161,7 +161,7 @@ def main() -> int:
         "version": "1.2.4",
         "name": "Volt Launcher Plus 1.2.4",
         "published_at": "",
-        "notes": "Official signed 1.2.4 APKs with local Volt Cosmetics, a redesigned Settings dashboard, and touch-ready Skin & Cape panels.",
+        "notes": "Official signed 1.2.4 APKs with touch-ready Skin & Cape panels.",
         "assets": {},
     }
 

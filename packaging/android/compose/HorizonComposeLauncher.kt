@@ -415,9 +415,7 @@ private fun HorizonPlayDashboard(
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                        Text("• Volt Cosmetics: local avatar accents, palettes, and saved loadouts")
                         Text("• Touch-ready Skin & Cape wardrobe with real previews and sync status")
-                        Text("• Settings dashboard with searchable categories and scoped resets")
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilledTonalButton(onClick = {}) { Text("Discord") }

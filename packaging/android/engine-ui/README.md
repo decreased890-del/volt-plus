@@ -1,4 +1,4 @@
-# Volt UI and Local Cosmetics on Starling v0.9.1
+# Volt UI on Starling v0.9.1
 
 `volt-ui.patch` applies to pinned Starling source commit
 `8eb271b31629aa7941618596b70ca93fc576fcb5` (v0.9.1).
@@ -15,7 +15,7 @@ symbols are saved under `.local/android/native-symbols/sunrise/<abi>`. A custom
 `SUNRISE_GAME_BUILD_ID` prevents loading native mods compiled against the
 unmodified stock engine.
 
-## Reviewed patch summary (112 files)
+## Reviewed patch summary (103 files)
 
 - **Splash screen (`ui_theme.rs`, `android_control_theme.rs`)**: renames the
   Android loading wordmark from `Starling` to `Volt` and hides the on-screen
@@ -25,26 +25,15 @@ unmodified stock engine.
   `mobile_controls/mod.rs`)**: hides the Android top-left account-switch button
   and the title-only player model + `Customize...` widget, and resets
   `utility_offset_y` to `0.0`. World and inventory skin rendering are untouched.
-- **Local cosmetics (`sunrise-client-render/src/cosmetics.rs`,
-  `settings.rs`, `sunrise_ui.rs`; `sunrise-client-gameplay` player and armor
-  rendering)**: adds a dedicated Volt Settings tab, independent local JSON
-  persistence, color palettes, collections, loadouts, clarity toggles, and
-  client-only player accessories in third-person world rendering and the
-  inventory preview. Wings, headwear, back pieces, pets, ribbons, rings,
-  emote flair, swing accents, an arrival gate, and the local armor/held-item
-  tint are rendered as geometry on the local avatar; no cosmetic state enters
-  packets, player metadata, gameplay, or the server-facing options file.
-- **Options, Settings & Mods (`game/interface/options.rs`,
+- **Settings, Mods & Skin (`game/interface/options.rs`,
   `game/interface/options/starling.rs`, `options_ui.rs`,
   `options_ui/starling.rs`, `own_skin/wardrobe.rs`, `settings_shell.rs`,
   `touch/mod.rs`, `mod_catalog.rs`, `en_us.json`,
   `extras/mods/controllers/sunrise-mod.toml`)**:
-  filters `Page::Video` and `Page::Credits` from the Android Options menu inside
-  `with_diagnostics` (using `ON_A_PHONE`, keeping `OptionsUi::layout` free of
-  `#[cfg]` for `horizon-mixins`); renames user-facing `Sunrise` labels in the
-  Volt Settings page and Options entry to `Volt`; displays the built-in mod
-  `sunrise_controllers` as `Controllers` (keeping its persistent ID); renames
-  the `Catalog` button and header label to `Browse`. The Android Mods and Skin
+  preserves Starling's original Settings landing page, labels, and menu entries;
+  displays the built-in mod `sunrise_controllers` as `Controllers` (keeping its
+  persistent ID) and renames the `Catalog` button and header label to `Browse`.
+  The Android Mods and Skin
   pages use a shared satin-obsidian panel with responsive dp geometry, readable
   mod status rows and cached mod icons, native-build progress, real skin-head
   thumbnails, cape and body-layer controls, and an offline-name editor that

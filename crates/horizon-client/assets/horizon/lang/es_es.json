@@ -32,7 +32,6 @@
   "horizon.pages.controller_binds": "Asignaciones del mando",
   "horizon.pages.extras": "Extras de Horizon",
   "horizon.pages.settings": "Ajustes de Horizon",
-  "horizon.pages.cosmetics": "Cosméticos de Volt",
   "horizon.pages.agent": "Agente de IA",
   "horizon.pages.settings.tooltip": "Los ajustes propios de Horizon: gráficos, mandos, extras y mods.",
   "horizon.pages.graphics.tooltip": "Gráficos, sin complicaciones: cada ajuste dice lo que cuesta.",

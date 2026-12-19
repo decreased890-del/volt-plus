@@ -21,11 +21,6 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 /// colour when undyed) takes the stack's `minecraft:dyed_color`, else that
 /// colour; any other layer stays white, dyed or not. The result is in the
 /// renderer's byte order (R and B swapped).
-fn tint_layer_color(color: u32, tint: u32) -> u32 {
-    let channel = |shift: u32| ((color >> shift & 255) * (tint >> shift & 255) / 255) << shift;
-    color & 0xFF00_0000 | channel(0) | channel(8) | channel(16)
-}
-
 fn layer_color(undyed: Option<u32>, stack: Option<&ItemStack>) -> u32 {
     let dyed = stack
         .and_then(|s| s.data())
@@ -163,24 +158,7 @@ impl Game<'_> {
     /// `HumanoidArmorLayer` for the player: (model, texture rect, colour,
     /// overlay) of each worn piece, head to feet.
     pub(super) fn player_armor_layers(&self) -> Vec<(&Part, [f32; 4], u32, u32, Option<FireWing>)> {
-        let mut layers = self.stack_armor_layers(&self.armor);
-        let cosmetics = &self.settings.cosmetics;
-        let tint = if cosmetics.enabled {
-            match cosmetics.selection(horizon_client::cosmetics::CosmeticCategory::ToolAndArmorLooks) {
-                1 => Some(horizon_client::mobs::render::abgr(0xD7FF9A)),
-                2 => Some(horizon_client::mobs::render::abgr(0xC7F4FF)),
-                3 => Some(horizon_client::mobs::render::abgr(0xFFE1C4)),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        if let Some(tint) = tint {
-            for layer in &mut layers {
-                layer.2 = tint_layer_color(layer.2, tint);
-            }
-        }
-        layers
+        self.stack_armor_layers(&self.armor)
     }
     /// `HumanoidArmorLayer` for worn stacks (head to feet), trims included.
     pub(super) fn stack_armor_layers(

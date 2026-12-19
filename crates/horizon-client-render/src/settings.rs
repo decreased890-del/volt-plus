@@ -199,8 +199,6 @@ pub struct Settings {
     pub keypad: crate::keypad::Settings,
     /// Horizon's optional extras (`horizon-extras.txt`), all off by default.
     pub extras: crate::extras::Extras,
-    /// Local-only appearance choices (`volt-cosmetics.json`), never sent to servers.
-    pub cosmetics: crate::cosmetics::CosmeticsSettings,
     /// The Horizon mods turned on (`horizon-mods.txt`), all off by default.
     pub mods: crate::mod_list::ModList,
     /// The packs in `shaderpacks/`, listed when the Shader Packs page opens; the pick is
@@ -291,7 +289,6 @@ impl Default for Settings {
             touch: Default::default(),
             keypad: Default::default(),
             extras: Default::default(),
-            cosmetics: Default::default(),
             mods: Default::default(),
             shader_packs: Vec::new(),
             shader_options: None,
@@ -364,10 +361,7 @@ impl Settings {
         };
         let keypad = crate::keypad::Settings::load(&keypad_path);
         let touch = crate::touch::Settings::load_from(&path.with_file_name("volt-touch.json"));
-        let cosmetics = crate::cosmetics::CosmeticsSettings::load(
-            &path.with_file_name("volt-cosmetics.json"),
-        );
-        let mut settings = match fs::read(path) {
+        let settings = match fs::read(path) {
             Ok(bytes) => Self {
                 horizon,
                 controller,
@@ -387,7 +381,6 @@ impl Settings {
                 ..Self::default()
             },
         };
-        settings.cosmetics = cosmetics;
         settings.describe_for_crashes();
         // Options.load: the backend asked for at startup, what a restart is measured from.
         Self {
@@ -498,7 +491,6 @@ impl Settings {
             touch: Default::default(),
             keypad: Default::default(),
             extras: Default::default(),
-            cosmetics: Default::default(),
             mods: Default::default(),
             shader_packs: Vec::new(),
             shader_options: None,
@@ -655,7 +647,7 @@ impl Settings {
     }
     /// These settings with one `options.txt` value changed (`horizon-ctl
     /// options-set`, as `OptionsFile::set_text` reads it). Horizon's own
-    /// files (graphics, controller, extras, cosmetics, the mod list) aren't in
+    /// files (graphics, controller, extras, the mod list) aren't in
     /// `options.txt`, so they stay as they are, as do the monitor's video modes.
     pub fn with_option(&self, key: &str, value: &str) -> Result<Self, String> {
         let mut file = self.to_file();
@@ -667,7 +659,6 @@ impl Settings {
             touch: self.touch.clone(),
             controller: self.controller.clone(),
             extras: self.extras.clone(),
-            cosmetics: self.cosmetics.clone(),
             mods: self.mods.clone(),
             video_modes: self.video_modes.clone(),
             ..Self::from_file(file)
@@ -700,7 +691,7 @@ impl Settings {
             self.save_companions_without_touch(dir);
         }
     }
-    /// Write companion option files (`volt-graphics.txt`, controller, keypad, extras, cosmetics, mods)
+    /// Write companion option files (`volt-graphics.txt`, controller, keypad, extras, mods)
     /// without touching `options.txt` or `volt-touch.json`.
     pub fn save_companions_without_touch(&self, dir: &Path) {
         self.describe_for_crashes();
@@ -708,10 +699,9 @@ impl Settings {
         self.controller.save(dir);
         let _ = self.keypad.save(&dir.join("volt-keypad.json"));
         self.extras.save(dir);
-        self.cosmetics.save(&dir.join("volt-cosmetics.json"));
         self.mods.save(dir);
     }
-    /// Write controller, keypad, extras, and cosmetics companions without clobbering `volt-graphics.txt`
+    /// Write controller, keypad, and extras companions without clobbering `volt-graphics.txt`
     /// (which is diff-merged separately to keep engine-only keys) or `volt-mods.txt` (which is
     /// saved directly by the Mods toggle screen).
     pub fn save_non_graphics_companions(&self, dir: &Path) {
@@ -719,7 +709,6 @@ impl Settings {
         self.controller.save(dir);
         let _ = self.keypad.save(&dir.join("volt-keypad.json"));
         self.extras.save(dir);
-        self.cosmetics.save(&dir.join("volt-cosmetics.json"));
     }
     /// Volume of a sound source (master excluded).
     pub fn volume(&self, source: &str) -> f32 {
@@ -941,46 +930,18 @@ mod tests {
         );
     }
     #[test]
-    fn local_cosmetics_round_trip_without_entering_options_txt() {
-        use crate::cosmetics::CosmeticCategory;
-        use std::time::{SystemTime, UNIX_EPOCH};
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "volt-plus-cosmetics-{}-{nonce}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let options = dir.join("options.txt");
-        let mut settings = Settings::default();
-        settings.cosmetics.set_selection(CosmeticCategory::Wings, 2);
-        settings.cosmetics.palette = 1;
-        settings.save(&options);
-
-        let loaded = Settings::load(&options);
-        assert_eq!(loaded.cosmetics, settings.cosmetics);
-        assert!(!loaded.serialize().contains("cosmetic"));
-        assert!(dir.join("volt-cosmetics.json").is_file());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
     fn an_option_set_keeps_horizon_files() {
         let mut s = Settings::parse("fov:70\n");
         s.mods.enabled.insert("zoom".into());
         s.extras.minimap = true;
         s.horizon.fog = !s.horizon.fog;
         s.controller.vibration = !s.controller.vibration;
-        s.cosmetics.set_selection(crate::cosmetics::CosmeticCategory::Auras, 2);
         let set = s.with_option("fov", "90").unwrap();
         assert_eq!(set.fov, 90.0);
         assert_eq!(set.mods, s.mods);
         assert_eq!(set.extras, s.extras);
         assert_eq!(set.horizon, s.horizon);
         assert_eq!(set.controller, s.controller);
-        assert_eq!(set.cosmetics, s.cosmetics);
         assert!(s.with_option("fov", "200").is_err());
     }
     #[test]
