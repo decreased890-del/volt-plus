@@ -56,6 +56,31 @@ static CHECKING: AtomicBool = AtomicBool::new(false);
 static AUTO_CHECK_STARTED: AtomicBool = AtomicBool::new(false);
 static AUTO_PROMPT_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAST_CHECK_UP_TO_DATE: AtomicBool = AtomicBool::new(false);
+/// Whether this build follows new releases. The frozen old Volt (1.1.4) turns
+/// updates off entirely; the current build (1.2.3) keeps them on.
+static UPDATES_ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// Enables or disables release updates for the selected Volt version.
+pub fn set_updates_enabled(enabled: bool) {
+    UPDATES_ENABLED.store(enabled, Ordering::SeqCst);
+    if !enabled {
+        // A frozen build must not keep a pending update prompt on screen.
+        AUTO_PROMPT_ACTIVE.store(false, Ordering::SeqCst);
+        // Drop the lock before `set_status` takes it again.
+        let pending = {
+            let status = STATUS.lock().unwrap_or_else(|e| e.into_inner());
+            matches!(status.as_ref(), Some(UpdateStatus::Available(_)))
+        };
+        if pending {
+            set_status(UpdateStatus::Idle);
+        }
+    }
+}
+
+/// Whether release updates are enabled for the selected Volt version.
+pub fn updates_enabled() -> bool {
+    UPDATES_ENABLED.load(Ordering::SeqCst)
+}
 
 struct PreferIpv4Resolver;
 impl ureq::Resolver for PreferIpv4Resolver {
@@ -519,6 +544,9 @@ pub fn check_for_update() -> Result<Option<ReleaseInfo>, String> {
 /// Automatic startup/in-game check: runs at most once per process and only raises
 /// the auto-popup once per remote release version.
 pub fn check_in_background() {
+    if !updates_enabled() {
+        return;
+    }
     init_android_identity();
     if AUTO_CHECK_STARTED.swap(true, Ordering::SeqCst) {
         return;
@@ -529,6 +557,10 @@ pub fn check_in_background() {
 /// Manual check from Settings -> About: always queries GitHub and surfaces the
 /// result inline without triggering an unexpected popup.
 pub fn check_manual_in_background() {
+    if !updates_enabled() {
+        set_status(UpdateStatus::Idle);
+        return;
+    }
     init_android_identity();
     run_check(false);
 }
