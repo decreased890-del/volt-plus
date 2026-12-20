@@ -17,10 +17,16 @@ unmodified stock engine.
 
 ## Reviewed patch summary (106 files)
 
-- **Volt settings look (`sunrise_look.rs`, `graphics_style.rs`)**:
-  the settings shell draws in a monochrome near-black palette (`#0c0c10` plates, `#2b2b33`
-  hairlines, `#f5f5f7` ink, `#8b8b95` muted, white accents) instead of the violet one; panels and
-  wells are solid cards with a one-pixel edge rather than vanilla's tiled list background.
+- **Volt settings look (`sunrise_look.rs`, `graphics_style.rs`)**: the settings shell draws in a
+  monochrome near-black palette (`#0c0c10` plates, `#141419` cards, `#2b2b33` hairlines, `#f5f5f7`
+  ink, `#8b8b95` muted, white accents) instead of the violet one; panels and wells are solid cards
+  with a one-pixel edge rather than vanilla's tiled list background.
+- **Settings shell layout (`settings_shell.rs`)**: one wide plate replaces the left page column and
+  the narrower plate beside it. Its head row carries the `Volt+` mark and screen title, the search
+  field and the Undo/Done actions; the page tabs are a full-width strip under that head, split
+  evenly between the screen's pages, with the open tab chipped and underlined in the accent. Settings
+  are `26 dp` cards (a `#141419` fill and a hairline edge) rather than vanilla's ruled
+  `20 dp` lines, so every row reads as a stacked card; the description strip stays at the foot.
 - **Options root (`options_ui/layout.rs`, `options_ui.rs`)**: the Credits & Attribution button is
   gone from the options list, and the settings page is reachable as `Volt Settings...` (the two
   slots vanilla gives Telemetry and Credits hold Volt Settings and Mods).
@@ -51,8 +57,7 @@ unmodified stock engine.
   keeps the existing IME and validation path. Click, drag, wheel and finger
   scrolling share the same layout and hit targets; wardrobe preview rotation,
   pending save/sync actions and failed-sync retry remain connected to the
-  existing options events. The renderer intentionally leaves
-  `options_ui/layout.rs` untouched.
+  existing options events.
 - **Overlay icon & Volt+ Control Studio (`android_control_theme.rs`,
   `android_control_ui.rs`, `assets/volt-mark.{png,rgba}`)**: embeds the
   cropped transparent `128x128` `V+` mark (`65536` bytes straight RGBA,
