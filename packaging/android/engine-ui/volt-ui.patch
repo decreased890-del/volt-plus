@@ -842,7 +842,7 @@ index 2d15fd9b..2555da48 100644
 @@ -37,7 +37,707 @@ pub(super) fn menu_frame_cap(limit: i32, has_screen: bool) -> i32 {
      }
  }
-
+ 
 +#[cfg(target_os = "android")]
 +fn satin_color(rgb: u32, alpha: u8) -> u32 {
 +    sunrise_client::ui_theme::color::hex(rgb, alpha)
@@ -3827,7 +3827,7 @@ index 9101805a..df70aa3c 100644
  
  #[cfg(test)]
 diff --git a/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs b/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
-index 4b396a08..16aead17 100644
+index 4b396a08..6d45ac9d 100644
 --- a/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
 +++ b/crates/sunrise-client-gameplay/src/game/starling/mod_catalog.rs
 @@ -11,7 +11,8 @@ use starling_catalog::{
@@ -7439,7 +7439,7 @@ index 530d3d0b..fa8066c3 100644
          }
          let gui_scale =
 @@ -1353,7 +1357,7 @@ impl crate::game::ClientGame<'_> {
-
+ 
      /// Whether a finger landing at window pixel `p` is on a scrollbar's track, which it should
      /// drag like a held mouse instead of scrolling the list.
 -    pub(super) fn on_scrollbar(&self, p: [f32; 2]) -> bool {
@@ -9794,6 +9794,47 @@ index 5cba0292..4132c42e 100644
      s.entity_distance = t.entity_distance;
      s.cutout_leaves = t.cutout_leaves;
      s.weather_radius = t.weather_radius;
+diff --git a/crates/sunrise-client-render/src/graphics_style.rs b/crates/sunrise-client-render/src/graphics_style.rs
+index cda9ff99..1447288a 100644
+--- a/crates/sunrise-client-render/src/graphics_style.rs
++++ b/crates/sunrise-client-render/src/graphics_style.rs
+@@ -106,23 +106,22 @@ pub fn ring(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], colo
+     batch.fill(atlas, x, y + 1.0, 1.0, h - 2.0, color);
+     batch.fill(atlas, x + w - 1.0, y + 1.0, 1.0, h - 2.0, color);
+ }
+-/// The plate and the strip under it: vanilla's list background, as options lists draw it.
++/// The plate and the strip under it: Volt's near-black card with a hairline edge, not vanilla's
++/// tiled list background.
+ pub fn panel(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], in_world: bool) {
+-    let sprite = if in_world {
+-        "gui/inworld_menu_list_background"
+-    } else {
+-        "gui/menu_list_background"
+-    };
+-    ui::tiled(batch, atlas, sprite, x, y, w, h, 32.0, WHITE);
++    let _ = in_world;
++    fill(batch, atlas, [x, y, w, h], hex(b().page, 242));
++    ring(batch, atlas, [x, y, w, h], hex(b().outline, 255));
+ }
+-/// The search field and other wells: vanilla's text field, highlighted while focused.
++/// The search field and other wells: a darker well inside the plate, its edge lit while focused.
+ pub fn well(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], focused: bool) {
+-    let sprite = if focused {
+-        "widget/text_field_highlighted"
+-    } else {
+-        "widget/text_field"
+-    };
+-    ui::nine_slice(batch, atlas, sprite, x, y, w, h, WHITE);
++    fill(batch, atlas, [x, y, w, h], hex(0x141419, 255));
++    ring(
++        batch,
++        atlas,
++        [x, y, w, h],
++        if focused { hex(b().ink, 255) } else { hex(b().outline, 255) },
++    );
+ }
+ /// Vanilla's scroller: its background on the track, the scroller on the thumb.
+ pub fn scroller(batch: &mut HudBatch, atlas: &HudAtlas, track: [f32; 4], thumb: [f32; 4]) {
 diff --git a/crates/sunrise-client-render/src/hud/batch.rs b/crates/sunrise-client-render/src/hud/batch.rs
 index 27820127..6ed803ce 100644
 --- a/crates/sunrise-client-render/src/hud/batch.rs
@@ -9982,7 +10023,7 @@ index 8ffb9b16..660e73b9 100644
      let mut out = String::new();
      fn put(out: &mut String, key: &str, value: &str) {
 diff --git a/crates/sunrise-client-render/src/options_ui.rs b/crates/sunrise-client-render/src/options_ui.rs
-index 4a77ce10..156b3246 100644
+index 4a77ce10..4a811883 100644
 --- a/crates/sunrise-client-render/src/options_ui.rs
 +++ b/crates/sunrise-client-render/src/options_ui.rs
 @@ -2239,6 +2239,12 @@ pub struct OptionsUi {
@@ -10036,6 +10077,52 @@ index 4a77ce10..156b3246 100644
          if self.resource_error.is_some() {
              return;
          }
+@@ -10199,13 +10218,11 @@ mod tests {
+                 })
+                 .collect()
+         };
+-        // Vanilla's Options buttons, Sunrise's two in the Telemetry and Credits slots (Mods is
+-        // Starling's Mods page), then Credits & Attribution (WinScreen's credits).
++        // Vanilla's Options buttons, then Sunrise's two in the Telemetry and Credits slots (Mods
++        // is Starling's Mods page). Credits & Attribution has no button of its own any more.
+         let main = pushes(&mut ui);
+-        assert_eq!(
+-            &main[main.len() - 3..],
+-            [Page::Sunrise, Page::NativeGame, Page::Credits]
+-        );
++        assert_eq!(&main[main.len() - 2..], [Page::Sunrise, Page::NativeGame]);
++        assert!(!main.contains(&Page::Credits));
+         // Video Settings... is vanilla's VideoSettingsScreen; the graphics settings are Sunrise
+         // Settings'.
+         assert!(main.contains(&Page::Video) && !main.contains(&Page::Graphics));
+diff --git a/crates/sunrise-client-render/src/options_ui/layout.rs b/crates/sunrise-client-render/src/options_ui/layout.rs
+index 01aba4b2..ecff806d 100644
+--- a/crates/sunrise-client-render/src/options_ui/layout.rs
++++ b/crates/sunrise-client-render/src/options_ui/layout.rs
+@@ -179,7 +179,8 @@ impl OptionsUi {
+                     ("sunrise.pages.open.sunrise_settings", Some(Page::Sunrise)),
+                     // Starling's Mods page (`open_at`).
+                     ("sunrise.pages.open.mods", Some(Page::NativeGame)),
+-                    ("options.credits_and_attribution", Some(Page::Credits)),
++                    // No Credits & Attribution button: the options root keeps vanilla's rows
++                    // and Volt's own pages only.
+                 ];
+                 // sunrise-extras: without it, vanilla's last row instead of Sunrise Settings and
+                 // Mods: Telemetry Data (greyed: nothing is sent) and Credits & Attribution.
+@@ -188,11 +189,8 @@ impl OptionsUi {
+                     &entries
+                 } else {
+                     plain = [
+-                        &entries[..entries.len() - 3],
+-                        &[
+-                            ("options.telemetry", None),
+-                            ("options.credits_and_attribution", Some(Page::Credits)),
+-                        ],
++                        &entries[..entries.len() - 2],
++                        &[("options.telemetry", None)],
+                     ]
+                     .concat();
+                     &plain
 diff --git a/crates/sunrise-client-render/src/options_ui/shell_pages.rs b/crates/sunrise-client-render/src/options_ui/shell_pages.rs
 index ec1f8b09..2f7d1aff 100644
 --- a/crates/sunrise-client-render/src/options_ui/shell_pages.rs
@@ -10052,13 +10139,13 @@ index ec1f8b09..2f7d1aff 100644
      /// needs here: drawing, clicks, the wheel, keys and typing all go through them, so no input
      /// path can miss one.
 diff --git a/crates/sunrise-client-render/src/options_ui/starling.rs b/crates/sunrise-client-render/src/options_ui/starling.rs
-index 9b9586a6..8e1b55b8 100644
+index 9b9586a6..51d46be2 100644
 --- a/crates/sunrise-client-render/src/options_ui/starling.rs
 +++ b/crates/sunrise-client-render/src/options_ui/starling.rs
 @@ -338,6 +338,100 @@ pub(super) struct SkinPage {
      pub(super) actions: Vec<SkinAction>,
  }
-
+ 
 +/// The two Android-only satin-obsidian options panels. Their geometry is in dp; input stays in
 +/// GUI pixels and is mapped through the same transform the gameplay renderer uses.
 +pub type SatinRect = [f32; 4];
@@ -10178,7 +10265,7 @@ index 9b9586a6..8e1b55b8 100644
          }
 @@ -886,6 +986,11 @@ impl OptionsUi {
      }
-
+ 
      pub fn wardrobe_preview_at(&self, size: (f32, f32), cursor: (f32, f32)) -> bool {
 +        if self.page() == Page::Skin && self.wardrobe_enabled {
 +            return self
@@ -11383,10 +11470,10 @@ index b4a075da..0821eed7 100644
              for (file, e) in sunrise_hooks::settings::engine::save_own(
                  dir,
 diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise-client-render/src/settings_shell.rs
+index a7fa05f5..1cc37332 100644
 --- a/crates/sunrise-client-render/src/settings_shell.rs
 +++ b/crates/sunrise-client-render/src/settings_shell.rs
-@@ -1593,8 +1593,10 @@
-     fn pressable_at(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32)) -> bool;
+@@ -1594,6 +1594,8 @@ pub(crate) trait Hosted {
      /// Starling: whether a finger at `at` is on a slider's row: it takes the slider only when it
      /// moves clearly sideways, and scrolls the list otherwise (touch.rs, `prefer_slider`).
      fn slider_at(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32)) -> bool;
@@ -11395,9 +11482,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
      /// `waiting`: the binding the host waits on.
      fn discard_draw(&mut self);
      fn draw_background(
-         &mut self,
-@@ -1756,8 +1758,13 @@
- pub(crate) struct Shell<S: Screen> {
+@@ -1757,6 +1759,11 @@ pub(crate) struct Shell<S: Screen> {
      pub(crate) screen: S,
      scroll: ui::Scroll,
      dragging: Option<S::Row>,
@@ -11409,9 +11494,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
      focus: Option<Target<S::Page, S::Row>>,
      /// The focus came from this screen's keys, so it shows. A click only leaves it for the next
      /// key to go on from: a controller presses with a click and moves its own focus, which would
-     /// leave this one lit on the row it pressed.
-@@ -1807,8 +1814,10 @@
-         Self {
+@@ -1808,6 +1815,8 @@ impl<S: Screen + Default> Default for Shell<S> {
              screen: S::default(),
              scroll: ui::Scroll::default(),
              dragging: None,
@@ -11420,9 +11503,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
              focus: None,
              keyed: false,
              can_change_value: false,
-             search,
-@@ -1870,8 +1879,11 @@
-         if let Some(page) = self.page
+@@ -1871,6 +1880,9 @@ impl<S: Screen> Shell<S> {
              && !view.pages.iter().any(|p| p.id == page)
          {
              self.page = None;
@@ -11432,9 +11513,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
              self.path.clear();
          }
          view
-     }
-@@ -1920,8 +1932,11 @@
-     /// Open at `page`, in the page list's view.
+@@ -1921,6 +1933,9 @@ impl<S: Screen> Shell<S> {
      pub(crate) fn show(&mut self, page: S::Page) {
          self.reveal_page = true;
          self.page = Some(page);
@@ -11444,9 +11523,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
          self.path.clear();
      }
      #[cfg(test)]
-     pub(crate) fn focus_soon(&mut self, row: S::Row) {
-@@ -1947,8 +1962,11 @@
-         if let Some(from) = on.or(self.page) {
+@@ -1948,6 +1963,9 @@ impl<S: Screen> Shell<S> {
              self.path.push(from);
          }
          self.page = Some(page);
@@ -11456,9 +11533,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
          self.scroll.amount = 0.0;
          self.search.set_value("");
          self.picked = None;
-         self.focus = None;
-@@ -2269,8 +2287,11 @@
-     }
+@@ -2270,6 +2288,9 @@ impl<S: Screen> Shell<S> {
      /// Pick `page`: the plate shows it alone or, while searching, scrolls to its matches.
      fn pick(&mut self, page: S::Page, view: &View<S::Page, S::Row>) {
          self.page = Some(page);
@@ -11468,9 +11543,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
          self.path.clear();
          self.scroll.amount = 0.0;
          if self.query().is_empty() {
-             return;
-@@ -2336,8 +2357,10 @@
-                     return Vec::new();
+@@ -2337,6 +2358,8 @@ impl<S: Screen> Shell<S> {
                  };
                  if !crate::widgets::is_programmatic_widget_press() {
                      self.dragging = Some(row.id);
@@ -11479,9 +11552,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
                  }
                  self.screen.slide(s, row.id, position);
                  self.did(&[DRAGGED]);
-                 vec![DRAGGED]
-@@ -2550,8 +2573,12 @@
-     }
+@@ -2551,6 +2574,10 @@ impl<S: Screen> Shell<S> {
      /// A binding row's reset: the binding goes back to its default and, as the reset goes away
      /// with it, the focus to its row.
      fn reset(&mut self, s: &mut Settings, row: S::Row) -> Vec<Output> {
@@ -11492,9 +11563,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
          let mut outputs = vec![CLICK];
          outputs.extend(self.screen.reset(s, row));
          self.did(&outputs);
-         self.focus = Some(Target::Row(row));
-@@ -2609,9 +2636,9 @@
-             );
+@@ -2610,7 +2637,7 @@ impl<S: Screen> Shell<S> {
              return;
          }
          let over = |[x, y, w, h]: [f32; 4]| pointer.is_some_and(|at| ui::hovered(at, x, y, w, h));
@@ -11503,9 +11572,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
          let waits = self.waits(row);
          let value = row
              .value_text()
-             .map(|text| if waits { format!("> {text} <") } else { text });
-@@ -2633,9 +2660,16 @@
-                 Value::Switch(on) => Some(on),
+@@ -2634,7 +2661,14 @@ impl<S: Screen> Shell<S> {
                  _ => None,
              },
              slider: match row.value {
@@ -11521,9 +11588,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
                  _ => None,
              },
              live: row.live,
-             hover,
-@@ -2749,9 +2783,12 @@
-                 // A wait is what the strip says; then the pointer's row wins over the keyboard's.
+@@ -2750,7 +2784,10 @@ impl<S: Screen> Shell<S> {
                  if self.waits(row) {
                      waiting = Some(i);
                  }
@@ -11535,9 +11600,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
                      described = Some(i);
                  }
                  self.draw_row(batch, atlas, &cols, row, y, over_list.then_some(cursor));
-             },
-@@ -2800,10 +2837,17 @@
-         })
+@@ -2801,8 +2838,15 @@ impl<S: Screen + Default> Hosted for Shell<S> {
      }
      fn slider_at(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32)) -> bool {
          let view = self.view(s, size);
@@ -11555,9 +11618,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
      }
      fn discard_draw(&mut self) {
          self.frame_draw = None;
-     }
-@@ -3095,11 +3139,35 @@
-             self.scroll.drag(y, cols.top, cols.bottom, view.content);
+@@ -3096,9 +3140,33 @@ impl<S: Screen + Default> Hosted for Shell<S> {
              return (true, Vec::new());
          }
          if let Some(row) = self.dragging {
@@ -11594,9 +11655,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
          }
          (false, Vec::new())
      }
-     fn opened_focus(&self) -> Option<[f32; 4]> {
-@@ -3120,16 +3188,21 @@
-     }
+@@ -3121,7 +3189,10 @@ impl<S: Screen + Default> Hosted for Shell<S> {
      fn release_with_outcome(&mut self) -> (Option<Vec<Output>>, bool) {
          let scrolled = self.scroll.held();
          self.scroll.release();
@@ -11607,7 +11666,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
              (Some(self.screen.slider_released()), true)
          } else {
              (None, scrolled)
-         }
+@@ -3129,6 +3200,8 @@ impl<S: Screen + Default> Hosted for Shell<S> {
      }
      fn cancel_drag(&mut self) {
          self.dragging = None;
@@ -11616,9 +11675,7 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
          self.scroll.release();
      }
      fn reveal(&mut self, s: &Settings, size: (f32, f32), [x, y, w, h]: [f32; 4]) -> Option<f32> {
-         let view = self.view(s, size);
-@@ -3260,8 +3333,11 @@
-             self.can_change_value = false;
+@@ -3261,6 +3334,9 @@ impl<S: Screen + Default> Hosted for Shell<S> {
              // Back out of a page a link opened, then out of the screen.
              if let Some(from) = self.path.pop() {
                  self.page = Some(from);
@@ -11628,7 +11685,6 @@ diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise
                  self.scroll.amount = 0.0;
                  self.focus = None;
                  return Vec::new();
-             }
 diff --git a/crates/sunrise-client-render/src/shader_ui.rs b/crates/sunrise-client-render/src/shader_ui.rs
 index f1267cd3..c9f8103b 100644
 --- a/crates/sunrise-client-render/src/shader_ui.rs
@@ -11742,9 +11798,109 @@ index 4c5da162..2e8eb3ac 100644
          8.0,
          h,
 diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
-index 6fa4c016..7927010e 100644
+index 6fa4c016..c6438f86 100644
 --- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
 +++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -8,7 +8,7 @@
+   "%s settings": "%s settings",
+   "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.": "16-bit frame: dark skies and shadows don't band. A bit more VRAM. Next start.",
+   "60 FPS cap (30 in menus or unfocused), half the workers: less power.": "60 FPS cap (30 in menus or unfocused), half the workers: less power.",
+-  "A Sunrise shader pack.": "A Sunrise shader pack.",
++  "A Sunrise shader pack.": "A Volt shader pack.",
+   "Actions": "Actions",
+   "Advanced": "Advanced",
+   "Already set up for your display. Only calibrate if HDR looks wrong.": "Already set up for your display. Only calibrate if HDR looks wrong.",
+@@ -134,7 +134,7 @@
+   "Lifts shadows onto your display's darkest black. 0: true black, no lift.": "Lifts shadows onto your display's darkest black. 0: true black, no lift.",
+   "Light sources and the sun shine past white. Off: just as SDR.": "Light sources and the sun shine past white. Off: just as SDR.",
+   "Lighting and entities": "Lighting and entities",
+-  "Sunrise Preset": "Sunrise Preset",
++  "Sunrise Preset": "Volt Preset",
+   "Low cost": "Low cost",
+   "Lower it until the logo just disappears into the black.": "Lower it until the logo just disappears into the black.",
+   "Lowers the frame rate when minimised, or idle too.": "Lowers the frame rate when minimised, or idle too.",
+@@ -207,7 +207,7 @@
+   "Sets the options below together. Changing one makes it Custom.": "Sets the options below together. Changing one makes it Custom.",
+   "Sets the three below full screen, one test picture at a time.": "Sets the three below full screen, one test picture at a time.",
+   "Settings made by the pack's author: they change only this pack.": "Settings made by the pack's author: they change only this pack.",
+-  "Shader packs, Sunrise's and shaders/ folder ones, and their options.": "Shader packs, Sunrise's and shaders/ folder ones, and their options.",
++  "Shader packs, Sunrise's and shaders/ folder ones, and their options.": "Shader packs, Volt's and shaders/ folder ones, and their options.",
+   "Shaders": "Shaders",
+   "Shadow Cache": "Shadow Cache",
+   "Shares your world's tick among threads. Auto: only while that is faster.": "Shares your world's tick among threads. Auto: only while that is faster.",
+@@ -239,7 +239,7 @@
+   "The graphics device was lost: off until the next start.": "The graphics device was lost: off until the next start.",
+   "The shader pack lights the world itself.": "The shader pack lights the world itself.",
+   "The sky and weather, lighting, textures and the image.": "The sky and weather, lighting, textures and the image.",
+-  "This feature is not yet available in Sunrise.": "This feature is not yet available in Sunrise.",
++  "This feature is not yet available in Sunrise.": "This feature is not yet available in Volt.",
+   "Threads that generate, light and mesh chunks. Next start.": "Threads that generate, light and mesh chunks. Next start.",
+   "Translucent Batching": "Translucent Batching",
+   "Turn HDR on to use it.": "Turn HDR on to use it.",
+@@ -302,7 +302,7 @@
+   "sunrise.debug.pass_detail.no_counters": "GPU counters: Vulkan only",
+   "sunrise.debug.pass_detail.part": "%s › %s: %s ms",
+   "sunrise.debug.pass_detail.separate_passes": "separate passes, adds GPU time",
+-  "sunrise.debug.pass_detail.title": "Sunrise pass detail (%s)",
++  "sunrise.debug.pass_detail.title": "Volt pass detail (%s)",
+   "sunrise.developer_offline.single_player": "Offline developer session: single-player only.",
+   "sunrise.extras.agent_control": "Agent Control",
+   "sunrise.extras.agent_control.tooltip": "Your own AI agent can play this game through sunrise-ctl or an MCP client, on this computer only.",
+@@ -332,7 +332,7 @@
+   "sunrise.extras.pregen.tooltip": "Enables /pregen in your single-player and LAN worlds. With cheats enabled, use /pregen start to generate an area before exploring it. Does not enable the command on servers you join.",
+   "sunrise.extras.repro_keys": "Recording shortcuts",
+   "sunrise.extras.repro_keys.tooltip": "F3+R starts or stops a repro recording and F3+E writes its bundle. Off by default: a recording copies the world.",
+-  "sunrise.key.category": "Sunrise",
++  "sunrise.key.category": "Volt",
+   "sunrise.extras.shader_pack_key": "Shader pack key",
+   "sunrise.extras.shader_pack_key.tooltip": "Turns the picked shader pack off and on. Click, then press a key; Escape unbinds it. The pick is remembered across restarts.",
+   "sunrise.extras.ui_sound_reserve": "Keep channels for UI sounds",
+@@ -443,7 +443,7 @@
+   "sunrise.options.chat_delay": "Chat Delay",
+   "sunrise.options.renderDistance.memory": "At this distance chunk meshes can take up to about %s GB of memory, in RAM or graphics memory. For long views, set 32 to 48 and turn on LOD Distance: far terrain costs far less.",
+   "sunrise.options.search": "Search settings...",
+-  "sunrise.options.unavailable": "This feature is not yet available in Sunrise.",
++  "sunrise.options.unavailable": "This feature is not yet available in Volt.",
+   "sunrise.pack.options": "Pack Options",
+   "sunrise.pack.options.general": "General",
+   "sunrise.pack.options.impact": "Performance impact: %s",
+@@ -457,10 +457,10 @@
+   "sunrise.pack.optionsInfo": "Options of this pack",
+   "sunrise.pages.agent": "AI Agent",
+   "sunrise.pages.agent.tooltip": "Let your own AI agent play: sunrise-ctl and MCP clients on this computer.",
+-  "sunrise.pages.extras": "Sunrise Extras",
++  "sunrise.pages.extras": "Volt Extras",
+   "sunrise.pages.extras.tooltip": "Optional additions, all off by default: the game stays vanilla until you turn one on.",
+   "sunrise.pages.mods": "Mods",
+-  "sunrise.pages.mods.tooltip": "Mods made for Sunrise, from the sunrise-mods folder. Each runs in a sandbox.",
++  "sunrise.pages.mods.tooltip": "Mods made for Volt, from the sunrise-mods folder. Each runs in a sandbox.",
+   "sunrise.pages.music": "Music",
+   "sunrise.pages.music.boss": "Boss",
+   "sunrise.pages.music.creative": "Creative",
+@@ -478,11 +478,11 @@
+   "sunrise.pages.open.agent": "AI Agent...",
+   "sunrise.pages.open.graphics": "Graphics...",
+   "sunrise.pages.open.graphics_advanced": "Advanced Graphics...",
+-  "sunrise.pages.open.sunrise_settings": "Sunrise Settings...",
++  "sunrise.pages.open.sunrise_settings": "Volt Settings...",
+   "sunrise.pages.open.mods": "Mods...",
+   "sunrise.pages.open.music": "Music...",
+-  "sunrise.pages.settings": "Sunrise Settings",
+-  "sunrise.pages.settings.tooltip": "Sunrise's own settings: graphics, controllers, extras and mods.",
++  "sunrise.pages.settings": "Volt Settings",
++  "sunrise.pages.settings.tooltip": "Volt's own settings: graphics, controllers, extras and mods.",
+   "sunrise.pages.shader_options": "Shader Options",
+   "sunrise.perf.already_running": "the server is already running a profile",
+   "sunrise.perf.client_only": "Profiling the client only: %s",
+@@ -497,7 +497,7 @@
+   "sunrise.perf.link_hover": "Open the shared profile in your browser.",
+   "sunrise.perf.marked": "Marked %s",
+   "sunrise.perf.not_found": "No saved profile named %s.",
+-  "sunrise.perf.not_sunrise": "this server isn't running Sunrise",
++  "sunrise.perf.not_sunrise": "this server isn't running Volt",
+   "sunrise.perf.not_running": "no server profile of yours is running",
+   "sunrise.perf.open_button": "[Open]",
+   "sunrise.perf.open_failed": "Could not open the profile: %s. %s",
 @@ -576,5 +576,6 @@
    "sunrise.shaders.iris_compat.row": "%s (Iris compatibility)",
    "sunrise.shaders.iris_compat.runs": "It runs with Iris compatibility.",
@@ -15365,6 +15521,65 @@ index 7911df64..a31273e5 100644
              .call()
              .ok()
              .and_then(|response| response.into_string().ok())?;
+diff --git a/crates/sunrise-client/src/sunrise_look.rs b/crates/sunrise-client/src/sunrise_look.rs
+index 9b8cfefa..f93db9a9 100644
+--- a/crates/sunrise-client/src/sunrise_look.rs
++++ b/crates/sunrise-client/src/sunrise_look.rs
+@@ -9,32 +9,32 @@ use sunrise_client_gameplay::theme;
+ /// Give the engine Sunrise's look; call it once, before the first window opens.
+ pub(crate) fn give() {
+     sunrise_client::window::set_icon_png(theme::ICON_PNG);
+-    let (blocks, dark) = (theme::BLOCKS_DARK, theme::DARK);
+     sunrise_client::menu_style::install(MenuStyle {
++        // Volt's settings look: near-black plates with hairline edges and white accents, the
++        // same monochrome family the dashboard's Volt Settings and Video Settings mockups use.
+         settings: SettingsColours {
+-            page: blocks.page,
+-            ink: blocks.ink,
+-            ink_soft: blocks.ink_soft,
+-            muted: blocks.muted,
+-            outline: blocks.outline,
+-            accent: blocks.accent,
+-            face: blocks.face,
+-            // The face's hover, lighter than `face`: the settings screen's own shade.
+-            face_hover: 0x6a50e6,
+-            success: blocks.success,
+-            warn: blocks.warn,
+-            danger: blocks.danger,
++            page: 0x0c0c10,
++            ink: 0xf5f5f7,
++            ink_soft: 0xd6d6db,
++            muted: 0x8b8b95,
++            outline: 0x2b2b33,
++            accent: 0xffffff,
++            face: 0x1a1a20,
++            face_hover: 0x2b2b33,
++            success: 0x4ade80,
++            warn: 0xfbbf24,
++            danger: 0xf87171,
+         },
+         overlay: OverlayColours {
+-            page: dark.page,
+-            backdrop_muted: theme::BACKDROP_MUTED,
+-            ink: dark.ink,
+-            ink_soft: dark.ink_soft,
+-            rule: dark.rule,
+-            accent: dark.accent,
+-            on_accent: dark.on_accent,
+-            lit: theme::night::NIGHT.accent,
+-            lit_edge: theme::night::NIGHT.accent_hi,
++            page: 0x0c0c10,
++            backdrop_muted: 0x8b8b95,
++            ink: 0xf5f5f7,
++            ink_soft: 0xd6d6db,
++            rule: 0x2b2b33,
++            accent: 0xffffff,
++            on_accent: 0x0c0c10,
++            lit: 0xffffff,
++            lit_edge: 0xf5f5f7,
+         },
+         sizes: Sizes {
+             caption: theme::CAPTION.px,
 diff --git a/crates/sunrise-client/src/title/preset_buttons.rs b/crates/sunrise-client/src/title/preset_buttons.rs
 index e194333c..ee3f0cc8 100644
 --- a/crates/sunrise-client/src/title/preset_buttons.rs

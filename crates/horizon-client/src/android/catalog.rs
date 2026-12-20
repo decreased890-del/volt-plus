@@ -514,13 +514,35 @@ impl Config {
         }
         let _ = std::fs::write(target.join(".volt-preferences-adopted"), b"1");
     }
+    /// The old Volt's own directory: a real folder on shared storage, beside Starling's
+    /// shared folder, so it is visible in a file manager instead of hidden in the app's
+    /// private files. Without shared storage it falls back to the private home.
+    pub fn legacy_root(&self, home: &Path) -> PathBuf {
+        #[cfg(target_os = "android")]
+        if let Some(root) = crate::platform::starling_game_directory()
+            && let Some(parent) = root.parent()
+        {
+            // A developer or preview folder keeps its own sibling, so the three do not mix.
+            let name = root
+                .file_name()
+                .map(|name| format!("{}Legacy", name.to_string_lossy()))
+                .unwrap_or_else(|| "VoltLegacy".to_owned());
+            let candidate = parent.join(name);
+            if std::fs::create_dir_all(&candidate).is_ok() {
+                return candidate;
+            }
+        }
+        let private = home.join("volt-legacy");
+        let _ = std::fs::create_dir_all(&private);
+        private
+    }
     pub fn game_home(&self, home: &Path) -> PathBuf {
-        // The frozen old Volt (1.1.4) keeps its own private directory, separate
-        // from Starling's shared folder, so its worlds, mods and packs never mix
-        // with the current build's. Both engines share the same process memory;
-        // only one runs at a time, so the directories are the only separation.
+        // The frozen old Volt (1.1.4) keeps its own directory, separate from
+        // Starling's shared folder, so its worlds, mods and packs never mix with
+        // the current build's. Both engines share the same process memory; only one
+        // runs at a time, so the directories are the only separation.
         if self.volt_version.is_legacy() {
-            let legacy = home.join("volt-legacy");
+            let legacy = self.legacy_root(home);
             let target = if self.profile == 0 {
                 legacy
             } else {

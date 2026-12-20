@@ -15,8 +15,19 @@ symbols are saved under `.local/android/native-symbols/sunrise/<abi>`. A custom
 `SUNRISE_GAME_BUILD_ID` prevents loading native mods compiled against the
 unmodified stock engine.
 
-## Reviewed patch summary (103 files)
+## Reviewed patch summary (106 files)
 
+- **Volt settings look (`sunrise_look.rs`, `graphics_style.rs`)**:
+  the settings shell draws in a monochrome near-black palette (`#0c0c10` plates, `#2b2b33`
+  hairlines, `#f5f5f7` ink, `#8b8b95` muted, white accents) instead of the violet one; panels and
+  wells are solid cards with a one-pixel edge rather than vanilla's tiled list background.
+- **Options root (`options_ui/layout.rs`, `options_ui.rs`)**: the Credits & Attribution button is
+  gone from the options list, and the settings page is reachable as `Volt Settings...` (the two
+  slots vanilla gives Telemetry and Credits hold Volt Settings and Mods).
+- **Wording (`assets/sunrise/lang/en_us.json`)**: every place the settings screens said `Sunrise`
+  now says `Volt` — the page title, the button, the preset name, the Shaders and Mods tooltips,
+  the key category and the unavailable-feature lines (launcher, Realms and online-mode messages,
+  which name the desktop product, keep `Sunrise`).
 - **Splash screen (`ui_theme.rs`, `android_control_theme.rs`)**: renames the
   Android loading wordmark from `Starling` to `Volt` and hides the on-screen
   boot log overlay on Android (`draw_boot_log` returns early; diagnostic logs

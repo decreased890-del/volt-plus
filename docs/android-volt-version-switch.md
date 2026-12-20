@@ -7,7 +7,7 @@ engine the Play button boots, and it is remembered in `android-launcher.json` as
 | Switch | Engine | Updates | Game directory |
 | --- | --- | --- | --- |
 | `1.2.3` (Latest) | bundled Starling runtime (`rust_handoff`) | follows GitHub releases through the in-app updater | Starling's shared folder (`Starling`, `StarlingDev`, `StarlingPreview`), or the private `files` home when storage is not granted |
-| `1.1.4` (Frozen) | the old in-process Volt engine (`official_install` + `game_launch`) | never checks, never installs, never prompts | app-private `files/volt-legacy` (`profiles/profile-N` for a non-zero profile) |
+| `1.1.4` (Frozen) | the old in-process Volt engine (`official_install` + `game_launch`) | never checks, never installs, never prompts | `VoltLegacy` beside Starling's folder on shared storage (`StarlingLegacy`/`StarlingDevLegacy` for a dev or preview install), `profiles/profile-N` for a non-zero profile, else app-private `files/volt-legacy` |
 
 ## Two directories, one memory
 
@@ -17,8 +17,9 @@ never land in the other:
 - **1.2.3** uses the Starling shared folder resolved by `StarlingActivity.sharedFolder()`. That folder
   is the one the bundled runtime itself reads, so mods and packs installed for the current build keep
   working.
-- **1.1.4** uses `files/volt-legacy`, created on demand. It is private to the app, independent of
-  storage permission, and never touched by Starling.
+- **1.1.4** uses `VoltLegacy`, a real folder created on demand beside Starling's own folder, so it
+  shows up in a file manager instead of hiding inside the app. Without shared storage it falls back
+  to the app-private `files/volt-legacy`. Either way Starling never touches it.
 
 Memory is shared: the launcher is a single process, so the account, the launcher configuration,
 the skin cache and the prepared engine inputs under `.local/horizon-client/` are one copy for both
