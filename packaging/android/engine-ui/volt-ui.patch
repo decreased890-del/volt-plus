@@ -11492,7 +11492,7 @@ index b4a075da..0821eed7 100644
              for (file, e) in sunrise_hooks::settings::engine::save_own(
                  dir,
 diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise-client-render/src/settings_shell.rs
-index a7fa05f5..c6747348 100644
+index a7fa05f5..c1cb7033 100644
 --- a/crates/sunrise-client-render/src/settings_shell.rs
 +++ b/crates/sunrise-client-render/src/settings_shell.rs
 @@ -21,11 +21,11 @@ use crate::{
@@ -11731,7 +11731,7 @@ index a7fa05f5..c6747348 100644
 +        // Each setting is a card on the plate, whichever drawer paints it: a darker fill and a
 +        // hairline edge, so the rows read as the design's stacked cards.
 +        let [rx, ry, rw, rh] = cols.row(y);
-+        let card = [rx + 1.0, ry + 1.0, rw - 2.0, rh - 2.0];
++        let card = [rx + 1.0, ry + 2.0, rw - 2.0, rh - 4.0];
 +        style::fill(batch, atlas, card, style::card());
 +        style::ring(batch, atlas, card, style::head_rule());
          row(batch, setting, y);
@@ -11742,10 +11742,28 @@ index a7fa05f5..c6747348 100644
      let active = live && (hover || focused || held);
      if active {
 -        let lit = [rect[0] + 2.0, y + 1.0, rect[2] - 4.0, style::ROW - 2.0];
-+        let lit = [rect[0] + 2.0, y + 2.0, rect[2] - 4.0, rect[3] - 4.0];
++        let lit = [rect[0] + 2.0, y + 3.0, rect[2] - 4.0, rect[3] - 6.0];
          style::fill(batch, atlas, lit, style::hover());
      }
      // AbstractSliderButton.handleCursor: a dragged slider resizes, buttons point.
+@@ -676,7 +688,7 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
+         style::ring(
+             batch,
+             atlas,
+-            [rect[0] + 1.0, y, rect[2] - 2.0, style::ROW],
++            [rect[0] + 1.0, y + 2.0, rect[2] - 2.0, style::ROW - 4.0],
+             style::WHITE,
+         );
+     }
+@@ -705,7 +717,7 @@ fn lit(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, _]: [f32; 4]) {
+     style::fill(
+         batch,
+         atlas,
+-        [x + 2.0, y + 1.0, w - 4.0, style::ROW - 2.0],
++        [x + 2.0, y + 3.0, w - 4.0, style::ROW - 6.0],
+         style::hover(),
+     );
+ }
 @@ -1594,6 +1606,8 @@ pub(crate) trait Hosted {
      /// Starling: whether a finger at `at` is on a slider's row: it takes the slider only when it
      /// moves clearly sideways, and scrolls the list otherwise (touch.rs, `prefer_slider`).
