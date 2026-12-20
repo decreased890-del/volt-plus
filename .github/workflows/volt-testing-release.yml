@@ -1,0 +1,77 @@
+name: Publish a testing APK from a debug build
+run-name: Publish testing APK · ${{ inputs.tag }}
+
+# Republish an already-built debug APK (from "Volt Plus Debug APK") as a public
+# prerelease download, so testers can install it without a GitHub login.
+# Prereleases are never offered by the in-app updater, which reads
+# `releases/latest`.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run id of "Volt Plus Debug APK" that built the APKs
+        required: true
+        type: string
+      tag:
+        description: Prerelease tag to publish under
+        required: true
+        type: string
+      target:
+        description: Commit the tag points at (the build's source revision)
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Download the universal debug APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -eo pipefail
+          artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" \
+            --jq '[.artifacts[] | select(.name | endswith("-universal"))][0].name')
+          if [ -z "$artifact" ] || [ "$artifact" = "null" ]; then
+            echo "::error::no universal artifact in run $RUN_ID"; exit 1
+          fi
+          echo "Artifact: $artifact"
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" -n "$artifact" -D dl
+          find dl -name '*.apk' -maxdepth 4 -print
+      - name: Publish the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          TARGET: ${{ inputs.target }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -eo pipefail
+          apk=$(find dl -maxdepth 4 -name '*.apk' | sort | head -1)
+          if [ -z "$apk" ]; then echo "::error::the artifact holds no APK"; exit 1; fi
+          name="Volt-Plus-${TAG}-universal.apk"
+          cp "$apk" "$name"
+          sha256sum "$name" > "SHA256SUMS-${TAG}.txt"
+          run_url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          notes=$(mktemp)
+          printf '%s\n' \
+            "Testing build of the Volt version switch: 1.2.3 (bundled Starling, follows new releases) and 1.1.4" \
+            "(the old Volt, frozen, never updates) behind the dashboard switch, each in its own game directory" \
+            "with shared memory." \
+            "" \
+            "- Built by run [#${RUN_ID}](${run_url})." \
+            "- Testing package \`vp.net.voltplus.debug\` (\`Volt Plus Debug\`): it installs beside the main app," \
+            "  so it does not replace or update a release install." \
+            "- SHA-256 is in \`SHA256SUMS-${TAG}.txt\`." > "$notes"
+          gh release create "$TAG" "$name" "SHA256SUMS-${TAG}.txt" \
+            --repo "$GITHUB_REPOSITORY" \
+            --prerelease \
+            --target "${TARGET:-$GITHUB_SHA}" \
+            --title "Volt version switch · testing build" \
+            --notes-file "$notes"
+          echo "Published https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${name}"
