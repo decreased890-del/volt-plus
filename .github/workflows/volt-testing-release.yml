@@ -1,5 +1,5 @@
 name: Publish a testing APK from a debug build
-run-name: Publish testing APK · ${{ inputs.tag }}
+run-name: Publish testing APK · ${{ inputs.tag || github.run_number }}
 
 # Republish an already-built debug APK (from "Volt Plus Debug APK") as a public
 # prerelease download, so testers can install it without a GitHub login.
@@ -9,17 +9,20 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: Run id of "Volt Plus Debug APK" that built the APKs
-        required: true
-        type: string
-      tag:
-        description: Prerelease tag to publish under
-        required: true
-        type: string
-      target:
-        description: Commit the tag points at (the build's source revision)
+        description: Run id of "Volt Plus Debug APK" (blank = the branch's latest successful run)
         required: false
         type: string
+      tag:
+        description: Prerelease tag to publish under (blank = voltswitch-<run number>)
+        required: false
+        type: string
+      target:
+        description: Commit the tag points at (blank = the debug build's source revision)
+        required: false
+        type: string
+  push:
+    branches: [arena/e3634ad1-volt-plus]
+    paths: ['.github/workflows/volt-testing-release.yml']
 
 permissions:
   contents: write
@@ -30,10 +33,39 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: Resolve the debug build to publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TARGET: ${{ inputs.target }}
+          SOURCE_BRANCH: arena/e3634ad1-volt-plus
+        run: |
+          set -eo pipefail
+          run_id="${INPUT_RUN_ID:-}"
+          if [ -z "$run_id" ]; then
+            run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow volt-plus-debug.yml \
+              --branch "$SOURCE_BRANCH" --status success --limit 1 \
+              --json databaseId --jq '.[0].databaseId')
+          fi
+          if [ -z "$run_id" ] || [ "$run_id" = "null" ]; then
+            echo "::error::no successful debug build on $SOURCE_BRANCH"; exit 1
+          fi
+          tag="${INPUT_TAG:-}"
+          if [ -z "$tag" ]; then tag="voltswitch-${GITHUB_RUN_NUMBER}"; fi
+          target="${INPUT_TARGET:-}"
+          if [ -z "$target" ]; then
+            target=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq .head_sha)
+          fi
+          {
+            echo "RUN_ID=$run_id"
+            echo "TAG=$tag"
+            echo "TARGET=$target"
+          } >> "$GITHUB_ENV"
+          echo "Publishing APK of run $run_id as tag $tag at $target"
       - name: Download the universal debug APK
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ inputs.run_id }}
         run: |
           set -eo pipefail
           artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" \
@@ -47,9 +79,6 @@ jobs:
       - name: Publish the prerelease
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-          TARGET: ${{ inputs.target }}
-          RUN_ID: ${{ inputs.run_id }}
         run: |
           set -eo pipefail
           apk=$(find dl -maxdepth 4 -name '*.apk' | sort | head -1)
@@ -64,14 +93,14 @@ jobs:
             "(the old Volt, frozen, never updates) behind the dashboard switch, each in its own game directory" \
             "with shared memory." \
             "" \
-            "- Built by run [#${RUN_ID}](${run_url})." \
+            "- Built by run [#${RUN_ID}](${run_url}) from \`${TARGET}\`." \
             "- Testing package \`vp.net.voltplus.debug\` (\`Volt Plus Debug\`): it installs beside the main app," \
             "  so it does not replace or update a release install." \
             "- SHA-256 is in \`SHA256SUMS-${TAG}.txt\`." > "$notes"
           gh release create "$TAG" "$name" "SHA256SUMS-${TAG}.txt" \
             --repo "$GITHUB_REPOSITORY" \
             --prerelease \
-            --target "${TARGET:-$GITHUB_SHA}" \
+            --target "$TARGET" \
             --title "Volt version switch · testing build" \
             --notes-file "$notes"
           echo "Published https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${name}"
