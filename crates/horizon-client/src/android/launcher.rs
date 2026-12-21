@@ -243,7 +243,13 @@ impl Launcher {
         {
             return ready;
         }
-        let ready = crate::rust_handoff::resources_ready(&self.home);
+        // Each Volt version checks its own prepared resources: Starling for the
+        // current build, the old Volt engine for the frozen 1.1.4 build.
+        let ready = if self.catalog.config.volt_version.is_legacy() {
+            horizon_client::official_install::ready(&self.home)
+        } else {
+            crate::rust_handoff::resources_ready(&self.home)
+        };
         self.installed_cache = Some((Instant::now(), ready));
         ready
     }
@@ -1926,7 +1932,12 @@ impl Launcher {
         crate::configure_input_mode(self.catalog.config.input_host);
         crate::device_runtime::configure(self.catalog.config.device);
         let replay_for_volt = self.pending_replay.is_some();
-        if !replay_for_volt {
+        // The dashboard switch picks the engine: the current Starling build
+        // (1.2.3) boots through the bundled `rust` activity, while the frozen
+        // old Volt (1.1.4) boots the in-process engine below. Replays always
+        // use the old Volt engine.
+        let use_legacy = self.catalog.config.volt_version.is_legacy();
+        if !replay_for_volt && !use_legacy {
             if !crate::rust_handoff::resources_ready(&self.home) {
                 self.launching = false;
                 if self.worker.is_none() {

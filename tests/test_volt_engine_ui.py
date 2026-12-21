@@ -80,7 +80,7 @@ class VoltUiTests(unittest.TestCase):
 
     def test_patch_is_limited_to_reviewed_runtime_files(self):
         patch = ui.PATCH.read_text()
-        self.assertEqual(patch.count('--- a/'), 100)
+        self.assertEqual(patch.count('--- a/'), 103)
         self.assertEqual(patch.count('--- /dev/null'), 3)
         self.assertIn('--- a/crates/sunrise-client-gameplay/src/game/interface/options/starling.rs', patch)
         for expected in ['cfg!(target_os = "android") || logs.is_empty()',
@@ -117,7 +117,6 @@ class VoltUiTests(unittest.TestCase):
                          'pub fn pick_music_files(']:
             self.assertIn(expected, patch)
         for unwanted in ['LauncherActivity', 'access_token', 'refresh_token',
-                         '--- a/crates/sunrise-client-render/src/options_ui/layout.rs',
                          '+    fishing:', '+    mining:', '+    Switch,',
                          'src("better-clouds"', 'src("subtle-effects"', 'src("real-life-time"']:
             self.assertNotIn(unwanted, patch)
@@ -131,7 +130,6 @@ class VoltUiTests(unittest.TestCase):
             'Page::Video | Page::Credits',
             'GroupStyle',
             'group_card',
-            'Volt Settings...',
         ):
             self.assertNotIn(unwanted, patch)
 

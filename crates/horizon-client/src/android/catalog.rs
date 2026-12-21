@@ -57,6 +57,61 @@ impl RendererMode {
     }
 }
 
+/// Which Volt engine the launcher boots from the dashboard switch.
+///
+/// `Current` is the bundled Starling build (1.2.3): it follows the latest
+/// release and the in-app updater stays on. `Legacy` is the old Volt build
+/// (1.1.4): it is frozen, never updates, and keeps its own directory so its
+/// worlds, mods and packs never mix with the current build's. Both engines
+/// share the same process memory — only one runs at a time.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VoltVersion {
+    #[default]
+    Current,
+    Legacy,
+}
+
+impl VoltVersion {
+    /// The Volt version number this selection represents.
+    pub fn version(self) -> &'static str {
+        match self {
+            Self::Current => "1.2.3",
+            Self::Legacy => "1.1.4",
+        }
+    }
+
+    /// Short switch label shown on the dashboard.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Current => "1.2.3",
+            Self::Legacy => "1.1.4",
+        }
+    }
+
+    /// Whether this selection follows new releases (only the current build does).
+    pub fn updates(self) -> bool {
+        matches!(self, Self::Current)
+    }
+
+    /// Whether this is the frozen old Volt build.
+    pub fn is_legacy(self) -> bool {
+        matches!(self, Self::Legacy)
+    }
+}
+
+/// Preference files copied between Volt versions when switching engines.
+const SHARED_PREFERENCE_FILES: [&str; 8] = [
+    "options.txt",
+    "sunrise.txt",
+    "horizon-graphics.txt",
+    "sunrise-graphics.txt",
+    "horizon-touch.json",
+    "sunrise-touch.json",
+    "horizon-extras.txt",
+    "sunrise-extras.txt",
+];
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -144,6 +199,10 @@ pub struct Config {
     /// distance are turned down here, and the remember-to-press switch is on.
     #[serde(default)]
     pub discord_overlay_mode: bool,
+    /// Which Volt engine the dashboard boots: current Starling (1.2.3, updating)
+    /// or the frozen old Volt (1.1.4). Each keeps its own game directory.
+    #[serde(default)]
+    pub volt_version: VoltVersion,
 }
 
 fn default_scene_gyro() -> u32 { 150 }
@@ -200,6 +259,7 @@ impl Default for Config {
             volt_fullscreen_default_v1: true,
             dashboard_tutorial_done: false,
             discord_overlay_mode: false,
+            volt_version: VoltVersion::default(),
         }
     }
 }
@@ -425,28 +485,85 @@ impl Config {
                 .join(format!("profile-{}", self.profile))
         }
     }
-    pub fn game_home(&self, home: &Path) -> PathBuf {
-        // Legacy modpack selections are ignored; their files remain untouched.
+    /// Preference files that carry over between the two Volt versions.
+    /// Worlds, mods and packs are never copied: those belong to one version only.
+    pub fn shared_home(&self, home: &Path) -> PathBuf {
+        // The current build's directory: Starling's shared folder on Android,
+        // otherwise the private profile directory.
         #[cfg(target_os = "android")]
         if let Some(root) = crate::platform::starling_game_directory() {
-            let target = if self.profile == 0 { root } else {
+            return if self.profile == 0 {
+                root
+            } else {
                 root.join("profiles").join(format!("profile-{}", self.profile))
             };
-            // Non-destructive preference adoption when leaving the old private profile.
-            // Never move worlds, expose account files, or overwrite an existing Starling setting.
-            let previous = self.profile_home(home);
-            if target != previous && !target.join(".volt-preferences-adopted").exists()
-                && std::fs::create_dir_all(&target).is_ok() {
-                for name in ["options.txt", "sunrise.txt", "horizon-graphics.txt", "sunrise-graphics.txt",
-                    "horizon-touch.json", "sunrise-touch.json", "horizon-extras.txt", "sunrise-extras.txt"] {
-                    let destination = target.join(name);
-                    if !destination.exists() { let _ = std::fs::copy(previous.join(name), destination); }
-                }
-                let _ = std::fs::write(target.join(".volt-preferences-adopted"), b"1");
+        }
+        self.profile_home(home)
+    }
+    /// Copies preference files into `target` once, without moving or
+    /// overwriting anything that already exists there.
+    fn adopt_preferences(previous: &Path, target: &Path) {
+        if previous == target || std::fs::create_dir_all(target).is_err() {
+            return;
+        }
+        for name in SHARED_PREFERENCE_FILES {
+            let destination = target.join(name);
+            if !destination.exists() {
+                let _ = std::fs::copy(previous.join(name), destination);
+            }
+        }
+        let _ = std::fs::write(target.join(".volt-preferences-adopted"), b"1");
+    }
+    /// The old Volt's own directory: a real folder on shared storage, beside Starling's
+    /// shared folder, so it is visible in a file manager instead of hidden in the app's
+    /// private files. Without shared storage it falls back to the private home.
+    pub fn legacy_root(&self, home: &Path) -> PathBuf {
+        #[cfg(target_os = "android")]
+        if let Some(root) = crate::platform::starling_game_directory()
+            && let Some(parent) = root.parent()
+        {
+            // A developer or preview folder keeps its own sibling, so the three do not mix.
+            let name = root
+                .file_name()
+                .map(|name| format!("{}Legacy", name.to_string_lossy()))
+                .unwrap_or_else(|| "VoltLegacy".to_owned());
+            let candidate = parent.join(name);
+            if std::fs::create_dir_all(&candidate).is_ok() {
+                return candidate;
+            }
+        }
+        let private = home.join("volt-legacy");
+        let _ = std::fs::create_dir_all(&private);
+        private
+    }
+    pub fn game_home(&self, home: &Path) -> PathBuf {
+        // The frozen old Volt (1.1.4) keeps its own directory, separate from
+        // Starling's shared folder, so its worlds, mods and packs never mix with
+        // the current build's. Both engines share the same process memory; only one
+        // runs at a time, so the directories are the only separation.
+        if self.volt_version.is_legacy() {
+            let legacy = self.legacy_root(home);
+            let target = if self.profile == 0 {
+                legacy
+            } else {
+                legacy.join("profiles").join(format!("profile-{}", self.profile))
+            };
+            // Settings carry over once from the current build; each version then
+            // keeps editing its own copy.
+            if !target.join(".volt-preferences-adopted").exists() {
+                Self::adopt_preferences(&self.shared_home(home), &target);
             }
             return target;
         }
-        self.profile_home(home)
+        // Legacy modpack selections are ignored; their files remain untouched.
+        let target = self.shared_home(home);
+        // Non-destructive preference adoption when leaving the old private profile.
+        // Never move worlds, expose account files, or overwrite an existing Starling setting.
+        let previous = self.profile_home(home);
+        if target != previous && !target.join(".volt-preferences-adopted").exists() {
+            Self::adopt_preferences(&previous, &target);
+        }
+        target
     }
     pub fn touch_name_changed(&mut self) {
         let secs = std::time::SystemTime::now()
@@ -1308,6 +1425,8 @@ impl Catalog {
             searches: crate::search_queue::Queue::new(),
         };
         crate::updater::init_home(home);
+        // The frozen old Volt (1.1.4) never updates; only the current build does.
+        crate::updater::set_updates_enabled(result.config.volt_version.updates());
         crate::updater::check_in_background();
         result.refresh(home);
         result.refresh_replays(home);

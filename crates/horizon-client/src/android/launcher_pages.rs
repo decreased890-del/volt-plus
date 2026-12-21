@@ -424,6 +424,7 @@ pub(super) enum Action {
     Next,
     Previous,
     Profile,
+    SelectVoltVersion(crate::catalog::VoltVersion),
     Logs,
     RecordPerformance,
     ExportPerformance,
@@ -1812,6 +1813,51 @@ impl Launcher {
 
     }
 
+    /// The Volt version switch: current Starling (1.2.3, follows new releases)
+    /// or the frozen old Volt (1.1.4). Each keeps its own game directory; both
+    /// share the same process memory, so only one engine runs at a time.
+    fn draw_volt_version_switch(&mut self, ui: &mut Ui, rect: [f32; 4]) {
+        let [x, y, w, h] = rect;
+        let selected = self.catalog.config.volt_version;
+        let radius = (h * 0.5).min(20.0);
+        ui.rounded(x, y, w, h, radius, my3_surface());
+        ui.border(x, y, w, h, radius, my3_border());
+        let seg_w = (w - 4.0) * 0.5;
+        let seg_h = h - 4.0;
+        let seg_r = (seg_h * 0.5).min(18.0);
+        for (i, version) in [
+            crate::catalog::VoltVersion::Current,
+            crate::catalog::VoltVersion::Legacy,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let sx = x + 2.0 + i as f32 * seg_w;
+            let active = version == selected;
+            if active {
+                ui.rounded(sx, y + 2.0, seg_w, seg_h, seg_r, my3_accent());
+            }
+            let ink = if active { my3_on_accent() } else { my3_muted() };
+            let caption = if version.updates() { "Latest" } else { "Frozen" };
+            ui.centered_fit(
+                Face::SemiBold,
+                13.0,
+                [sx, y + 2.0, seg_w, seg_h * 0.58],
+                ink,
+                version.label(),
+            );
+            ui.centered_fit(
+                Face::Regular,
+                8.0,
+                [sx, y + 2.0 + seg_h * 0.58, seg_w, seg_h * 0.42],
+                ink,
+                caption,
+            );
+            self.targets
+                .push(([sx, y + 2.0, seg_w, seg_h], Action::SelectVoltVersion(version)));
+        }
+    }
+
     /// Draws one launcher frame with the renderer lent out (see `draw_pages`).
     fn draw_pages_with(&mut self, r: &mut Renderer, gui: &game::UiResources) -> Result<bool> {
         if r.suspended {
@@ -1967,6 +2013,20 @@ impl Launcher {
                 "Background images", Action::OpenWallpapers, false);
         }
 
+        // Volt version switch at the top of the dashboard: the current Starling
+        // build (1.2.3, follows new releases) or the frozen old Volt (1.1.4).
+        // Each keeps its own game directory; both share the same process memory.
+        let volt_switch_w = 172.0_f32;
+        let header_free = w - 378.0 - 218.0 - 8.0;
+        let switch_in_header = !top_compact && header_free >= volt_switch_w;
+        let (volt_switch_rect, scene_shift) = if switch_in_header {
+            ([218.0, 8.0, volt_switch_w, 40.0], 0.0_f32)
+        } else {
+            let cx = (w * 0.25).max(176.0);
+            ([12.0, 96.0, (cx - 24.0).max(140.0), 36.0], 42.0_f32)
+        };
+        self.draw_volt_version_switch(&mut ui, volt_switch_rect);
+
         ui.set_stagger_transition((reveal * 3.0).min(1.0), 0.0, 0.0);
         let page = self.catalog.page;
         if page == Page::Play {
@@ -1989,14 +2049,15 @@ impl Launcher {
         let content_x = (w * 0.25).max(176.0);
         let t = self.anim.scene_shift;
         // The marked left corner, below the account badge and above controls.
-        let from = [12.0, 98.0, (w * 0.19).clamp(100.0, 200.0), (h - 180.0).max(90.0)];
-        let to = [12.0, 98.0, (w * 0.23 - 18.0).clamp(100.0, 210.0), (h - 114.0).max(90.0)];
+        // When the version switch sits on its own row, the column shifts down.
+        let from = [12.0, 98.0 + scene_shift, (w * 0.19).clamp(100.0, 200.0), (h - 180.0 - scene_shift).max(90.0)];
+        let to = [12.0, 98.0 + scene_shift, (w * 0.23 - 18.0).clamp(100.0, 210.0), (h - 114.0 - scene_shift).max(90.0)];
         let scene_rect = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t);
         if reveal >= 0.14 {
             if page.is_discover() {
                 let side_x = 12.0_f32;
                 let side_w = (content_x - 24.0 - side_x).max(120.0);
-                let side_top = 104.0_f32;
+                let side_top = 104.0_f32 + scene_shift;
                 let avail_h = (h - 18.0 - side_top).max(140.0);
                 let gap = 10.0_f32;
                 let btn_h = ((avail_h - gap * 3.0) / 4.0).clamp(38.0, 56.0);
@@ -7239,6 +7300,11 @@ impl Launcher {
 
     /// Full screen Material 3 view for update detection and automated installation.
     fn draw_update_fullscreen_ui(&mut self, ui: &mut Ui, w: f32, h: f32) {
+        // The frozen old Volt (1.1.4) never offers or shows an update.
+        if !crate::updater::updates_enabled() {
+            self.catalog.update_ui_open = false;
+            return;
+        }
         let status = crate::updater::get_status();
         let (info, is_downloading, is_downloaded) = match &status {
             crate::updater::UpdateStatus::Available(info) => (Some(info.clone()), false, false),
@@ -10484,7 +10550,12 @@ impl Launcher {
                 ui.rounded(content_x + 18.0, uc_y + 18.0, 44.0, 44.0, 12.0, my3_accent_soft());
                 ui.icon(Icon::Download, content_x + 29.0, uc_y + 29.0, 22.0, my3_accent());
 
-                let (btn_lbl, btn_act, btn_enabled) = match &status {
+                // The frozen old Volt (1.1.4) never checks for or installs updates.
+                let updates_on = crate::updater::updates_enabled();
+                let (btn_lbl, btn_act, btn_enabled) = if !updates_on {
+                    ("Frozen", Action::CheckForUpdates, false)
+                } else {
+                    match &status {
                     crate::updater::UpdateStatus::Checking => {
                         ("Checking...", Action::CheckForUpdates, false)
                     }
@@ -10513,6 +10584,7 @@ impl Launcher {
                             ("Check for Updates", Action::CheckForUpdates, true)
                         }
                     }
+                    }
                 };
 
                 let btn_w = if compact { 126.0 } else { 156.0 };
@@ -10531,7 +10603,7 @@ impl Launcher {
                     &ui.fit_text(
                         Face::SemiBold,
                         15.5,
-                        &format!("Check for Updates  •  v{installed_ver}"),
+                        &if updates_on { format!("Check for Updates  •  v{installed_ver}") } else { "Volt 1.1.4  •  frozen version".to_owned() },
                         text_max,
                     ),
                 );
@@ -10599,6 +10671,11 @@ impl Launcher {
                             )
                         }
                     }
+                };
+                let (sub_text, sub_color) = if updates_on {
+                    (sub_text, sub_color)
+                } else {
+                    ("This version stays exactly as it is and never updates.".to_owned(), my3_muted())
                 };
                 ui.text(
                     Face::Regular,
@@ -12300,6 +12377,31 @@ impl Launcher {
                     (self.catalog.config.scene_gyro_sensitivity as i32 + i32::from(direction) * 25).clamp(0, 300) as u32;
                 self.mark_config_dirty();
             }
+            Some(Action::SelectVoltVersion(version)) => {
+                if self.catalog.config.volt_version != version {
+                    self.flush_pending_saves(true);
+                    self.catalog.config.volt_version = version;
+                    // Keep the game directory of each version separate.
+                    let home = self.catalog.config.game_home(&self.home);
+                    std::fs::create_dir_all(&home)?;
+                    self.catalog.config.save(&self.home)?;
+                    // Only the current build follows releases; the frozen old
+                    // Volt must never prompt for an update.
+                    crate::updater::set_updates_enabled(version.updates());
+                    self.invalidate_settings_cache();
+                    self.installed_cache = None;
+                    self.stock_runtime_cache = None;
+                    self.pending_mixins_cache = None;
+                    self.catalog.refresh(&self.home);
+                    self.discord_presence_enabled = self.game_settings().extras.discord_presence;
+                    self.sync_discord_presence();
+                    self.catalog.status = if version.is_legacy() {
+                        "Old Volt 1.1.4 selected (frozen, never updates).".into()
+                    } else {
+                        "Volt 1.2.3 selected (follows new releases).".into()
+                    };
+                }
+            }
             Some(Action::Profile) => self.open_chooser(chooser::Kind::Profile),
             Some(Action::Renderer) => self.open_chooser(chooser::Kind::Renderer),
             Some(Action::RenderScale) => self.open_chooser(chooser::Kind::RenderScale),
@@ -13079,8 +13181,13 @@ impl Launcher {
                 }
             }
             Some(Action::CheckForUpdates) => {
-                self.catalog.status = "Checking for updates...".into();
-                crate::updater::check_manual_in_background();
+                if crate::updater::updates_enabled() {
+                    self.catalog.status = "Checking for updates...".into();
+                    crate::updater::check_manual_in_background();
+                } else {
+                    self.catalog.status =
+                        "Volt 1.1.4 is frozen: it never checks for or installs updates.".into();
+                }
             }
             Some(Action::OpenOwnerGitHub) => {
                 if !crate::platform::open_url(crate::updater::OWNER_GITHUB_URL) {
