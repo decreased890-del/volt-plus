@@ -41,17 +41,22 @@ struct Palette {
 
 fn palette(in_world: bool, ui_alpha: f32) -> Palette {
     Palette {
-        scrim: with_alpha(rgba(18, 17, 28, if in_world { 136 } else { 168 }), ui_alpha),
-        panel_bg: with_alpha(rgba(34, 32, 48, 228), ui_alpha),
-        bar_bg: with_alpha(rgba(42, 40, 60, 234), ui_alpha),
-        border_subtle: with_alpha(rgba(255, 255, 255, 58), ui_alpha),
-        border_strong: with_alpha(rgba(140, 118, 248, 235), ui_alpha),
-        accent: with_alpha(rgba(116, 92, 235, 255), ui_alpha),
-        accent_hi: with_alpha(rgba(140, 118, 248, 255), ui_alpha),
-        accent_edge: with_alpha(rgba(180, 164, 255, 230), ui_alpha),
-        text_primary: with_alpha(rgba(248, 247, 255, 255), ui_alpha),
-        text_muted: with_alpha(rgba(188, 186, 206, 255), ui_alpha),
-        text_dim: with_alpha(rgba(136, 134, 154, 255), ui_alpha),
+        // Liquid Glass on Black: a flat void, sheets of frosted glass, aqua liquid for live
+        // states and white ink. `in_world` no longer tints anything — the world is not drawn.
+        scrim: {
+            let _ = in_world;
+            with_alpha(rgba(0, 0, 0, 255), ui_alpha)
+        },
+        panel_bg: with_alpha(rgba(255, 255, 255, 14), ui_alpha),
+        bar_bg: with_alpha(rgba(255, 255, 255, 22), ui_alpha),
+        border_subtle: with_alpha(rgba(255, 255, 255, 40), ui_alpha),
+        border_strong: with_alpha(rgba(255, 255, 255, 96), ui_alpha),
+        accent: with_alpha(rgba(111, 243, 214, 255), ui_alpha),
+        accent_hi: with_alpha(rgba(158, 255, 233, 255), ui_alpha),
+        accent_edge: with_alpha(rgba(220, 255, 250, 230), ui_alpha),
+        text_primary: with_alpha(rgba(255, 255, 255, 255), ui_alpha),
+        text_muted: with_alpha(rgba(145, 152, 158, 255), ui_alpha),
+        text_dim: with_alpha(rgba(112, 119, 125, 255), ui_alpha),
     }
 }
 
@@ -515,7 +520,7 @@ impl VoltModsUi {
             }
             let rx = rect.x + side_dx;
             if selected {
-                batch.fill(atlas, rx, rect.y, rect.w, rect.h, with_alpha(rgba(60, 56, 86, 235), ui_alpha));
+                batch.fill(atlas, rx, rect.y, rect.w, rect.h, with_alpha(rgba(255, 255, 255, 16), ui_alpha));
             } else if self.tab_hover[i] > 0.02 {
                 batch.fill(
                     atlas,
@@ -557,7 +562,7 @@ impl VoltModsUi {
             fb.y,
             fb.w,
             fb.h,
-            lerp_color(pal.bar_bg, with_alpha(rgba(60, 56, 86, 235), ui_alpha), self.folder_hover),
+            lerp_color(pal.bar_bg, with_alpha(rgba(255, 255, 255, 26), ui_alpha), self.folder_hover),
         );
         draw_border(
             batch,
@@ -679,8 +684,8 @@ impl VoltModsUi {
                 continue;
             }
             let installed = &s.mods.installed[row.index];
-            let idle_fill = with_alpha(rgba(255, 255, 255, 20), content_alpha);
-            let active_fill = with_alpha(rgba(255, 255, 255, 44), content_alpha);
+            let idle_fill = with_alpha(rgba(255, 255, 255, 16), content_alpha);
+            let active_fill = with_alpha(rgba(111, 243, 214, 48), content_alpha);
             batch.fill(atlas, row.rect.x, dy, row.rect.w, row.rect.h, lerp_color(idle_fill, active_fill, hl));
             if is_focused || self.inspected == Some(row.index) {
                 batch.fill(atlas, row.rect.x, dy + 3.0, 2.0, row.rect.h - 6.0, with_alpha(pal.accent_hi, content_alpha));
@@ -708,7 +713,7 @@ impl VoltModsUi {
                     dy + 2.0,
                     sr.w,
                     sr.h,
-                    with_alpha(rgba(28, 26, 42, if s_hover || s_focus { 235 } else { 190 }), content_alpha),
+                    with_alpha(rgba(255, 255, 255, if s_hover || s_focus { 34 } else { 20 }), content_alpha),
                 );
                 draw_border(
                     batch,
@@ -738,11 +743,11 @@ impl VoltModsUi {
             let t_hover = in_list_y && tr.contains(cursor);
             let t_focus = self.focus == Some(ModsFocus::Mod(row.index));
             let pill_bg = if row.dead {
-                with_alpha(rgba(28, 27, 36, 180), content_alpha)
+                with_alpha(rgba(255, 255, 255, 16), content_alpha)
             } else if on {
-                with_alpha(rgba(110, 88, 228, if t_hover || t_focus { 245 } else { 205 }), content_alpha)
+                with_alpha(rgba(111, 243, 214, if t_hover || t_focus { 235 } else { 170 }), content_alpha)
             } else {
-                with_alpha(rgba(46, 43, 68, if t_hover || t_focus { 225 } else { 180 }), content_alpha)
+                with_alpha(rgba(255, 255, 255, if t_hover || t_focus { 30 } else { 18 }), content_alpha)
             };
             batch.fill(atlas, tr.x, dy + 2.0, tr.w, tr.h, pill_bg);
             draw_border(
@@ -803,13 +808,13 @@ impl VoltModsUi {
             && let Some(m) = s.mods.installed.get(idx)
         {
             let badge = if m.problem.is_some() {
-                ("ERR", rgba(242, 112, 96, 255))
+                ("ERR", rgba(255, 140, 122, 255))
             } else if m.dev {
-                ("DEV", rgba(242, 204, 96, 255))
+                ("DEV", rgba(255, 184, 107, 255))
             } else if s.mods.is_on(idx) {
-                ("ACTIVE", rgba(96, 235, 138, 255))
+                ("ACTIVE", rgba(111, 243, 214, 255))
             } else {
-                ("OFF", rgba(162, 162, 178, 255))
+                ("OFF", rgba(145, 152, 158, 255))
             };
             let badge_txt = format!("[{}]", badge.0);
             let bw = HudBatch::text_width(atlas, &badge_txt);
@@ -2052,7 +2057,7 @@ impl VoltHorizonUi {
                         pill_y,
                         pill_w,
                         pill_h,
-                        with_alpha(rgba(46, 43, 68, (175.0 + 45.0 * hl) as u8), content_alpha),
+                        with_alpha(rgba(255, 255, 255, (14.0 + 16.0 * hl) as u8), content_alpha),
                     );
                     draw_border(
                         batch,
@@ -2064,7 +2069,7 @@ impl VoltHorizonUi {
                         if is_focused || is_hovered || is_selected {
                             with_alpha(pal.border_strong, content_alpha)
                         } else {
-                            with_alpha(rgba(255, 255, 255, 58), content_alpha)
+                            with_alpha(rgba(255, 255, 255, 40), content_alpha)
                         },
                     );
                     if !is_page {

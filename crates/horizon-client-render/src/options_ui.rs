@@ -1851,16 +1851,16 @@ const fn volt_rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
     ((a as u32) << 24) | ((b as u32) << 16) | ((g as u32) << 8) | (r as u32)
 }
 
-const GLASS_PLATE: u32 = volt_rgba(46, 43, 66, 238);
-const GLASS_PLATE_HOVER: u32 = volt_rgba(68, 63, 98, 245);
-const GLASS_PLATE_OFF: u32 = volt_rgba(34, 32, 48, 232);
-const GLASS_EDGE: u32 = volt_rgba(255, 255, 255, 62);
-const GLASS_EDGE_HOVER: u32 = volt_rgba(140, 118, 248, 255);
-const GLASS_ACCENT: u32 = volt_rgba(116, 92, 235, 255);
-const GLASS_ACCENT_HI: u32 = volt_rgba(140, 118, 248, 255);
-const GLASS_ACCENT_EDGE: u32 = volt_rgba(180, 164, 255, 225);
-const GLASS_TEXT: u32 = volt_rgba(248, 247, 255, 255);
-const GLASS_MUTED: u32 = volt_rgba(182, 180, 200, 255);
+const GLASS_PLATE: u32 = volt_rgba(255, 255, 255, 20);
+const GLASS_PLATE_HOVER: u32 = volt_rgba(255, 255, 255, 32);
+const GLASS_PLATE_OFF: u32 = volt_rgba(255, 255, 255, 14);
+const GLASS_EDGE: u32 = volt_rgba(255, 255, 255, 56);
+const GLASS_EDGE_HOVER: u32 = volt_rgba(111, 243, 214, 255);
+const GLASS_ACCENT: u32 = volt_rgba(111, 243, 214, 255);
+const GLASS_ACCENT_HI: u32 = volt_rgba(158, 255, 233, 255);
+const GLASS_ACCENT_EDGE: u32 = volt_rgba(220, 255, 250, 230);
+const GLASS_TEXT: u32 = volt_rgba(255, 255, 255, 255);
+const GLASS_MUTED: u32 = volt_rgba(145, 152, 158, 255);
 
 fn glass_plate(
     batch: &mut HudBatch,
@@ -4310,7 +4310,7 @@ impl OptionsUi {
             return;
         }
         let (w, h) = (batch.width, batch.height);
-        batch.fill(atlas, 0.0, 31.0, w, 1.0, rgba(140, 118, 248, 210));
+        batch.fill(atlas, 0.0, 31.0, w, 1.0, rgba(111, 243, 214, 190));
         batch.fill(atlas, 0.0, h - 32.0, w, 1.0, rgba(255, 255, 255, 62));
         batch.fill(
             atlas,
@@ -4318,7 +4318,7 @@ impl OptionsUi {
             32.0,
             2.0,
             (h - 64.0).max(0.0),
-            rgba(116, 92, 235, 165),
+            rgba(111, 243, 214, 150),
         );
     }
     fn touch_picker_geometry(size: (f32, f32)) -> (f32, f32, f32, f32) {
@@ -4347,7 +4347,7 @@ impl OptionsUi {
         if self.selected_key.is_none() { return; }
         let size = (batch.width, batch.height);
         let (left, top, width, row_h) = Self::touch_picker_geometry(size);
-        batch.fill(atlas, 0.0, 0.0, size.0, size.1, rgba(18, 17, 28, 185));
+        batch.fill(atlas, 0.0, 0.0, size.0, size.1, rgba(0, 0, 0, 255));
         let grid_h = row_h * 8.0;
         let nav_y = top + grid_h + 6.0;
         batch.fill(
@@ -4356,7 +4356,7 @@ impl OptionsUi {
             top - 5.0,
             width + 10.0,
             grid_h + 6.0 + 32.0,
-            rgba(34, 32, 48, 240),
+            rgba(255, 255, 255, 16),
         );
         for (x, y, w, h) in [
             (left - 5.0, top - 5.0, width + 10.0, 1.0),

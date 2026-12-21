@@ -249,11 +249,13 @@ impl Columns {
     }
 }
 
-/// The backdrop: the world or menu behind, veiled so the plates read over it.
+/// The backdrop: Liquid Glass on Black. The world is not drawn or captured behind the screen at
+/// all; the interface is the glass, so the canvas is a flat, pitch-black void. `in_world` is kept
+/// for the callers that tell the shell where they came from.
 pub fn backdrop(batch: &mut HudBatch, atlas: &HudAtlas, in_world: bool, alpha: f32) {
+    let _ = in_world;
     let (w, h) = (batch.width, batch.height);
-    ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
-    style::fill(batch, atlas, [0.0, 0.0, w, h], with_alpha(shade::veil(), alpha));
+    style::fill(batch, atlas, [0.0, 0.0, w, h], with_alpha(0xFF00_0000, alpha));
 }
 
 /// The mark and the screen's name over the search field.
@@ -359,13 +361,11 @@ pub fn page_tab(
         crate::widgets::target_as([px, py, pw, ph], crate::widgets::Kind::Tab(open));
     }
     if lit > 0.01 {
-        style::fill(
-            batch,
-            atlas,
-            [px, py, pw, ph],
-            with_alpha(shade::open(), alpha * lit),
-        );
-        // The bar beside the open page: white, as the light screens draw it.
+        // The open page: a pill of aqua liquid under glass, its rim catching the light.
+        let pill = [px, py, pw, ph];
+        style::fill(batch, atlas, pill, with_alpha(shade::open(), alpha * lit));
+        glass_rim(batch, atlas, pill, alpha * lit);
+        // The bar beside it: the accent, as the glass screens draw it.
         style::fill(
             batch,
             atlas,
@@ -421,22 +421,35 @@ pub fn plate(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, heading: &s
     );
 }
 
-/// The plate and the strip under it, painted before their contents.
+/// The plate and the strip under it, painted before their contents: two sheets of glass, a lit rim
+/// along their top and left and a dim one along their bottom and right.
 pub fn panels(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, alpha: f32) {
-    style::fill(batch, atlas, cols.plate, with_alpha(shade::glass(), alpha));
-    style::ring(batch, atlas, cols.plate, with_alpha(shade::edge(), alpha));
-    style::fill(batch, atlas, cols.dock, with_alpha(shade::glass(), alpha));
-    style::ring(batch, atlas, cols.dock, with_alpha(shade::edge(), alpha));
+    for rect in [cols.plate, cols.dock] {
+        style::fill(batch, atlas, rect, with_alpha(shade::glass(), alpha));
+        glass_rim(batch, atlas, rect, alpha);
+    }
+}
+
+/// The bright top-left and dim bottom-right rims of a sheet of glass, 1 px inside its edge: what
+/// makes the glass read as a solid in front of the black rather than a flat tint.
+pub fn glass_rim(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4], alpha: f32) {
+    let [x, y, w, h] = rect;
+    if w < 3.0 || h < 3.0 {
+        return;
+    }
+    let hi = with_alpha(shade::rim_hi(), alpha);
+    let lo = with_alpha(shade::rim_lo(), alpha);
+    style::fill(batch, atlas, [x, y, w, 1.0], hi);
+    style::fill(batch, atlas, [x, y + 1.0, 1.0, h - 2.0], hi);
+    style::fill(batch, atlas, [x, y + h - 1.0, w, 1.0], lo);
+    style::fill(batch, atlas, [x + w - 1.0, y + 1.0, 1.0, h - 2.0], lo);
 }
 
 /// A group's panel on the plate, its rows on it.
 pub fn group_panel(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32, h: f32, alpha: f32) {
-    style::fill(
-        batch,
-        atlas,
-        [cols.list_x, y, cols.list_w, h],
-        with_alpha(shade::group(), alpha),
-    );
+    let rect = [cols.list_x, y, cols.list_w, h];
+    style::fill(batch, atlas, rect, with_alpha(shade::group(), alpha));
+    glass_rim(batch, atlas, rect, alpha);
 }
 
 /// The list's scroller on the plate's right edge: a faint track, and the thumb for `content`
@@ -626,82 +639,88 @@ pub fn wrap(atlas: &HudAtlas, description: &str, width: f32, lines: usize) -> Ve
     out
 }
 
-/// The plates' own colours. A light, classic screen: a pale plate over the world, white text on
-/// it with its shadow, white rules between rows, black wells for the search field, and grey
-/// buttons at the foot, the way Minecraft's own menus read over a bright backdrop. `graphics_style`
-/// still names the colours of the screens that do not share this frame.
+/// The plates' own colours: Liquid Glass on Black. Every surface is a sheet of glass floating in a
+/// black void — a faint white tint, a bright rim along its top and left, a dim one bottom and right,
+/// and the aqua accent for what is open, on or pointed at. Nothing here tints the background: the
+/// black stays black, and the glass reads by its edges rather than by what is behind it.
 #[allow(dead_code)]
 mod shade {
     use crate::hud::rgba;
 
-    /// A plate: a thin charcoal wash, so the world still shows through it and white text keeps
-    /// its contrast over a bright one.
+    /// A sheet of glass: a thin white wash over the black.
     pub fn glass() -> u32 {
-        rgba(58, 60, 60, 150)
+        rgba(255, 255, 255, 14)
     }
-    /// A plate's edge: a thin pale line, as the light screens draw it.
+    /// A plate's edge: the dim rim on its bottom and right.
     pub fn edge() -> u32 {
-        rgba(255, 255, 255, 74)
+        rgba(255, 255, 255, 24)
     }
-    /// The veil over the backdrop, under the plates: it lightens the world a little rather than
-    /// burying it.
+    /// The bright rim along a sheet's top and left, where the light catches the glass.
+    pub fn rim_hi() -> u32 {
+        rgba(255, 255, 255, 96)
+    }
+    /// The dim rim along its bottom and right.
+    pub fn rim_lo() -> u32 {
+        rgba(255, 255, 255, 22)
+    }
+    /// The backdrop is already black: nothing veils it.
     pub fn veil() -> u32 {
-        rgba(255, 255, 255, 70)
+        rgba(0, 0, 0, 0)
     }
-    /// A sunk well: the search field, the slider's trough.
+    /// A sunk well: the search field, a slider's trough. Darker glass, so it reads as a hollow.
     pub fn well() -> u32 {
-        rgba(0, 0, 0, 232)
+        rgba(255, 255, 255, 8)
     }
     /// A well's edge.
     pub fn well_edge() -> u32 {
-        rgba(255, 255, 255, 110)
+        rgba(255, 255, 255, 60)
     }
-    /// A group's panel on the plate: a shade lighter than the plate, so a group reads as one.
+    /// A group's panel on the plate: a touch lighter, so a group reads as one sheet.
     pub fn group() -> u32 {
-        rgba(255, 255, 255, 26)
+        rgba(255, 255, 255, 10)
     }
-    /// The ruled line between two settings of a group.
+    /// The ruled line between two settings of a group: the glass's own hairline.
     pub fn rule() -> u32 {
-        rgba(255, 255, 255, 54)
+        rgba(255, 255, 255, 18)
     }
     /// The rule under a plate's heading.
     pub fn head_rule() -> u32 {
-        rgba(255, 255, 255, 120)
+        rgba(255, 255, 255, 34)
     }
-    /// The page the page list has open: no plate, a white bar beside it (the list draws that).
+    /// The page the page list has open: aqua liquid under glass (the list draws the bar beside it).
     pub fn open() -> u32 {
-        rgba(255, 255, 255, 20)
+        rgba(111, 243, 214, 34)
     }
     /// A row lit under the pointer.
     pub fn hover() -> u32 {
-        rgba(255, 255, 255, 46)
+        rgba(255, 255, 255, 26)
     }
-    /// A scroller's track, and its thumb.
+    /// A scroller's track, and its thumb: a droplet of the accent.
     pub fn track() -> u32 {
-        rgba(255, 255, 255, 190)
+        rgba(111, 243, 214, 220)
     }
     /// The scroller's track behind its thumb.
     pub fn groove() -> u32 {
-        rgba(0, 0, 0, 120)
+        rgba(255, 255, 255, 16)
     }
-    /// A button's face, at rest and under the pointer: vanilla's grey.
+    /// A button's face, at rest and under the pointer: glass, not vanilla's grey.
     pub fn button() -> u32 {
-        rgba(148, 148, 148, 245)
+        rgba(255, 255, 255, 20)
     }
     pub fn button_hover() -> u32 {
-        rgba(178, 178, 178, 250)
+        rgba(255, 255, 255, 34)
     }
-    /// A button's dark edge, and the light line along its top.
+    /// A button's edge, and the light line along its top.
     pub fn button_edge() -> u32 {
-        rgba(20, 20, 20, 235)
+        rgba(255, 255, 255, 38)
     }
     pub fn button_lip() -> u32 {
-        rgba(255, 255, 255, 130)
+        rgba(255, 255, 255, 88)
     }
 }
 
-/// The colours the screens that share this frame paint their contents with, so the list, its group
-/// names and its values read alike on the light plate whatever the backdrop shows.
+/// The colours the screens that share this frame paint their contents with: white ink on the glass,
+/// muted grey for descriptions and group names, and the aqua accent for values, sliders and focus.
 #[allow(dead_code)]
 pub mod ink {
     use crate::hud::rgba;
@@ -712,44 +731,44 @@ pub mod ink {
     }
     /// A name whose setting cannot be changed here, and the descriptions.
     pub fn dim() -> u32 {
-        rgba(206, 206, 206, 240)
+        rgba(145, 152, 158, 255)
     }
     /// A group's name over its panel.
     pub fn group() -> u32 {
-        rgba(255, 255, 255, 245)
+        rgba(138, 144, 149, 255)
     }
     /// The rule between two rows of a group.
     pub fn rule() -> u32 {
-        rgba(255, 255, 255, 54)
+        rgba(255, 255, 255, 18)
     }
     /// A row's plate, lit under the pointer or held by the keyboard.
     pub fn hover() -> u32 {
-        rgba(255, 255, 255, 46)
+        rgba(255, 255, 255, 26)
     }
-    /// The bar beside the row the keyboard is on.
+    /// The bar beside the row the keyboard is on, and beside the open page: the accent.
     pub fn focus() -> u32 {
-        rgba(255, 255, 255, 255)
+        rgba(111, 243, 214, 255)
     }
-    /// A value's own control: a grey button face, its edge, and its edge under the pointer.
+    /// A value's own control: a sheet of glass, its rim, and its rim under the pointer.
     pub fn control() -> u32 {
-        rgba(148, 148, 148, 245)
+        rgba(255, 255, 255, 20)
     }
     pub fn control_edge() -> u32 {
-        rgba(20, 20, 20, 235)
+        rgba(255, 255, 255, 44)
     }
     pub fn control_lit() -> u32 {
-        rgba(255, 255, 255, 255)
+        rgba(255, 255, 255, 120)
     }
-    /// The arrows beside a value, and the value's own text on a grey control.
+    /// The arrows beside a value, and the value's own text.
     pub fn arrow() -> u32 {
-        rgba(238, 238, 238, 250)
+        rgba(240, 247, 249, 250)
     }
-    /// A slider's trough and its filled part.
+    /// A slider's trough and its filled part: dark glass, then the aqua liquid.
     pub fn trough() -> u32 {
-        rgba(0, 0, 0, 190)
+        rgba(255, 255, 255, 22)
     }
     pub fn fill() -> u32 {
-        rgba(255, 255, 255, 235)
+        rgba(111, 243, 214, 235)
     }
 }
 /// `color` at `alpha` (0 to 1), keeping its hue: the HUD's colours are `0xAABBGGRR`.
