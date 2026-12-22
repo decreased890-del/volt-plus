@@ -8448,7 +8448,7 @@ index 28b5c4a4..b1662294 100644
                  self.settings
                      .custom_buttons
 diff --git a/crates/sunrise-client-render/src/android_controls/layout.rs b/crates/sunrise-client-render/src/android_controls/layout.rs
-index 6e298e34..62980d82 100644
+index 6e298e34..d60b7f6d 100644
 --- a/crates/sunrise-client-render/src/android_controls/layout.rs
 +++ b/crates/sunrise-client-render/src/android_controls/layout.rs
 @@ -511,6 +511,10 @@ pub struct Settings {
@@ -8462,7 +8462,15 @@ index 6e298e34..62980d82 100644
      /// Explicit Mouse-button hide override, retained across launches.
      pub virtual_mouse_hidden: bool,
      #[serde(default)]
-@@ -767,12 +771,26 @@ impl Settings {
+@@ -676,6 +680,7 @@ impl Default for Settings {
+             inventory_controls: false,
+             virtual_mouse_enabled: false,
+             keyboard_button: false,
++            gui_hidden: false,
+             virtual_mouse_hidden: true,
+             disable_game_animations: false,
+             resolution_scale_percent: default_res_scale(),
+@@ -767,12 +772,26 @@ impl Settings {
      }
  
      pub fn load() -> Self {
@@ -8490,7 +8498,7 @@ index 6e298e34..62980d82 100644
              .unwrap_or_default();
          s.sanitize();
          if s.control_style == ControlStyle::GoyControl && s.custom_buttons.is_empty() {
-@@ -858,7 +876,7 @@ impl Settings {
+@@ -858,7 +877,7 @@ impl Settings {
              self.toggle_sprint = latched;
          }
          self.virtual_mouse_sensitivity = if self.virtual_mouse_sensitivity.is_finite() {
@@ -8499,7 +8507,7 @@ index 6e298e34..62980d82 100644
          } else {
              1.0
          };
-@@ -873,7 +891,7 @@ impl Settings {
+@@ -873,7 +892,7 @@ impl Settings {
              default_pointer_scale()
          };
          self.gyro_sensitivity = if self.gyro_sensitivity.is_finite() {
@@ -8508,7 +8516,7 @@ index 6e298e34..62980d82 100644
          } else {
              1.0
          };
-@@ -887,13 +905,13 @@ impl Settings {
+@@ -887,13 +906,13 @@ impl Settings {
          if !self.sensitivity.is_finite() {
              self.sensitivity = 1.0;
          }
@@ -8524,7 +8532,7 @@ index 6e298e34..62980d82 100644
              } else {
                  1.0
              };
-@@ -918,7 +936,7 @@ impl Settings {
+@@ -918,7 +937,7 @@ impl Settings {
          } else {
              32.0
          };
@@ -8533,7 +8541,7 @@ index 6e298e34..62980d82 100644
          for button in &mut self.custom_buttons {
              if button.key.is_empty() {
                  button.key = "key.keyboard.unknown".into();
-@@ -932,6 +950,7 @@ impl Settings {
+@@ -932,6 +951,7 @@ impl Settings {
                  // Enforce strict single-binding exclusivity in MCPE mode (Keyboard OR Mouse)
                  button.second_key.clear();
                  button.third_key.clear();
@@ -8541,7 +8549,7 @@ index 6e298e34..62980d82 100644
              }
              for p in &mut button.layouts {
                  p.sanitize();
-@@ -999,7 +1018,7 @@ impl Settings {
+@@ -999,7 +1019,7 @@ impl Settings {
          } else {
              Self::ensure_system_storage(home, self.control_style);
          }
@@ -8550,7 +8558,7 @@ index 6e298e34..62980d82 100644
      }
      pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
          if let Some(parent) = path.parent()
-@@ -1007,9 +1026,19 @@ impl Settings {
+@@ -1007,9 +1027,19 @@ impl Settings {
          {
              std::fs::create_dir_all(parent)?;
          }
@@ -8573,7 +8581,7 @@ index 6e298e34..62980d82 100644
      }
      pub fn sanitize_profile_name(name: &str) -> String {
          let cleaned: String = name
-@@ -1284,7 +1313,7 @@ impl Settings {
+@@ -1284,7 +1314,7 @@ impl Settings {
          if self.control_style == style && self.preset_id == clean {
              self.preset_name = preset.preset_name.clone();
              self.preset_description = preset.preset_description.clone();
@@ -8582,7 +8590,7 @@ index 6e298e34..62980d82 100644
          }
          Ok(PresetMeta {
              id: clean,
-@@ -1322,7 +1351,7 @@ impl Settings {
+@@ -1322,7 +1352,7 @@ impl Settings {
              self.select_preset(game_home, style, "default");
              Ok(())
          } else {
@@ -8591,7 +8599,7 @@ index 6e298e34..62980d82 100644
          }
      }
  
-@@ -1383,7 +1412,7 @@ impl Settings {
+@@ -1383,7 +1413,7 @@ impl Settings {
          loaded.show_control_hub = prev_hub;
          loaded.auto_jump = prev_auto_jump;
          *self = loaded;
@@ -8600,7 +8608,7 @@ index 6e298e34..62980d82 100644
      }
  
      /// Switches between MCPE and GoyControl.
-@@ -1435,7 +1464,7 @@ impl Settings {
+@@ -1435,7 +1465,7 @@ impl Settings {
          loaded.show_control_hub = prev_hub;
          loaded.auto_jump = prev_auto_jump;
          *self = loaded;
@@ -8609,7 +8617,7 @@ index 6e298e34..62980d82 100644
      }
  
      /// Control Editor Save Option A: Replace the currently selected user-created preset.
-@@ -1458,7 +1487,7 @@ impl Settings {
+@@ -1458,7 +1488,7 @@ impl Settings {
          self.sanitize();
          let target = Self::system_dir(game_home, self.control_style).join(format!("{clean}.json"));
          self.save_to(&target)?;
@@ -8618,7 +8626,7 @@ index 6e298e34..62980d82 100644
      }
  
      /// Control Editor Save Option B: Save the current editor layout as a new independent preset
-@@ -1502,7 +1531,7 @@ impl Settings {
+@@ -1502,7 +1532,7 @@ impl Settings {
          self.sanitize();
          let target = Self::system_dir(game_home, style).join(format!("{new_id}.json"));
          self.save_to(&target)?;
@@ -8627,7 +8635,7 @@ index 6e298e34..62980d82 100644
          Ok(PresetMeta {
              id: new_id,
              name: display_name,
-@@ -1513,7 +1542,7 @@ impl Settings {
+@@ -1513,7 +1543,7 @@ impl Settings {
      }
  
      pub fn list_profiles(game_home: &std::path::Path) -> Vec<String> {
@@ -8636,7 +8644,7 @@ index 6e298e34..62980d82 100644
          Self::list_presets(game_home, active.control_style)
              .into_iter()
              .map(|p| p.id)
-@@ -1533,7 +1562,7 @@ impl Settings {
+@@ -1533,7 +1563,7 @@ impl Settings {
              let def = Self::default_for_style(style);
              let target = dir.join("default.json");
              let _ = def.save_to(&target);
@@ -8645,7 +8653,7 @@ index 6e298e34..62980d82 100644
              return Ok(target);
          }
          let mut copy = self.clone();
-@@ -1548,7 +1577,7 @@ impl Settings {
+@@ -1548,7 +1578,7 @@ impl Settings {
          }
          let target = dir.join(format!("{clean}.json"));
          copy.save_to(&target)?;
@@ -8654,7 +8662,7 @@ index 6e298e34..62980d82 100644
          let _ = copy.save_to(&active_file);
          Ok(target)
      }
-@@ -1595,8 +1624,11 @@ impl Settings {
+@@ -1595,8 +1625,11 @@ impl Settings {
                  key: k1.into(),
                  second_key: k2.into(),
                  third_key: String::new(),
@@ -8667,7 +8675,7 @@ index 6e298e34..62980d82 100644
                  layouts: [p; 3],
              }
          };
-@@ -1938,11 +1970,11 @@ impl Settings {
+@@ -1938,11 +1971,11 @@ impl Settings {
          if !self.is_default_preset() {
              let _ = self.save_profile(game_home, &self.preset_id);
          }
@@ -8681,7 +8689,7 @@ index 6e298e34..62980d82 100644
          let mut loaded = Self::load_preset(game_home, active.control_style, name);
          loaded.active_mcpe_preset = active.active_mcpe_preset;
          loaded.active_goy_preset = active.active_goy_preset;
-@@ -1961,7 +1993,7 @@ impl Settings {
+@@ -1961,7 +1994,7 @@ impl Settings {
              ControlStyle::Mcpe => loaded.active_mcpe_preset = loaded.preset_id.clone(),
              ControlStyle::GoyControl => loaded.active_goy_preset = loaded.preset_id.clone(),
          }
@@ -8690,7 +8698,7 @@ index 6e298e34..62980d82 100644
          loaded
      }
      pub fn export_profile(
-@@ -1981,7 +2013,9 @@ impl Settings {
+@@ -1981,7 +2014,9 @@ impl Settings {
          Ok(exported)
      }
      pub fn crosshair(&self) -> bool {
