@@ -176,6 +176,8 @@ pub struct Columns {
     pub list_w: f32,
     pub top: f32,
     pub bottom: f32,
+    /// The rail down the left: the mark, the search field, the page tabs and Done.
+    pub rail: [f32; 4],
     /// The foot's Done button, and where Undo and Apply sit over it.
     pub done: [f32; 4],
     /// The strip's lines of description.
@@ -186,28 +188,38 @@ impl Columns {
     /// A screen `w` by `h` GUI pixels. `pages` is how many places the page list has, which decides
     /// whether the foot needs room above the list.
     pub fn of(w: f32, h: f32, _pages: usize) -> Self {
-        let side_w = CONTROL_W;
-        let gap = if w >= 560.0 { 16.0 } else { 8.0 };
-        let pw = (w - 16.0 - side_w - gap).min(432.0).floor();
-        let side_x = ((w - side_w - gap - pw) / 2.0).floor();
-        let px = side_x + side_w + gap;
-        // A short screen (a 720p window at scale 3) gives the margin to the list.
-        let side_y = if h >= 300.0 { 24.0 } else { 8.0 };
-        let dock = [px, h - 8.0 - DOCK_H, pw, DOCK_H];
-        let plate = [px, side_y, pw, dock[1] - 4.0 - side_y];
-        let search = [side_x, side_y + 28.0, side_w, style::STYLE.search_height];
-        let done = [side_x, h - 8.0 - 20.0, side_w, 20.0];
+        // A rail down the left carries the mark, the search field, the page tabs and Done; the
+        // plate beside it carries the open page, its rows and the strip that describes them. The
+        // plate takes what width is left rather than a fixed column, so a phone in landscape
+        // spends its width on the settings instead of on the margins.
+        let margin = if w >= 560.0 { 12.0 } else { 6.0 };
+        let top = if h >= 300.0 { 10.0 } else { 6.0 };
+        let bottom = (h - 8.0).max(top + 60.0);
+        let side_w = (w * 0.3).clamp(76.0, CONTROL_W).floor();
+        let rail = [margin, top, side_w, bottom - top];
+        let px = margin + side_w + 6.0;
+        let pw = (w - margin - px).max(120.0).floor();
+        let dock = [px, bottom - DOCK_H, pw, DOCK_H];
+        let plate = [px, top, pw, (dock[1] - 4.0 - top).max(60.0)];
+        let search = [
+            rail[0] + 6.0,
+            top + 24.0,
+            (side_w - 12.0).max(40.0),
+            style::STYLE.search_height,
+        ];
+        let done = [rail[0] + 6.0, bottom - 6.0 - 20.0, (side_w - 12.0).max(40.0), 20.0];
         let pages_top = search[1] + search[3] + 6.0;
         Self {
-            side_x,
-            side_y,
+            side_x: rail[0] + 6.0,
+            side_y: top,
             search,
             pages_top,
             plate,
             dock,
+            rail,
             list_x: px + 8.0,
             list_w: pw - 16.0 - SCROLLER_W - 2.0,
-            top: side_y + 30.0,
+            top: top + 26.0,
             bottom: plate[1] + plate[3] - 6.0,
             done,
             note_lines: 2,
@@ -231,9 +243,9 @@ impl Columns {
     /// The rect of place `index` in the page list.
     pub fn page_rect(&self, index: usize) -> [f32; 4] {
         [
-            self.side_x,
+            self.rail[0] + 4.0,
             self.pages_top + index as f32 * PAGE_STEP,
-            CONTROL_W,
+            (self.rail[2] - 8.0).max(40.0),
             CONTROL_H,
         ]
     }
@@ -260,18 +272,18 @@ pub fn backdrop(batch: &mut HudBatch, atlas: &HudAtlas, in_world: bool, alpha: f
 
 /// The mark and the screen's name over the search field.
 pub fn mark(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, title: &str, dx: f32, alpha: f32) {
-    let (x, y) = (cols.side_x + dx, cols.side_y);
-    // A small white square for the mark, then the screen's own name under it: the light screens
-    // carry no panel here, only text over the backdrop.
-    style::fill(batch, atlas, [x, y + 1.0, 7.0, 7.0], with_alpha(ink::text(), alpha));
-    let volt = Text::literal("Volt+");
-    batch.text_styled(atlas, &volt, x + 11.0, y, with_alpha(ink::text(), alpha), true);
-    let title = Text::literal(title);
+    let (x, y) = (cols.side_x + dx, cols.side_y + 4.0);
+    // The mark is the accent's tile with the wordmark cut out of it, then the screen's own name
+    // under the tile: what the design's rail puts at its top.
+    style::fill(batch, atlas, [x, y, 11.0, 11.0], with_alpha(ink::focus(), alpha));
+    let volt = Text::literal("V+");
+    batch.text_styled(atlas, &volt, x + 1.0, y + 2.0, with_alpha(ink::on_accent(), alpha), true);
+    let title = Text::literal(fit(atlas, title, cols.rail[2] - 12.0).to_owned());
     batch.text_styled(
         atlas,
         &title,
         x,
-        y + 10.0,
+        y + 14.0,
         with_alpha(ink::dim(), alpha),
         true,
     );
@@ -424,7 +436,7 @@ pub fn plate(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, heading: &s
 /// The plate and the strip under it, painted before their contents: two sheets of glass, a lit rim
 /// along their top and left and a dim one along their bottom and right.
 pub fn panels(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, alpha: f32) {
-    for rect in [cols.plate, cols.dock] {
+    for rect in [cols.rail, cols.plate, cols.dock] {
         style::fill(batch, atlas, rect, with_alpha(shade::glass(), alpha));
         glass_rim(batch, atlas, rect, alpha);
     }
@@ -762,6 +774,10 @@ pub mod ink {
     /// The arrows beside a value, and the value's own text.
     pub fn arrow() -> u32 {
         rgba(240, 247, 249, 250)
+    }
+    /// The ink on the accent: the wordmark in the rail's tile.
+    pub fn on_accent() -> u32 {
+        rgba(4, 24, 26, 255)
     }
     /// A slider's trough and its filled part: dark glass, then the aqua liquid.
     pub fn trough() -> u32 {
