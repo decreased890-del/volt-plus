@@ -80,9 +80,9 @@ class VoltUiTests(unittest.TestCase):
 
     def test_patch_is_limited_to_reviewed_runtime_files(self):
         patch = ui.PATCH.read_text()
-        # 104 reviewed runtime files, plus the five that Volt Settings' and Video Settings' End
-        # design touches (`volt_video_ui.rs` is a new file).
-        self.assertEqual(patch.count('--- a/'), 117)
+        # 104 reviewed runtime files, plus the nine that Volt Settings' and Video Settings' End
+        # design and their tests touch (`volt_video_ui.rs` is a new file).
+        self.assertEqual(patch.count('--- a/'), 113)
         self.assertEqual(patch.count('--- /dev/null'), 4)
         # The other option pages keep the menu background: no black canvas.
         self.assertNotIn('graphics_style::void()', patch)

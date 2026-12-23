@@ -17,22 +17,19 @@ unmodified stock engine.
 
 ## Reviewed patch summary (107 files)
 
-- **Volt settings look, Liquid Glass on Black (`sunrise_look.rs`, `graphics_style.rs`,
-  `settings_shell.rs`, `options_ui/draw.rs`)**: every settings screen sits on a flat `#000000`
-  canvas — the world is not drawn behind it — and each surface is a sheet of glass: a `white 5.5%`
-  tint, a `white 38%` rim along the top and left, a `white 9%` one along the bottom and right, and
-  aqua `#6ff3d6` liquid for the open tab, the focused well, sliders and the scrollbar thumb. Ink is
-  `#f4fbff`, descriptions `#8f9ba1`, cost badges aqua/amber/coral. Vanilla's tiled list background
-  and sprite scroller are replaced by the glass fills, so the rows read as stacked cards floating in
-  the void (mockups: `docs/mockups/liquid-glass-*.png`, spec: `docs/mockups/liquid-glass-overhaul.md`).
-- **Settings shell layout (`settings_shell.rs`)**: a split-pane inspector. A rail down the left holds
-  the `V+` tile, the screen's name, the page tabs one under another (the open one on a tinted chip
-  with the accent's bar on the rail's edge) and Undo/Done at its foot; the plate beside it holds the
-  open page's name in its head, the search field under that name, three quick switches at the head's
-  right and the rows on one ruled sheet — a hairline under each `20 dp` row instead of a card a row —
-  with the description strip at its foot. The switches are `GUI`, `MOUSE` and `PRI`: `GUI` takes
-  every on-screen control off the display and back (`android_controls::Settings::gui_hidden`),
-  `MOUSE` toggles the virtual pointer and `PRI` animation-free priority mode.
+- **Volt Settings and Video Settings look (`graphics_style.rs`, `settings_shell.rs`,
+  `options_ui/draw.rs`)**: an End night sky (`assets/volt-sky.png`, `assets/video-sky.png`) fills the
+  whole screen, under flat translucent violet surfaces with lavender `#C9A7FF` for the open tab,
+  switches and sliders and cream `#F1EBB4` for values. The other option pages keep vanilla's menu
+  background, so none of them is black (mockups: `docs/mockups/overhaul-2026-12-*.png`).
+- **Settings shell layout (`settings_shell.rs`, `sunrise_ui.rs`, `volt_video_ui.rs`)**: the screen's
+  name at the top left, the search field, Undo and Done at the top right, the page tabs across and
+  the settings under them, with the description strip at the foot. Volt Settings has a tab with an
+  icon for each page and two columns of cards; Video Settings has five tabs in one bar, the Fast,
+  Fancy, Fabulous and Custom presets under it and one panel of ruled rows. At the strip's right are
+  the three quick switches: `GUI` takes every on-screen control off the display and back
+  (`android_controls::Settings::gui_hidden`), `MOUSE` toggles the virtual pointer and `PRI`
+  animation-free priority mode.
 - **Options root (`options_ui/layout.rs`, `options_ui.rs`)**: the Credits & Attribution button is
   gone from the options list, and the settings page is reachable as `Volt Settings...` (the two
   slots vanilla gives Telemetry and Credits hold Volt Settings and Mods).

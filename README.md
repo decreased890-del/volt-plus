@@ -166,11 +166,11 @@ Resource Packs**.
 
 The game installs the pack into the game folder's `resourcepacks/Nexora/` on
 **every** launch, so **Options → Resource Packs always lists it** and the player
-turns it on and off there like any other pack — that screen is the switch. The
-only thing the game does by itself is put it on the stack the first time it sees
-it (`.nexora-pack-seen` in the game folder marks that), so a fresh install looks
-like Nexora without anyone hunting for a toggle; after that `options.txt` is the
-truth and nothing overrides the player's choice.
+turns it on and off there like any other pack — that screen is the switch. It is
+off by default, so the game looks like vanilla out of the box. Earlier builds put
+it on the stack by themselves the first time (`.nexora-pack-seen` in the game
+folder marks that); such a folder has it taken off once, and after that
+`options.txt` is the truth and nothing overrides the player's choice.
 
 The Android build packages the pack as `nexora.zip` in the APK's assets and unpacks
 it into app storage, which is where the game installs it from. For a desktop run
