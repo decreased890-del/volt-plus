@@ -277,7 +277,7 @@ class AndroidRustBundleTests(unittest.TestCase):
         launcher_activity = (starling_pkg / "LauncherActivity.java").read_text(encoding="utf-8")
         # v0.9.3 waits for the old game process through ActivityManager, not /proc alone.
         self.assertIn("private boolean alive(int pid)", launcher_activity)
-        self.assertIn('new File("/proc/" + after).exists()', launcher_activity)
+        self.assertIn('i < 100 && alive(after)', launcher_activity)
         self.assertIn("StarlingActivity.consumeLauncherOpen(this)", launcher_activity)
         self.assertIn("StarlingActivity.openHostLauncher(this)", launcher_activity)
         self.assertIn("StarlingActivity.directGameIntent(this, requested)", launcher_activity)

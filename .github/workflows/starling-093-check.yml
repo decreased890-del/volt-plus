@@ -1,4 +1,4 @@
-# Temporary: builds this branch's bundled engine without secrets, releases or cache writes.
+# Temporary: builds this branch without secrets, releases or cache writes; removed once it passes.
 name: Starling 0.9.3 build check
 on:
   push:
