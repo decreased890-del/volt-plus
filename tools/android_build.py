@@ -134,7 +134,7 @@ def main():
     parser.add_argument('--gradle', type=Path, help='Gradle 8.14 executable (otherwise discover the cached distribution)')
     parser.add_argument('--check', action='store_true', help='Only type-check the Android target')
     parser.add_argument('--clippy', action='store_true', help='Run Android Clippy with warnings denied')
-    parser.add_argument('--starling-apk', type=Path, help='Local prebuilt Starling v0.9.1 APK override for offline packaging')
+    parser.add_argument('--starling-apk', type=Path, help='Local prebuilt Starling v0.9.3 APK override for offline packaging')
     parser.add_argument('--bootstrap', type=Path, help=argparse.SUPPRESS)  # Old scripts: no longer used.
     args = parser.parse_args()
     if args.debug_apk and (args.public or args.release_candidate or args.release_version_code is not None):
@@ -250,7 +250,7 @@ def main():
         f"{len(starling_result['assets'])} assets",
         flush=True,
     )
-    # Retain v0.9.1's Java/compiler/GPU helpers and assets. On arm64-v8a with stock dynamic
+    # Retain v0.9.3's Java/compiler/GPU helpers and assets. On arm64-v8a with stock dynamic
     # dylibs, preserve `libsunrise_stock.so` + shared dylibs untouched and build Volt's dynamic
     # hybrid engine (`libsunrise_volt.so`, `libsunrise_mod_volt*.so`, and the thin trampoline
     # `libsunrise_android.so`) so API-only native mods load directly in Volt UI. On other ABIs
@@ -266,12 +266,12 @@ def main():
     )
     if args.abi == 'arm64-v8a' and not kept_stock and not custom_starling:
         raise RuntimeError(
-            'Expected official Starling v0.9.1 arm64-v8a dynamic runtime libraries '
+            'Expected official Starling v0.9.3 arm64-v8a dynamic runtime libraries '
             '(libemutls.so and libsunrise_mod_host*.so) alongside libsunrise_android.so'
         )
     if args.abi == 'arm64-v8a' and kept_stock:
         print(
-            f"Preserved stock Starling v0.9.1 dynamic runtime ({volt_engine_ui.STOCK_LIBRARY}) "
+            f"Preserved stock Starling v0.9.3 dynamic runtime ({volt_engine_ui.STOCK_LIBRARY}) "
             f"for {args.abi}; building dynamic hybrid Volt engine",
             flush=True,
         )

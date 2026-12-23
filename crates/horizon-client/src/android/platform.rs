@@ -851,7 +851,7 @@ pub fn apply_high_refresh_rate(preferred_hz: u16) {
     });
 }
 
-/// Whether launching `player_folder` will run stock Starling v0.9.1 for active Compile v2 mods.
+/// Whether launching `player_folder` will run stock Starling v0.9.3 for active Compile v2 mods.
 pub fn is_stock_runtime_pending(player_folder: &std::path::Path) -> bool {
     let player_str = player_folder.to_string_lossy().into_owned();
     with_context(|env, activity| {
@@ -898,7 +898,7 @@ pub fn pending_mixin_mods(player_folder: &std::path::Path) -> String {
     .unwrap_or_default()
 }
 
-/// Opens an explicit confirmation dialog before opting `player_folder` into the base v0.9.1 runtime.
+/// Opens an explicit confirmation dialog before opting `player_folder` into the base v0.9.3 runtime.
 pub fn confirm_compat_runtime(player_folder: &std::path::Path) {
     let player_str = player_folder.to_string_lossy().into_owned();
     let _ = with_context(|env, activity| {

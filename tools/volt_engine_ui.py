@@ -1,4 +1,4 @@
-"""The reviewed Volt UI patch on pinned Starling v0.9.1."""
+"""The reviewed Volt UI patch on pinned Starling v0.9.3."""
 import filecmp
 import hashlib
 import importlib.util
@@ -15,8 +15,8 @@ import tempfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE_COMMIT = '8eb271b31629aa7941618596b70ca93fc576fcb5'
-SOURCE_SHA256 = '96f42d43c63d5d5e510a781536aeac2cfd5a1517e24b7867c73ce05415d1130a'
+SOURCE_COMMIT = 'e8f7d1528fd3384287110e52b62f770e0bae0df6'
+SOURCE_SHA256 = 'addae93a2158edda38378f87040911135f5ce8240e017ba40f12f45d7ee722e2'
 SOURCE_URL = f'https://codeload.github.com/starling-client/starling/tar.gz/{SOURCE_COMMIT}'
 UPSTREAM_RUST_TOOLCHAIN = '1.99.1'
 PATCH = ROOT / 'packaging/android/engine-ui/volt-ui.patch'
@@ -225,7 +225,7 @@ def prepare_source(cache):
 
 def upstream_builder(source):
     path = source / 'packaging/android/build_apk.py'
-    spec = importlib.util.spec_from_file_location('starling_v091_builder', path)
+    spec = importlib.util.spec_from_file_location('starling_v093_builder', path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -243,10 +243,10 @@ def build_environment(environment, upstream, ndk, abi):
     env['CARGO_ENCODED_RUSTFLAGS'] = '\x1f'.join(flags)
     env['RUSTC_BOOTSTRAP'] = '1'
     env['CARGO_INCREMENTAL'] = '0'
-    env['CARGO_TARGET_DIR'] = str(Path(env['CARGO_TARGET_DIR']) / 'volt-ui091-tls')
+    env['CARGO_TARGET_DIR'] = str(Path(env['CARGO_TARGET_DIR']) / 'volt-ui093-tls')
     env['SUNRISE_ANDROID_BUILD_COMMIT'] = environment.get('HORIZON_ANDROID_BUILD_COMMIT', SOURCE_COMMIT)
     # Do not load native mods built against the unmodified stock engine into this custom build.
-    env['SUNRISE_GAME_BUILD_ID'] = 'volt-ui091-' + digest(PATCH)[:16]
+    env['SUNRISE_GAME_BUILD_ID'] = 'volt-ui093-' + digest(PATCH)[:16]
     env['SUNRISE_ANDROID_BUILD_DIRTY'] = 'true'
     return env
 
@@ -258,7 +258,7 @@ def verify_page_alignment(headers):
 
 
 def build(target, profile, environment, ndk, abi):
-    source = prepare_source(ROOT / '.local/android/volt-ui091')
+    source = prepare_source(ROOT / '.local/android/volt-ui093')
     upstream = upstream_builder(source)
     env = build_environment(environment, upstream, ndk, abi)
     sysroot = subprocess.check_output(['rustc', '--print', 'sysroot'], cwd=source, env=env, text=True).strip()
@@ -432,7 +432,7 @@ def _load_python_module(name, path, extra_sys_path=None):
 
 
 def dynamic_build_environment(environment, sdk, ndk, staged_root, *, prefer_dynamic=False):
-    """Clean environment matching upstream Starling v0.9.1's dynamic arm64 store-base build."""
+    """Clean environment matching upstream Starling v0.9.3's dynamic arm64 store-base build."""
     home = environment.get('HOME') or os.path.expanduser('~')
     cargo_home = str(Path(environment.get('CARGO_HOME') or Path(home) / '.cargo').resolve())
     rustup_home = str(Path(environment.get('RUSTUP_HOME') or Path(home) / '.rustup').resolve())
@@ -478,17 +478,17 @@ def _link_target_dir(staged, dyn_target):
 
 
 def prepare_staged_dynamic_source(source, target_dir, environment, sdk, ndk):
-    """Run upstream `--widen` staging + `android_native_sdk.py prepare` on the patched v0.9.1 tree."""
+    """Run upstream `--widen` staging + `android_native_sdk.py prepare` on the patched v0.9.3 tree."""
     source = Path(source)
     target_dir = Path(target_dir).resolve()
     patch_stamp = (source / '.volt-ui-patch-sha256').read_text(encoding='utf-8').strip()
     stage_key = hashlib.sha256(
         f'{patch_stamp}:{UPSTREAM_RUST_TOOLCHAIN}:{SOURCE_COMMIT}:v2'.encode('utf-8')
     ).hexdigest()
-    staged_base = ROOT / '.local/android/volt-ui091-staged'
+    staged_base = ROOT / '.local/android/volt-ui093-staged'
     staged_base.mkdir(parents=True, exist_ok=True)
     staged = staged_base / 'stage'
-    dyn_target = target_dir / 'volt-ui091-dyn'
+    dyn_target = target_dir / 'volt-ui093-dyn'
     key_file = staged / '.volt-ui-stage-sha256'
     if (key_file.is_file() and key_file.read_text(encoding='utf-8').strip() == stage_key
             and all((staged / name).is_file() for name in ('functions.json', 'internals.json', 'loops.json'))):
@@ -496,7 +496,7 @@ def prepare_staged_dynamic_source(source, target_dir, environment, sdk, ndk):
         return staged
 
     prebuilt = _load_python_module(
-        'starling_v091_prebuilt_game', source / 'tools/prebuilt_game.py', source / 'tools'
+        'starling_v093_prebuilt_game', source / 'tools/prebuilt_game.py', source / 'tools'
     )
     stage_in = staged_base / 'stage-in'
     ignore = shutil.ignore_patterns('.volt-ui-patch-sha256', 'target', '.git', '__pycache__')
@@ -504,14 +504,14 @@ def prepare_staged_dynamic_source(source, target_dir, environment, sdk, ndk):
         scratch = Path(tmp) / 'tree'
         shutil.copytree(source, scratch, symlinks=False, ignore=ignore)
         widen = _load_python_module(
-            'starling_v091_android_widen', scratch / 'tools/android_widen.py', scratch / 'tools'
+            'starling_v093_android_widen', scratch / 'tools/android_widen.py', scratch / 'tools'
         )
         widened = widen.widen_tree(scratch)
         print(f'volt_engine_ui: widened {widened} files for arm64 dynamic staging', flush=True)
         prebuilt.sync_stage(scratch, stage_in)
 
         stage_env = dynamic_build_environment(environment, sdk, ndk, stage_in, prefer_dynamic=False)
-        stage_tools_dir = (target_dir / 'volt-ui091-stage-tools').resolve()
+        stage_tools_dir = (target_dir / 'volt-ui093-stage-tools').resolve()
         stage_env['CARGO_TARGET_DIR'] = str(stage_tools_dir)
         subprocess.run(
             ['cargo', 'build', '--locked', '--release', '-p', 'sunrise-stage', '--bin', 'sunrise-stage'],
@@ -693,9 +693,9 @@ def _dump_elf_section(objcopy, path, section):
 
 
 def _inspect_dylib_diff(ndk, upstream, name, built_path, stock_path):
-    """Compare a rebuilt non-host dylib against the untouched stock v0.9.1 copy.
+    """Compare a rebuilt non-host dylib against the untouched stock v0.9.3 copy.
 
-    Returns `(abi_errors, report_text, meta)`. Upstream's v0.9.1 APK and its Compile v2 mod store
+    Returns `(abi_errors, report_text, meta)`. Upstream's v0.9.3 APK and its Compile v2 mod store
     are not byte-identical: upstream's release workflow left the runner's default NDK 27 active in
     `ANDROID_NDK_HOME` while pinning NDK 28 in `store_base.sh` and `build_apk.py`, and checkout
     paths embed `CARGO_MANIFEST_DIR`/`OUT_DIR` in `.rodata` and the compile-time `.rustc` metadata
@@ -828,7 +828,7 @@ def build_dynamic_hybrid(target, environment, sdk, ndk, staging):
 
     Always uses upstream's `--profile fast` and Rust `1.99.1` (even when `android_build.py` runs
     with `--profile release`), verifies every non-host shared dylib matches the staged official
-    v0.9.1 APK (byte-identical when identical, otherwise strict ELF/Rust ABI equivalence plus full
+    v0.9.3 APK (byte-identical when identical, otherwise strict ELF/Rust ABI equivalence plus full
     GLOBAL undefined-symbol resolution against the untouched stock libraries and API 26 stubs),
     renames `libsunrise_mod_host*` to `libsunrise_mod_volt*`
     in `.dynstr` only, names the patched entry `libsunrise_volt.so`, and compiles the thin C
@@ -838,11 +838,11 @@ def build_dynamic_hybrid(target, environment, sdk, ndk, staging):
     ndk = Path(ndk).resolve()
     sdk = Path(sdk).resolve()
     staging = Path(staging).resolve()
-    source = prepare_source(ROOT / '.local/android/volt-ui091')
+    source = prepare_source(ROOT / '.local/android/volt-ui093')
     target_dir = Path(environment['CARGO_TARGET_DIR']).resolve()
     staged = prepare_staged_dynamic_source(source, target_dir, environment, sdk, ndk)
     upstream = _load_python_module(
-        'starling_v091_staged_builder', staged / 'packaging/android/build_apk.py', staged / 'packaging/android'
+        'starling_v093_staged_builder', staged / 'packaging/android/build_apk.py', staged / 'packaging/android'
     )
     env = dynamic_build_environment(environment, sdk, ndk, staged, prefer_dynamic=True)
     subprocess.run(
@@ -888,7 +888,7 @@ def build_dynamic_hybrid(target, environment, sdk, ndk, staging):
         built_path = dylibs[name]
         stock_path = staging / name
         if not stock_path.is_file():
-            mismatches.append(f'{name}: missing from staged official v0.9.1 APK ({staging})')
+            mismatches.append(f'{name}: missing from staged official v0.9.3 APK ({staging})')
             continue
         dyn = subprocess.check_output([readelf, '-d', str(stock_path)], text=True)
         needed = re.findall(r'\(NEEDED\)\s+Shared library: \[(.+?)\]', dyn)
@@ -920,11 +920,11 @@ def build_dynamic_hybrid(target, environment, sdk, ndk, staging):
             for item in mismatches[:6]:
                 print(f'::error::{esc(item[:3500])}', flush=True)
         raise RuntimeError(
-            'Non-host shared Rust dylibs are not ABI-compatible with the staged official v0.9.1 APK:\n'
+            'Non-host shared Rust dylibs are not ABI-compatible with the staged official v0.9.3 APK:\n'
             + '\n'.join(mismatches)
         )
     print(
-        f'volt_engine_ui: verified {len(verified_shared)} shared dylib(s) against official v0.9.1 '
+        f'volt_engine_ui: verified {len(verified_shared)} shared dylib(s) against official v0.9.3 '
         f'(exact={len(verified_shared) - len(abi_verified)}, abi={len(abi_verified)}): '
         f'{", ".join(verified_shared)}',
         flush=True,
@@ -992,8 +992,8 @@ def build_dynamic_hybrid(target, environment, sdk, ndk, staging):
     if unresolved:
         detail = '; '.join(f'{lib}: {len(syms)} missing ({syms[:8]})' for lib, syms in unresolved.items())
         if os.environ.get('GITHUB_ACTIONS') == 'true':
-            print(f'::error::Unresolved GLOBAL symbols against stock v0.9.1: {detail[:3500]}', flush=True)
-        raise RuntimeError(f'Unresolved GLOBAL dynamic symbols against stock v0.9.1: {detail}')
+            print(f'::error::Unresolved GLOBAL symbols against stock v0.9.3: {detail[:3500]}', flush=True)
+        raise RuntimeError(f'Unresolved GLOBAL dynamic symbols against stock v0.9.3: {detail}')
     if os.environ.get('GITHUB_ACTIONS') == 'true':
         apis = sorted({m['api'] for m in abi_metas if m['api'] is not None})
         print(
@@ -1016,7 +1016,7 @@ def build_dynamic_hybrid(target, environment, sdk, ndk, staging):
 def prepare_staging_for_engine(staging, abi):
     """Prepare staged Starling `.so` files before installing the patched Volt engine.
 
-    On `arm64-v8a`, preserve the official unmodified `v0.9.1` entry library as `libsunrise_stock.so`
+    On `arm64-v8a`, preserve the official unmodified `v0.9.3` entry library as `libsunrise_stock.so`
     alongside its untouched shared Rust dylibs so API-only native mods load directly inside Volt's
     hybrid runtime (`libsunrise_volt.so` + `libsunrise_mod_volt*.so`) while mixin mods can still run
     on `libsunrise_stock.so` when the user explicitly opts in. On other ABIs, strip the stock Rust
