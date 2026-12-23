@@ -7,7 +7,7 @@ engine the Play button boots, and it is remembered in `android-launcher.json` as
 | Switch | Engine | Updates | Game directory |
 | --- | --- | --- | --- |
 | `1.2.3` (Latest) | bundled Starling runtime (`rust_handoff`) | follows GitHub releases through the in-app updater | Starling's shared folder (`Starling`, `StarlingDev`, `StarlingPreview`), or the private `files` home when storage is not granted |
-| `1.1.4` (Frozen) | the old in-process Volt engine (`official_install` + `game_launch`) | never checks, never installs, never prompts | `VoltLegacy` beside Starling's folder on shared storage (`StarlingLegacy`/`StarlingDevLegacy` for a dev or preview install), `profiles/profile-N` for a non-zero profile, else app-private `files/volt-legacy` |
+| `1.1.4` (Frozen) | the old in-process Volt engine (`official_install` + `game_launch`) | never checks, never installs, never prompts | `StarlingLegacy` beside Starling's folder on shared storage (`StarlingDevLegacy`/`StarlingPreviewLegacy` for a dev or preview install), `profiles/profile-N` for a non-zero profile, else app-private `files/volt-legacy` |
 
 ## Two directories, one memory
 
@@ -17,9 +17,14 @@ never land in the other:
 - **1.2.3** uses the Starling shared folder resolved by `StarlingActivity.sharedFolder()`. That folder
   is the one the bundled runtime itself reads, so mods and packs installed for the current build keep
   working.
-- **1.1.4** uses `VoltLegacy`, a real folder created on demand beside Starling's own folder, so it
-  shows up in a file manager instead of hiding inside the app. Without shared storage it falls back
-  to the app-private `files/volt-legacy`. Either way Starling never touches it.
+- **1.1.4** uses `StarlingLegacy`, a real folder created on demand beside Starling's own folder, so
+  it shows up in a file manager instead of hiding inside the app. Without shared storage it is
+  `filesLegacy` beside the app-private `files`. Either way Starling never touches it.
+
+Android's Files app lists both as places of their own, "Volt Plus 1.2.3" and "Volt Plus 1.1.4"
+(`GameFolderProvider`). On the dashboard everything follows the switch: worlds, servers,
+screenshots, replays, mods, packs, the file manager, the settings and the touch layout are read
+again from the selected version's folder (`Catalog::follow_game_home`).
 
 Memory is shared: the launcher is a single process, so the account, the launcher configuration,
 the skin cache and the prepared engine inputs under `.local/horizon-client/` are one copy for both
@@ -27,8 +32,9 @@ versions, and only one engine is ever resident at a time. Switching versions rel
 restarts nothing; the next Play press boots the selected engine.
 
 Settings carry over once. When the old Volt directory is created, `Config::game_home` copies the
-preference files (`options.txt`, `sunrise.txt`, the graphics and touch files, `horizon-extras.txt`)
-from the current build's directory and writes `.volt-preferences-adopted`. Worlds are never copied.
+preference files (`options.txt`, `volt.txt`, the graphics, touch, keypad and extras files) from the
+current build's directory and writes `.volt-preferences-adopted`. Worlds are never copied, and the
+resource packs that are on are left out: a new directory starts vanilla.
 The same non-destructive adoption runs in the other direction when a player moves from the private
 home to Starling's shared folder, as it did before this switch existed.
 

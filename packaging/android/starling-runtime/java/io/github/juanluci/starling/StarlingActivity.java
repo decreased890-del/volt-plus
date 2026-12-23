@@ -292,6 +292,20 @@ public class StarlingActivity extends NativeActivity {
         return folder.withSharedMusics(new File(context.getFilesDir(), "musics"));
     }
 
+    /** The old Volt's (1.1.4) game folder, beside this build's: the same place as
+     * catalog.rs legacy_root, whether shared storage is allowed or not. */
+    static GameFolder legacyDocuments(Context context) {
+        String shared = sharedFolder(context);
+        String current = shared != null ? shared : context.getFilesDir().getAbsolutePath();
+        File folder = new File(current + "Legacy");
+        if (!folder.isDirectory() && !folder.mkdirs()) {
+            folder = new File(context.getFilesDir(), "volt-legacy");
+            folder.mkdirs();
+        }
+        return new GameFolder(folder, true)
+                .withSharedMusics(new File(context.getFilesDir(), "musics"));
+    }
+
     static String bootstrapFolder(Context context, String requested) {
         return requested != null && !requested.isEmpty()
                 ? requested

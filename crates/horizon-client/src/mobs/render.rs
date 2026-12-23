@@ -7,10 +7,7 @@ use super::{
     anim::{self, Poses},
     living::wrap,
 };
-use crate::{
-    item_render::{FireWing, WorldSink},
-    mesher::Vertex,
-};
+use crate::mesher::Vertex;
 use horizon_core::geometry::trig::Mth;
 use std::f32::consts::PI;
 
@@ -1394,8 +1391,7 @@ pub fn render(
 }
 /// `render` plus extra layers posed like the body (`HumanoidArmorLayer`:
 /// the armour model's parts copy the body's): (model, texture rect, colour,
-/// overlay: 0 or `ARMOR_GLINT`, as `EquipmentLayerRenderer` never tints them,
-/// and the piece's flame wings when it is built-in netherite armour).
+/// overlay: 0 or `ARMOR_GLINT`, as `EquipmentLayerRenderer` never tints them).
 #[allow(clippy::too_many_arguments)]
 pub fn render_with(
     m: &Mob,
@@ -1404,7 +1400,7 @@ pub fn render_with(
     atlas: Atlas,
     light: u32,
     data: &MobData,
-    extra: &[(&Part, [f32; 4], u32, u32, Option<FireWing>)],
+    extra: &[(&Part, [f32; 4], u32, u32)],
     out: &mut Vec<Vertex>,
 ) {
     // The invisibility effect hides the model (a drinking wandering trader);
@@ -1935,7 +1931,7 @@ pub fn render_layers(
     atlas: Atlas,
     light: u32,
     data: &MobData,
-    extra: &[(&Part, [f32; 4], u32, u32, Option<FireWing>)],
+    extra: &[(&Part, [f32; 4], u32, u32)],
     out: &mut Vec<Vertex>,
 ) {
     let base = base_transform(m, alpha, camera);
@@ -1963,7 +1959,7 @@ fn render_visible(
     atlas: Atlas,
     light: u32,
     data: &MobData,
-    extra: &[(&Part, [f32; 4], u32, u32, Option<FireWing>)],
+    extra: &[(&Part, [f32; 4], u32, u32)],
     body_visible: bool,
     out: &mut Vec<Vertex>,
 ) {
@@ -2009,16 +2005,13 @@ fn render_visible(
     if !shell_last {
         draw_body(out);
     }
-    for (part, uv, color, layer_overlay, wing) in extra {
+    for (part, uv, color, layer_overlay) in extra {
         let use_tint = red_overlay(m)
             && VOLT_HIT_ARMOR.load(std::sync::atomic::Ordering::Relaxed)
             && VOLT_HIT_ABGR.load(std::sync::atomic::Ordering::Relaxed) != 0;
         let final_color = if use_tint { volt_tint_abgr(*color) } else { *color };
         let final_ov = if use_tint { 0 } else { *layer_overlay };
         draw(part, base, &poses, *uv, final_color, light, final_ov, out);
-        if let Some(wing) = wing {
-            fire_wings(*wing, part, base, &poses, atlas, light, out);
-        }
     }
     let mut all_layers = layers(m, s.age);
     // WardenRenderer: the translucent emissive layers fade with the animations.
@@ -2086,12 +2079,6 @@ fn render_visible(
         if translucent_layer(m, &layer) {
             mark_oit(&mut out[start..]);
         }
-        // Built in: worn netherite armour burns, like the player's.
-        if layer.texture.ends_with("/netherite")
-            && let Some(wing) = armor_slot(&layer.model).and_then(fire_wing)
-        {
-            fire_wings(wing, &part, base, &layer_poses, atlas, light, out);
-        }
         // The eyes render type's glowing eyes also shine in HDR output, at
         // `EYES_TIER` in the overlay's high bits (entity.wgsl fs_hdr_mark).
         if layer.full_bright && m.species() != Species::Warden {
@@ -2154,43 +2141,6 @@ fn armor_slot(model: &str) -> Option<usize> {
         "boots" => super::gear::FEET,
         _ => return None,
     })
-}
-/// The armour piece of an equipment slot, for its flame wings.
-pub fn fire_wing(slot: usize) -> Option<FireWing> {
-    Some(match slot {
-        super::gear::HEAD => FireWing::Helmet,
-        super::gear::CHEST => FireWing::Chestplate,
-        super::gear::LEGS => FireWing::Leggings,
-        super::gear::FEET => FireWing::Boots,
-        _ => return None,
-    })
-}
-/// Built in: a worn netherite armour piece burns, a pair of flame wings
-/// behind each side of it, posed with the piece's own part.
-pub fn fire_wings(
-    wing: FireWing,
-    part: &Part,
-    base: glam::Mat4,
-    poses: &Poses,
-    atlas: Atlas,
-    light: u32,
-    out: &mut Vec<Vertex>,
-) {
-    let Some(fire) = atlas(crate::item_render::FIRE_SPRITE) else {
-        return;
-    };
-    for &(anchor, side) in wing.anchors() {
-        let Some(pose) = part_matrix(part, base, poses, anchor, 0.0) else {
-            continue;
-        };
-        let mut sink = WorldSink {
-            out: &mut *out,
-            light,
-            lights: None,
-            glint: None,
-        };
-        crate::item_render::submit_wing_fire(wing, side, pose, fire, &mut sink);
-    }
 }
 /// Render with a fixed texture rect (the earlier API).
 pub fn render_single(
@@ -3024,7 +2974,7 @@ mod tests {
                 &atlas,
                 0xf0f0,
                 &data,
-                &[(part, [0.5, 0.5, 0.75, 0.75], 0xFFFF_FFFF, overlay, None)],
+                &[(part, [0.5, 0.5, 0.75, 0.75], 0xFFFF_FFFF, overlay)],
                 &mut vertices,
             );
             let (armour, body): (Vec<&Vertex>, Vec<&Vertex>) =

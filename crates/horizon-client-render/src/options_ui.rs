@@ -1851,16 +1851,16 @@ const fn volt_rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
     ((a as u32) << 24) | ((b as u32) << 16) | ((g as u32) << 8) | (r as u32)
 }
 
-const GLASS_PLATE: u32 = volt_rgba(255, 255, 255, 20);
-const GLASS_PLATE_HOVER: u32 = volt_rgba(255, 255, 255, 32);
-const GLASS_PLATE_OFF: u32 = volt_rgba(255, 255, 255, 14);
-const GLASS_EDGE: u32 = volt_rgba(255, 255, 255, 56);
-const GLASS_EDGE_HOVER: u32 = volt_rgba(111, 243, 214, 255);
-const GLASS_ACCENT: u32 = volt_rgba(111, 243, 214, 255);
-const GLASS_ACCENT_HI: u32 = volt_rgba(158, 255, 233, 255);
-const GLASS_ACCENT_EDGE: u32 = volt_rgba(220, 255, 250, 230);
+const GLASS_PLATE: u32 = volt_rgba(58, 38, 112, 214);
+const GLASS_PLATE_HOVER: u32 = volt_rgba(84, 58, 156, 232);
+const GLASS_PLATE_OFF: u32 = volt_rgba(38, 26, 74, 190);
+const GLASS_EDGE: u32 = volt_rgba(122, 96, 190, 130);
+const GLASS_EDGE_HOVER: u32 = volt_rgba(201, 167, 255, 255);
+const GLASS_ACCENT: u32 = volt_rgba(134, 92, 224, 255);
+const GLASS_ACCENT_HI: u32 = volt_rgba(201, 167, 255, 255);
+const GLASS_ACCENT_EDGE: u32 = volt_rgba(225, 208, 255, 230);
 const GLASS_TEXT: u32 = volt_rgba(255, 255, 255, 255);
-const GLASS_MUTED: u32 = volt_rgba(145, 152, 158, 255);
+const GLASS_MUTED: u32 = volt_rgba(134, 118, 180, 255);
 
 fn glass_plate(
     batch: &mut HudBatch,
@@ -3881,12 +3881,11 @@ impl OptionsUi {
         }
         if self.page() == Page::Video {
             self.size = (w, h);
-            self.volt_video.draw_shell(
+            self.volt_video.draw(
                 s,
                 batch,
                 atlas,
                 cursor,
-                self.in_world,
                 &mut self.settings_search,
                 self.selected_key,
             );
@@ -3897,24 +3896,17 @@ impl OptionsUi {
         }
         if self.page() == Page::Mods {
             self.size = (w, h);
-            self.volt_mods.draw(
-                s,
-                batch,
-                atlas,
-                cursor,
-                self.in_world,
-                &mut self.settings_search,
-            );
+            self.volt_mods
+                .draw(s, batch, atlas, cursor, &mut self.settings_search);
             return;
         }
         if self.page() == Page::Horizon {
             self.size = (w, h);
-            self.volt_horizon.draw_shell(
+            self.volt_horizon.draw(
                 s,
                 batch,
                 atlas,
                 cursor,
-                self.in_world,
                 &mut self.settings_search,
                 self.selected_key,
             );
@@ -3930,9 +3922,7 @@ impl OptionsUi {
         }
         if self.page() == Page::Packs {
             self.watch_data_packs(atlas, (w, h));
-            // Pack screens are full-screen overlays. Keep the world/title panorama from showing
-            // through the browser and its lists.
-            batch.fill(atlas, 0.0, 0.0, w, h, crate::hud::rgba(0, 0, 0, 255));
+            ui::menu_background(batch, atlas, 0.0, 0.0, w, h, self.in_world);
             let blink = self.pack_focus.elapsed().as_millis() as u64;
             let m = crate::screen_draw::Measure(&atlas.font);
             let mouse = (cursor.0.floor() as i32, cursor.1.floor() as i32);
@@ -3945,16 +3935,9 @@ impl OptionsUi {
         let (widgets, top, bottom, content) = self.layout(s, w, h);
         self.size = (w, h);
         let in_world = self.in_world;
-        let black_overlay = matches!(page, Page::ShaderPacks);
-        if black_overlay {
-            // The in-game shader-pack page should be an opaque overlay, not a tinted window onto
-            // the scene behind it.
-            batch.fill(atlas, 0.0, 0.0, w, h, crate::hud::rgba(0, 0, 0, 255));
-        } else {
-            ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
-        }
+        ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
         let list = bottom > top;
-        if list && !black_overlay {
+        if list {
             ui::list_background(batch, atlas, top, bottom, in_world);
         }
         let visible = |wd: &Widget| !wd.list || (wd.y < bottom && wd.y + wd.h > top);
@@ -4310,7 +4293,7 @@ impl OptionsUi {
             return;
         }
         let (w, h) = (batch.width, batch.height);
-        batch.fill(atlas, 0.0, 31.0, w, 1.0, rgba(111, 243, 214, 190));
+        batch.fill(atlas, 0.0, 31.0, w, 1.0, rgba(201, 167, 255, 190));
         batch.fill(atlas, 0.0, h - 32.0, w, 1.0, rgba(255, 255, 255, 62));
         batch.fill(
             atlas,
@@ -4318,7 +4301,7 @@ impl OptionsUi {
             32.0,
             2.0,
             (h - 64.0).max(0.0),
-            rgba(111, 243, 214, 150),
+            rgba(201, 167, 255, 150),
         );
     }
     fn touch_picker_geometry(size: (f32, f32)) -> (f32, f32, f32, f32) {
@@ -5265,7 +5248,6 @@ impl OptionsUi {
         self.focus = None;
         self.graphics.focus = None;
         self.volt_video.focus = None;
-        self.volt_video.can_change_value = false;
         self.volt_mods.focus = None;
         self.volt_horizon.focus = None;
     }
@@ -5434,7 +5416,6 @@ impl OptionsUi {
         self.can_change_value = false;
         self.volt_video.release();
         self.volt_video.focus = None;
-        self.volt_video.can_change_value = false;
         match page {
             Page::ShaderOptions => {
                 if s.shader_options.as_ref().is_some_and(|o| o.changed) {
@@ -6747,24 +6728,24 @@ mod tests {
                 })
                 .collect()
         };
-        let general = collect(VoltTab::General);
+        let display = collect(VoltTab::Display);
         assert_eq!(
-            &general[..7],
+            &display[..3],
             [
-                Item::Horizon(H::Preset),
-                Item::Vanilla(Opt::RenderDistance),
-                Item::Vanilla(Opt::SimulationDistance),
-                Item::Horizon(H::ResolutionScale),
                 Item::Vanilla(Opt::GuiScale),
                 Item::Vanilla(Opt::Fov),
-                Item::Vanilla(Opt::MaxFps),
+                Item::Vanilla(Opt::Gamma),
             ]
         );
-        let quality = collect(VoltTab::Quality);
-        let at_q = |o| quality.iter().position(|x| *x == Item::Vanilla(o)).unwrap();
-        assert!(at_q(Opt::TextureFiltering) < at_q(Opt::MaxAnisotropy));
-        assert!(at_q(Opt::Clouds) < at_q(Opt::CloudRange));
-        assert!(at_q(Opt::WeatherRadius) < at_q(Opt::Particles));
+        let at = |tab, o| {
+            let items = collect(tab);
+            items.iter().position(|x| *x == Item::Vanilla(o)).unwrap()
+        };
+        let graphics = |o| at(VoltTab::Graphics, o);
+        assert!(graphics(Opt::TextureFiltering) < graphics(Opt::MaxAnisotropy));
+        let world = |o| at(VoltTab::World, o);
+        assert!(world(Opt::RenderDistance) < world(Opt::SimulationDistance));
+        assert!(world(Opt::Clouds) < world(Opt::CloudRange));
     }
 
     #[test]
@@ -7189,47 +7170,34 @@ mod tests {
         let mut s = Settings::default();
         let mut ui = OptionsUi::default();
         ui.show(Page::Video);
-        ui.volt_video.select_tab(crate::volt_video_ui::VoltTab::Advanced);
         let size = (480.0, 480.0);
-        let (rect, ctrl) = ui
-            .volt_video
-            .test_row_rect(&s, size, "", crate::graphics_ui::Item::Vanilla(Opt::Preset))
-            .expect("the vanilla Graphics preset slider is in Advanced tab");
-        let y = rect[1] + 8.0;
-        let track_x = ctrl[0] + 6.0;
-        let track_w = ctrl[2] - 12.0;
-        let mut seen = Vec::new();
-        ui.click(
-            &mut s,
-            &atlas,
-            track_x,
-            y,
-            size,
-            [854, 480],
-            false,
-            false,
-        );
-        for step in 0..=20 {
-            let x = track_x + track_w * step as f32 / 20.0;
-            ui.click(&mut s, &atlas, x, y, size, [854, 480], true, false);
-            seen.push((
-                s.graphics_preset.clone(),
-                s.render_distance,
-                s.simulation_distance,
-                s.cloud_range,
-            ));
-        }
-        ui.release();
-        for expected in [
+        for (i, expected) in [
             ("fast", 8, 6, 32),
             ("fancy", 16, 12, 64),
             ("fabulous", 32, 12, 128),
-        ] {
-            assert!(
-                seen.iter()
-                    .any(|(p, r, d, c)| (p.as_str(), *r, *d, *c) == expected),
-                "{expected:?} in {seen:?}"
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let [x, y, ..] = ui.volt_video.test_chip(&s, size, i);
+            let events = ui.click(
+                &mut s,
+                &atlas,
+                x + 4.0,
+                y + 4.0,
+                size,
+                [854, 480],
+                false,
+                false,
             );
+            assert_eq!(events, vec![Event::ButtonClick, Event::Changed]);
+            let set = (
+                s.graphics_preset.as_str(),
+                s.render_distance,
+                s.simulation_distance,
+                s.cloud_range,
+            );
+            assert_eq!(set, expected);
         }
     }
 
@@ -8024,7 +7992,7 @@ mod tests {
         // Video Settings uses the unified Volt Graphics tabbed screen.
         ui.stack = vec![Page::Main, Page::Video];
         assert_eq!(ui.page(), Page::Video);
-        assert_eq!(ui.volt_video.tab, crate::volt_video_ui::VoltTab::General);
+        assert_eq!(ui.volt_video.tab, crate::volt_video_ui::VoltTab::Display);
         ui.stack = vec![Page::Main, Page::Controls];
         assert!(pushes(&mut ui).contains(&Page::Controller));
     }

@@ -290,10 +290,6 @@ impl DrawnKey {
         x: f32,
         y: f32,
     ) -> Option<Self> {
-        // The sheet's UV frame changes every tick, so never cache its vertices.
-        if state.burning.is_some() {
-            return None;
-        }
         let layers = state
             .layers
             .iter()
@@ -354,7 +350,7 @@ fn draw_now(
     } else {
         items_flat_lights()
     };
-    let rect = if state.oversized_in_gui || state.burning.is_some() {
+    let rect = if state.oversized_in_gui {
         [
             f32::NEG_INFINITY,
             f32::NEG_INFINITY,

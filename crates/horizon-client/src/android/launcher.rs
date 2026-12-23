@@ -1015,6 +1015,7 @@ impl Launcher {
                 },
             );
         }
+        crate::platform::show_documents_of(catalog.config.volt_version.is_legacy());
         let initial_game_home = catalog.config.game_home(&home);
         let _ = crate::game_launch::ensure_game_home(&initial_game_home);
         let _ = crate::rust_handoff::sync_control_settings(&initial_game_home);

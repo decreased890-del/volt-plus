@@ -2,7 +2,7 @@ name: Temporary engine check
 on:
   push:
     branches: [arena/cc234975-volt-plus]
-    paths: ['.github/workflows/tmp-engine-check.yml', '.github/tmp/**', 'packaging/android/engine-ui/**']
+    paths: ['.github/workflows/tmp-engine-check.yml', '.github/tmp/**', 'packaging/android/engine-ui/**', 'crates/**']
 permissions:
   contents: write
 concurrency:
@@ -59,23 +59,112 @@ jobs:
       - name: Draw
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          python3 - <<'PY'
-          import json, urllib.request, zipfile
-          get=lambda u: urllib.request.urlopen(u, timeout=120).read()
-          m=json.loads(get('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'))
-          v=next(x for x in m['versions'] if x['id']=='26.3')
-          open('/tmp/c.jar','wb').write(get(json.loads(get(v['url']))['downloads']['client']['url']))
-          z=zipfile.ZipFile('/tmp/c.jar'); z.extractall('/tmp/res',[n for n in z.namelist() if n.startswith('assets/')])
-          PY
+          python3 .github/tmp/jar.py
           mkdir -p /tmp/shots; cd $SRC
           $CARGO_TARGET_DIR/debug/examples/volt_shots /tmp/res /tmp/shots > /tmp/out.txt 2>&1 || true
-          python3 - <<'PY'
-          import base64, glob, json, os, subprocess
-          lines=[]
-          for f in sorted(glob.glob('/tmp/shots/*.png')):
-              body=json.dumps({'content':base64.b64encode(open(f,'rb').read()).decode(),'encoding':'base64'})
-              r=subprocess.run(['gh','api','-X','POST',f"repos/{os.environ['GITHUB_REPOSITORY']}/git/blobs",'--input','-'],input=body,capture_output=True,text=True)
-              lines.append(os.path.basename(f)+' '+(json.loads(r.stdout).get('sha','?') if r.stdout else r.stderr[:200]))
-          text='\n'.join(lines)+'\n'+open('/tmp/out.txt',errors='replace').read()[-2500:]
-          print('::notice title=shots::'+text.replace('%','%25').replace('\n','%0A'))
-          PY
+          python3 $GITHUB_WORKSPACE/.github/tmp/post.py
+  legacy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.local/check-target
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with: { persist-credentials: false }
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev && rustup show
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-legacy-${{ github.sha }}
+          restore-keys: tmp-legacy-
+      - name: Check
+        run: |
+          mkdir -p crates/horizon-client-render/examples; cp .github/tmp/volt_shots_legacy.rs crates/horizon-client-render/examples/volt_shots.rs
+          ok=0
+          cargo build --locked -p horizon-client-render --example volt_shots --message-format=json > $RUNNER_TEMP/m.json || ok=1
+          python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json error
+          python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json warning | grep -v 'title=count' | sed 's/^::error/::warning/' || true
+          exit $ok
+      - name: Draw
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          python3 .github/tmp/jar.py; mkdir -p /tmp/shots
+          $CARGO_TARGET_DIR/debug/examples/volt_shots /tmp/res /tmp/shots > /tmp/out.txt 2>&1 || true
+          python3 .github/tmp/post.py
+      - name: Test
+        run: |
+          ok=0
+          cargo test --locked -p horizon-client-render --lib --no-run --message-format=json > $RUNNER_TEMP/m.json || ok=1
+          python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json error
+          [ $ok = 0 ] || exit 1
+          cargo test --locked -p horizon-client-render --lib --no-fail-fast > /tmp/t.txt 2>&1 || ok=1
+          python3 -c "
+          t=open('/tmp/t.txt',errors='replace').read(); i=t.rfind('\nfailures:\n'); e=lambda t:t.replace('%','%25').replace('\n','%0A')
+          print('::notice title=tests::'+e(t[i:][:3500] if i>=0 else t[-600:]))
+          j=t.find('\nfailures:\n')
+          print('::notice title=panics::'+e(t[j:i][:3500]))"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-legacy-${{ github.sha }}
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.local/check-target
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with: { distribution: temurin, java-version: '25' }
+      - run: |
+          s="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$s" ] || s=$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)
+          "$s" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' > /dev/null
+          rustup show; rustup target add aarch64-linux-android
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-android-${{ github.sha }}
+          restore-keys: tmp-android-
+      - name: Java
+        run: |
+          mkdir -p /tmp/cls; R=packaging/android/starling-runtime/java/io/github/juanluci/starling
+          javac -proc:none -Xmaxerrs 40 -cp $ANDROID_HOME/platforms/android-36/android.jar -sourcepath packaging/android/starling-runtime/java -d /tmp/cls $R/GameFolderProvider.java > /tmp/j.txt 2>&1 || true
+          python3 -c "
+          t=open('/tmp/j.txt').read(); t='\n'.join(l for l in t.splitlines())
+          print('::notice title=java::'+(t[-3400:] or 'ok').replace('%','%25').replace('\n','%0A'))"
+      - name: Check
+        run: |
+          python3 tools/android_prepare.py --java-home "$JAVA_HOME" > /tmp/p.txt 2>&1 || { python3 -c "print('::error title=prepare::'+open('/tmp/p.txt').read()[-2500:].replace('%','%25').replace('\n','%0A'))"; exit 1; }
+          sed -i "s/'clippy' if args.clippy else 'check', /&'--message-format=json', /" tools/android_build.py
+          ok=0
+          python3 tools/android_build.py --check --debug-apk --sdk "$ANDROID_HOME" --java-home "$JAVA_HOME" --ndk-version 28.2.13676358 --build-tools-version 35.0.0 > $RUNNER_TEMP/m.json 2>/tmp/e.txt || ok=1
+          python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json error
+          python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json warning | grep -v 'title=count' | sed 's/^::error/::warning/' || true
+          [ $ok = 0 ] || python3 -c "print('::error title=stderr::'+open('/tmp/e.txt').read()[-2500:].replace('%','%25').replace('\n','%0A'))"
+          exit $ok
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-android-${{ github.sha }}

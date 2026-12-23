@@ -1,869 +1,1273 @@
-//! The frame that Horizon's settings screens share: the mark and the screen's name, the search
-//! field, the page list down the left with Undo and Done at its foot, the plate on the right with
-//! the open page's name and its list, and the strip under it that describes the hovered setting.
-//!
-//! It is drawn as Starling draws it (its own `settings_shell`, ported here): a plate rather than a
-//! bare list, groups that sit on their own panel, a ruled row between two settings, and a page
-//! list whose open page is lit on a plate with the accent's bar beside it. Which settings a screen
-//! has, and what they do, stay in that screen; this module only knows where things are and how
-//! they move.
-//!
-//! Motion is frame-independent: everything that slides or fades is a first-order follow of a
-//! target, `1 - e^(-k·dt)`, so the same motion plays at 30, 60 or 120 frames a second, and a
-//! screen opening eases in from the left. The state lives in [`Motion`].
+//! What Volt Settings and Video Settings share: where everything on the screen is, and how it is
+//! drawn. The screens (`volt_video_ui`, `volt_pages_ui`) say which settings there are and what they do. Drawing
+//! and pressing read the same [`Columns`] and the same placed rows, so a press lands on what is
+//! under the finger. 1.2.3's screens have the same layout and look.
 use crate::{
     graphics_style as style,
     hud::{HudAtlas, HudBatch},
+    lang,
     text::Text,
-    ui,
+    ui, widgets,
 };
 
-/// Sizes in GUI pixels, as Starling's `graphics_style` names them.
-pub const ROW: f32 = 20.0;
-/// A group's name over its panel, and a page's over its groups while searching.
-pub const GROUP_ROW: f32 = 14.0;
-/// Space under a group's panel, before the next group's name.
-pub const GROUP_GAP: f32 = 10.0;
-pub const PAGE_ROW: f32 = 16.0;
-/// The strip under the plate that describes a setting.
-pub const DOCK_H: f32 = 50.0;
-/// The left column: the page list, the search field and the foot's buttons.
-pub const CONTROL_W: f32 = 112.0;
-pub const CONTROL_H: f32 = 16.0;
-/// From one place in the page list to the next.
-pub const PAGE_STEP: f32 = 18.0;
-/// The scroller's column.
-pub const SCROLLER_W: f32 = 6.0;
-/// A row's name and control, from its plate's edges.
-pub const INSET: f32 = 10.0;
-/// The search field's height.
-pub const SEARCH_H: f32 = 16.0;
-/// The lines of description the strip has room for, and the height of one.
-const NOTE_LINE_H: f32 = 10.0;
-const DOCK_INSET: f32 = 12.0;
-const DOCK_NAME_Y: f32 = 8.0;
-/// A taller strip leaves the list at least this high.
-const MIN_LIST_H: f32 = 60.0;
-/// Between the foot's buttons, over and beside one another.
-const FOOT_GAP: f32 = 4.0;
-
-/// How fast each kind of motion settles, per second: the screen's slide and fade in, a page change
-/// cross-fade, the page list's lit plate gliding to the page just picked, a row lighting up under
-/// the pointer, and the list easing after the wheel.
-const OPEN_RATE: f32 = 14.0;
-const PAGE_RATE: f32 = 16.0;
-const LIT_RATE: f32 = 20.0;
-const HOVER_RATE: f32 = 18.0;
-const SCROLL_RATE: f32 = 24.0;
-
-/// One step of a first-order follow: `current` moving toward `target`, `rate` per second, over
-/// `dt` seconds. Frame-independent, and exact for a step that lands on the target.
-pub fn follow(current: f32, target: f32, rate: f32, dt: f32) -> f32 {
-    if dt <= 0.0 {
-        return target;
-    }
-    let k = 1.0 - (-rate * dt).exp();
-    let next = current + (target - current) * k;
-    if (target - next).abs() < 0.01 {
-        target
-    } else {
-        next
-    }
+/// How a screen shows its settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// Two columns of cards on the sky, each with its description, under a row of tabs with icons:
+    /// Volt Settings and the screens it opens.
+    Cards,
+    /// One wide panel of ruled rows under a segmented bar of tabs: Video Settings.
+    Panel,
 }
 
-/// Everything that moves on a settings screen, stepped once a frame by [`Motion::step`].
-///
-/// A screen keeps one of these, calls `step` in its draw with the frame's `dt`, and asks for the
-/// values it needs while drawing. Nothing here is a timer: with `dt` at zero (a paused frame) the
-/// motion holds where it is.
-#[derive(Clone, Debug)]
-pub struct Motion {
-    /// How far the screen has opened, 0 to 1.
-    pub open: f32,
-    /// How far the open page has settled, 0 to 1: a page change fades the list in again.
-    pub page: f32,
-    /// Where the page list's lit plate is, in its own coordinates.
-    pub lit_y: f32,
-    /// How far the list has visually scrolled.
-    pub scroll: f32,
-    /// The row lit under the pointer and how far it is lit, by row index this frame.
-    hover: Vec<f32>,
-    /// Set the first frame so the screen does not animate in from nowhere on a resize.
-    started: bool,
-}
-
-impl Default for Motion {
-    fn default() -> Self {
-        Self {
-            open: 0.0,
-            page: 1.0,
-            lit_y: 0.0,
-            scroll: 0.0,
-            hover: Vec::new(),
-            started: false,
-        }
-    }
-}
-
-impl Motion {
-    /// A screen that just opened: it slides and fades in from the left.
-    pub fn open(&mut self) {
-        self.open = 0.0;
-        self.page = 1.0;
-        self.started = true;
-        self.hover.clear();
-    }
-
-    /// The player picked another page: the list cross-fades, and the lit plate glides.
-    pub fn page_changed(&mut self) {
-        self.page = 0.0;
-    }
-
-    /// The list was reset (a search cleared, a page's own reset): jump, do not glide.
-    pub fn jump_scroll(&mut self, amount: f32) {
-        self.scroll = amount;
-    }
-
-    /// One frame: `dt` is the frame's time in seconds, or zero for none.
-    pub fn step(&mut self, dt: f32, lit_target: f32, scroll_target: f32) {
-        self.open = follow(self.open, 1.0, OPEN_RATE, dt);
-        self.page = follow(self.page, 1.0, PAGE_RATE, dt);
-        self.lit_y = follow(self.lit_y, lit_target, LIT_RATE, dt);
-        self.scroll = follow(self.scroll, scroll_target, SCROLL_RATE, dt);
-    }
-
-    /// The pointer's row this frame: `hovered` is the row index under the pointer, if any.
-    pub fn rows_stepped(&mut self, dt: f32, hovered: Option<usize>, rows: usize) {
-        if self.hover.len() < rows {
-            self.hover.resize(rows, 0.0);
-        }
-        for (i, amount) in self.hover.iter_mut().enumerate().take(rows) {
-            let target = f32::from(u8::from(hovered == Some(i)));
-            *amount = follow(*amount, target, HOVER_RATE, dt);
-        }
-    }
-
-    /// How far row `index` is lit under the pointer, 0 to 1.
-    pub fn hover(&self, index: usize) -> f32 {
-        self.hover.get(index).copied().unwrap_or(0.0)
-    }
-
-    /// The screen's contents, moved in from the left and faded by how far it has opened.
-    pub fn slide_x(&self) -> f32 {
-        (1.0 - self.open) * -10.0
-    }
-
-    /// Alpha multiplier for everything on the screen while it opens.
-    pub fn alpha(&self) -> f32 {
-        0.25 + 0.75 * self.open
-    }
-}
-
-/// Where a settings screen's parts are. Down the left: the mark, the search field, the page list,
-/// and Undo and Done at the foot. On the right: the plate with the open page's name and its list,
-/// and the strip under it that describes the hovered setting.
+/// The screen's parts in GUI pixels: the screen's name, the search field and Done across the
+/// top; the pages' tabs under them; the open page's settings under those; and at the foot the
+/// strip that describes the setting pointed at. `list_x`, `list_w`, `top` and `bottom` are the
+/// list's view.
 #[derive(Clone, Copy, Debug)]
-pub struct Columns {
-    pub side_x: f32,
-    pub side_y: f32,
-    pub search: [f32; 4],
-    /// The page list: the first page's top, and each place's rect, made by `page_rect`.
-    pub pages_top: f32,
-    pub plate: [f32; 4],
-    pub dock: [f32; 4],
-    /// The list's view: left edge, width, top and bottom.
-    pub list_x: f32,
-    pub list_w: f32,
-    pub top: f32,
-    pub bottom: f32,
-    /// The rail down the left: the mark, the search field, the page tabs and Done.
-    pub rail: [f32; 4],
-    /// The foot's Done button, and where Undo and Apply sit over it.
-    pub done: [f32; 4],
-    /// The strip's lines of description.
-    pub note_lines: usize,
+pub(crate) struct Columns {
+    look: Look,
+    /// The panel under the list ([`Look::Panel`] draws it), its scroller inside its right edge.
+    pub(crate) plate: [f32; 4],
+    pub(crate) dock: [f32; 4],
+    pub(crate) list_x: f32,
+    pub(crate) list_w: f32,
+    pub(crate) top: f32,
+    pub(crate) bottom: f32,
+    /// The top bar.
+    pub(crate) head: [f32; 4],
+    /// The page tabs' row.
+    tabs: [f32; 4],
+    /// Each place in it, `[x, w]`, and how many there are.
+    places: [[f32; 2]; MOST_TABS],
+    places_count: usize,
+    /// The row of one-press choices over the panel, where the screen has one.
+    chips: Option<[f32; 4]>,
+}
+/// The lines of description the strip has.
+const NOTE_LINES: usize = 2;
+/// The height of a line of description.
+const NOTE_LINE_H: f32 = 10.0;
+/// The strip's first line (the name) and its description, from its top.
+const DOCK_NAME_Y: f32 = 2.0;
+const DOCK_NOTE_Y: f32 = 13.0;
+/// A cost's square before the name: its side, how far down it sits, and the name after it.
+const COST_SQUARE: f32 = 4.0;
+const COST_SQUARE_Y: f32 = 4.0;
+const COST_NAME_X: f32 = 8.0;
+/// Between the search field and Done, and Done's width.
+const FOOT_GAP: f32 = 4.0;
+const FOOT_W: f32 = 46.0;
+/// The width of the button beside the search field, and of a card's own small button.
+const BUTTON_W: f32 = 72.0;
+const EXTRA_W: f32 = 54.0;
+/// The most tabs in view at once.
+const MOST_TABS: usize = 16;
+/// Between two tabs, a tab's room round its icon and name, and its icon's with the gap after it.
+const TAB_GAP: f32 = 2.0;
+const TAB_PAD: f32 = 12.0;
+const TAB_ICON: f32 = 11.0;
+/// A list narrower than this keeps its cards in one column.
+const TWO_COLUMNS: f32 = 330.0;
+/// The box of a stepped value on the panel, an arrow at each end, and how much of it steps back.
+const STEPPER_W: f32 = 112.0;
+const STEPPER_BACK: f32 = 26.0;
+
+/// How wide vanilla's font draws `text`, near enough to place a tab: the tabs are laid out where no
+/// font is at hand, and drawn cut to fit.
+fn text_width(text: &str) -> f32 {
+    text.chars()
+        .map(|c| match c {
+            'i' | '!' | ',' | '.' | ':' | ';' | '|' | '\'' => 2.0,
+            'l' | '`' => 3.0,
+            ' ' | 'I' | 't' | '[' | ']' | '"' | '(' | ')' => 4.0,
+            'f' | 'k' | '<' | '>' => 5.0,
+            c if (c as u32) < 0x2e80 => 6.0,
+            _ => 9.0,
+        })
+        .sum()
 }
 
 impl Columns {
-    /// A screen `w` by `h` GUI pixels. `pages` is how many places the page list has, which decides
-    /// whether the foot needs room above the list.
-    pub fn of(w: f32, h: f32, _pages: usize) -> Self {
-        // A rail down the left carries the mark, the search field, the page tabs and Done; the
-        // plate beside it carries the open page, its rows and the strip that describes them. The
-        // plate takes what width is left rather than a fixed column, so a phone in landscape
-        // spends its width on the settings instead of on the margins.
+    /// The parts of a `w` by `h` screen. `chips`: with the row of one-press choices.
+    pub(crate) fn laid_out((w, h): (f32, f32), look: Look, chips: bool) -> Self {
         let margin = if w >= 560.0 { 12.0 } else { 6.0 };
-        let top = if h >= 300.0 { 10.0 } else { 6.0 };
-        let bottom = (h - 8.0).max(top + 60.0);
-        let side_w = (w * 0.3).clamp(76.0, CONTROL_W).floor();
-        let rail = [margin, top, side_w, bottom - top];
-        let px = margin + side_w + 6.0;
-        let pw = (w - margin - px).max(120.0).floor();
-        let dock = [px, bottom - DOCK_H, pw, DOCK_H];
-        let plate = [px, top, pw, (dock[1] - 4.0 - top).max(60.0)];
-        let search = [
-            rail[0] + 6.0,
-            top + 24.0,
-            (side_w - 12.0).max(40.0),
-            style::STYLE.search_height,
-        ];
-        let done = [rail[0] + 6.0, bottom - 6.0 - 20.0, (side_w - 12.0).max(40.0), 20.0];
-        let pages_top = search[1] + search[3] + 6.0;
+        let roomy = h >= 300.0;
+        let gap = if roomy { 9.0 } else { 5.0 };
+        let wide = w - 2.0 * margin;
+        let head = [margin, if roomy { 9.0 } else { 6.0 }, wide, style::BUTTON_H];
+        let dock = [margin, h - 4.0 - style::DOCK_H, wide, style::DOCK_H];
+        // The settings keep the middle of a wide screen, so the sky shows on both sides.
+        let across = if w >= 560.0 {
+            (w * 0.76).clamp(wide.min(430.0), 620.0)
+        } else {
+            wide
+        }
+        .floor();
+        let left = ((w - across) / 2.0).floor();
+        let mut y = head[1] + head[3] + gap;
+        let tabs = match look {
+            Look::Cards => [margin, y, wide, style::TAB_H],
+            Look::Panel => [left, y, across, style::TAB_H],
+        };
+        y += style::TAB_H + gap;
+        let chips = chips.then(|| {
+            let row = [left, y, across, style::CONTROL_H];
+            y += style::CONTROL_H + gap;
+            row
+        });
+        // What the panel keeps round its rows.
+        let rim = match look {
+            Look::Cards => 0.0,
+            Look::Panel => 3.0,
+        };
+        let bar = style::SCROLLER_W + 3.0;
+        let bottom = (dock[1] - 4.0).max(y + 48.0);
         Self {
-            side_x: rail[0] + 6.0,
-            side_y: top,
-            search,
-            pages_top,
-            plate,
+            look,
+            plate: [left, y, across, bottom - y],
             dock,
-            rail,
-            list_x: px + 8.0,
-            list_w: pw - 16.0 - SCROLLER_W - 2.0,
-            top: top + 26.0,
-            bottom: plate[1] + plate[3] - 6.0,
-            done,
-            note_lines: 2,
+            list_x: left + rim,
+            list_w: (across - 2.0 * rim - bar).max(40.0),
+            top: y + rim,
+            bottom: bottom - rim,
+            head,
+            tabs,
+            places: [[tabs[0], tabs[2]]; MOST_TABS],
+            places_count: 1,
+            chips,
         }
     }
-
-    /// The strip grown up over the plate for `wanted` lines of description, as far as the list
-    /// keeps its height.
-    pub fn with_note_lines(mut self, wanted: usize) -> Self {
-        let spare = ((self.bottom - self.top - MIN_LIST_H) / NOTE_LINE_H).max(0.0) as usize;
-        let grown = wanted.saturating_sub(self.note_lines).min(spare);
-        let extra = grown as f32 * NOTE_LINE_H;
-        self.dock[1] -= extra;
-        self.dock[3] += extra;
-        self.plate[3] -= extra;
-        self.bottom = self.plate[1] + self.plate[3] - 6.0;
-        self.note_lines += grown;
+    /// The tabs in a row, each named with whether it has an icon: as wide as their names, in the
+    /// middle, while they fit; otherwise in equal shares, as the panel's bar has them.
+    pub(crate) fn with_tabs(mut self, names: &[(String, bool)]) -> Self {
+        let [x, _, w, _] = self.tabs;
+        let count = names.len();
+        if count == 0 {
+            return self;
+        }
+        let natural: Vec<f32> = names
+            .iter()
+            .map(|(name, icon)| {
+                text_width(name) + TAB_PAD + if *icon { TAB_ICON } else { 0.0 }
+            })
+            .collect();
+        let gaps = TAB_GAP * (count - 1) as f32;
+        let needed = natural.iter().sum::<f32>() + gaps;
+        if self.look == Look::Panel && count <= MOST_TABS && w / count as f32 >= 40.0 {
+            let each = (w / count as f32).floor();
+            for i in 0..count {
+                let last = i + 1 == count;
+                let from = x + i as f32 * each;
+                self.places[i] = [from, if last { x + w - from } else { each }];
+            }
+            self.places_count = count;
+        } else if count <= MOST_TABS && needed <= w {
+            let spare = ((w - needed) / count as f32).min(8.0).floor();
+            let total = needed + spare * count as f32;
+            let mut at = (x + (w - total) / 2.0).floor();
+            for (place, width) in self.places.iter_mut().zip(&natural) {
+                *place = [at, width + spare];
+                at += width + spare + TAB_GAP;
+            }
+            self.places_count = count;
+        } else {
+            let count = count.min(MOST_TABS);
+            let each = (w / count as f32).floor();
+            for (i, place) in self.places[..count].iter_mut().enumerate() {
+                *place = [x + i as f32 * each, each - TAB_GAP];
+            }
+            self.places_count = count;
+        }
         self
     }
-
-    /// The rect of place `index` in the page list.
-    pub fn page_rect(&self, index: usize) -> [f32; 4] {
-        [
-            self.rail[0] + 4.0,
-            self.pages_top + index as f32 * PAGE_STEP,
-            (self.rail[2] - 8.0).max(40.0),
-            CONTROL_H,
-        ]
+    /// The search field, left of Done.
+    pub(crate) fn search(&self) -> [f32; 4] {
+        let w = (self.head[2] * 0.2).clamp(64.0, 128.0).floor();
+        let [x, y, ..] = self.done();
+        [x - FOOT_GAP - w, y, w, style::SEARCH_H]
     }
-
-    /// The row at `y` in the list's content, before scrolling.
-    pub fn row(&self, y: f32) -> [f32; 4] {
-        [self.list_x, y, self.list_w, ROW]
+    /// The button left of the search field.
+    pub(crate) fn button(&self) -> [f32; 4] {
+        let [x, y, ..] = self.search();
+        [x - FOOT_GAP - BUTTON_W, y, BUTTON_W, style::BUTTON_H]
     }
-
-    /// Where a row's control is: its right edge and width.
-    pub fn track(&self) -> (f32, f32) {
-        (self.list_x + self.list_w - 112.0, 112.0)
+    /// The small button at the lower right of the card at `cell`.
+    pub(crate) fn extra(&self, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
+        [x + w - style::INSET - EXTRA_W, y + h - 15.0, EXTRA_W, 12.0]
+    }
+    /// The search field's clear button, at its right end.
+    pub(crate) fn clear(&self) -> [f32; 4] {
+        let [x, y, w, h] = self.search();
+        [x + w - h, y, h, h]
+    }
+    pub(crate) fn bar_x(&self) -> f32 {
+        self.list_x + self.list_w + 2.0
+    }
+    /// The `i`th place in the row of tabs; past the last, one with no width.
+    pub(crate) fn page(&self, i: usize) -> [f32; 4] {
+        let [_, y, _, h] = self.tabs;
+        match self.places[..self.places_count].get(i) {
+            Some([x, w]) => [*x, y, *w, h],
+            None => {
+                let [x, w] = self.places[self.places_count - 1];
+                [x + w, y, 0.0, h]
+            }
+        }
+    }
+    /// How many places the row of tabs has.
+    pub(crate) fn page_room(&self) -> usize {
+        self.places_count
+    }
+    /// Done, at the top bar's right end.
+    pub(crate) fn done(&self) -> [f32; 4] {
+        let [x, y, w, h] = self.head;
+        [x + w - FOOT_W, y, FOOT_W, h]
+    }
+    /// The `i`th of `count` one-press choices.
+    pub(crate) fn chip(&self, i: usize, count: usize) -> Option<[f32; 4]> {
+        let [x, y, w, h] = self.chips?;
+        let gap = 7.0;
+        let n = count.max(1) as f32;
+        let each = ((w - gap * (n - 1.0)) / n).min(84.0).floor();
+        let left = x + ((w - each * n - gap * (n - 1.0)) / 2.0).floor();
+        Some([left + i as f32 * (each + gap), y, each, h])
+    }
+    /// The strip's width for text.
+    fn note_width(&self) -> f32 {
+        (self.dock[2] - 10.0).max(60.0)
+    }
+    /// A slider's track in the row at `cell`: `[x, width]`.
+    pub(crate) fn track(&self, [x, _, w, _]: [f32; 4]) -> [f32; 2] {
+        match self.look {
+            Look::Cards => {
+                let tw = (w * 0.4).clamp(50.0, style::CONTROL_W).floor();
+                [x + w - style::INSET - tw, tw]
+            }
+            Look::Panel => [x + (w * 0.34).floor(), (w * 0.42).floor()],
+        }
+    }
+    /// The slider under the pointer at `x` in the row at `cell`: on its track, or just past an end.
+    pub(crate) fn on_track(&self, cell: [f32; 4], x: f32) -> bool {
+        let [tx, tw] = self.track(cell);
+        x >= tx - 6.0 && x <= tx + tw + 6.0
+    }
+    /// A slider's value for the pointer at `x`: the handle's middle follows it.
+    pub(crate) fn slider_at(&self, cell: [f32; 4], x: f32) -> f32 {
+        let [tx, tw] = self.track(cell);
+        ((x - tx - style::HANDLE) / (tw - 2.0 * style::HANDLE)).clamp(0.0, 1.0)
+    }
+    /// The box of a stepped value in the panel's row at `cell`.
+    fn stepper(&self, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
+        let bw = STEPPER_W.min(w * 0.5);
+        [x + w - style::INSET - bw, y, bw, h]
+    }
+    /// Whether a press at `x` on a stepped value steps it back: the panel's left arrow.
+    pub(crate) fn steps_back(&self, cell: [f32; 4], x: f32) -> bool {
+        let [bx, ..] = self.stepper(cell);
+        self.look == Look::Panel && x >= bx - 8.0 && x < bx + STEPPER_BACK
     }
 }
 
-/// The backdrop: Liquid Glass on Black. The world is not drawn or captured behind the screen at
-/// all; the interface is the glass, so the canvas is a flat, pitch-black void. `in_world` is kept
-/// for the callers that tell the shell where they came from.
-pub fn backdrop(batch: &mut HudBatch, atlas: &HudAtlas, in_world: bool, alpha: f32) {
-    let _ = in_world;
-    let (w, h) = (batch.width, batch.height);
-    style::fill(batch, atlas, [0.0, 0.0, w, h], with_alpha(0xFF00_0000, alpha));
+/// One line of the list, where it is on screen: a group's name, or a setting.
+#[derive(Clone, Debug)]
+pub(crate) struct Placed<T> {
+    pub(crate) rect: [f32; 4],
+    pub(crate) line: Line<T>,
+}
+#[derive(Clone, Debug)]
+pub(crate) enum Line<T> {
+    Group(String),
+    Setting(T),
 }
 
-/// The mark and the screen's name over the search field.
-pub fn mark(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, title: &str, dx: f32, alpha: f32) {
-    let (x, y) = (cols.side_x + dx, cols.side_y + 4.0);
-    // The mark is the accent's tile with the wordmark cut out of it, then the screen's own name
-    // under the tile: what the design's rail puts at its top.
-    style::fill(batch, atlas, [x, y, 11.0, 11.0], with_alpha(ink::focus(), alpha));
-    let volt = Text::literal("V+");
-    batch.text_styled(atlas, &volt, x + 1.0, y + 2.0, with_alpha(ink::on_accent(), alpha), true);
-    let title = Text::literal(fit(atlas, title, cols.rail[2] - 12.0).to_owned());
-    batch.text_styled(
-        atlas,
-        &title,
-        x,
-        y + 14.0,
-        with_alpha(ink::dim(), alpha),
-        true,
-    );
+/// The list's lines scrolled by `scroll`, and the content's height. An empty group name draws no
+/// line and takes no room.
+pub(crate) fn place<T>(
+    cols: &Columns,
+    groups: Vec<(String, Vec<T>)>,
+    scroll: f32,
+) -> (Vec<Placed<T>>, f32) {
+    let (x, w) = (cols.list_x, cols.list_w);
+    let mut out = Vec::new();
+    let mut y = 0.0;
+    let mut content: f32 = 0.0;
+    let mut put = |rect: [f32; 4], line: Line<T>| {
+        content = content.max(rect[1] + rect[3]);
+        let rect = [rect[0], cols.top + rect[1] - scroll, rect[2], rect[3]];
+        out.push(Placed { rect, line });
+    };
+    for (name, rows) in groups {
+        if !name.is_empty() {
+            put([x, y, w, style::GROUP_ROW], Line::Group(name));
+            y += style::GROUP_ROW;
+        }
+        if cols.look == Look::Panel {
+            for row in rows {
+                put([x, y, w, style::ROW], Line::Setting(row));
+                y += style::ROW;
+            }
+        } else {
+            // A card waits at the left for the one beside it.
+            let across = if w >= TWO_COLUMNS { 2 } else { 1 };
+            let each = match across {
+                2 => ((w - style::CARD_GAP) / 2.0).floor(),
+                _ => w,
+            };
+            let lines = rows.len().div_ceil(across);
+            for (i, row) in rows.into_iter().enumerate() {
+                let left = if i % across == 0 { x } else { x + w - each };
+                let down = (i / across) as f32 * (style::CARD_H + style::CARD_GAP);
+                put([left, y + down, each, style::CARD_H], Line::Setting(row));
+            }
+            y += lines as f32 * (style::CARD_H + style::CARD_GAP);
+        }
+        y += style::GROUP_GAP;
+    }
+    (out, content)
 }
 
-/// The search field: a sunk well with its hint, its clear cross and its focus ring.
-pub fn search_field(
+/// The screen's name at the top left: large on Video Settings, where it has the room.
+pub(crate) fn mark(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    cols: &Columns,
+    title: &str,
+    room: f32,
+) {
+    let [x, y, _, h] = cols.head;
+    let wide = atlas.font.width(title);
+    if cols.look == Look::Panel && wide * 2.0 <= room {
+        let title = Text::literal(title);
+        let at = y + ((h - 16.0) / 2.0).floor();
+        ui::text_scaled(batch, atlas, &title, x, at, 2.0, style::WHITE);
+        return;
+    }
+    let title = Text::literal(style::fit(atlas, title, room));
+    let at = y + ((h - 8.0) / 2.0).floor();
+    batch.text_styled(atlas, &title, x, at, style::WHITE, true);
+}
+
+/// A page's tab: its icon and name, on a lavender pill while it is the open page.
+pub(crate) fn page_tab(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    rect: [f32; 4],
+    name: &str,
+    icon: Option<&'static [u8; 8]>,
+    (open, focused): (bool, bool),
+    cursor: (f32, f32),
+) {
+    let [px, py, pw, ph] = rect;
+    let hover = ui::hovered(cursor, px, py, pw, ph);
+    widgets::record_as(name, rect, true, widgets::Kind::Tab(open));
+    widgets::target_as(rect, widgets::Kind::Tab(open));
+    widgets::narratable(|| {
+        widgets::Narratable::button(name.to_owned(), rect, true)
+            .hovered(hover)
+            .focused(focused)
+    });
+    widgets::widget_cursor(hover, true);
+    if open {
+        style::soft_rect(batch, atlas, rect, style::open());
+    } else if hover {
+        style::soft_rect(batch, atlas, rect, style::hover());
+    }
+    let color = if open || hover { style::WHITE } else { style::soft() };
+    let icon_w = if icon.is_some() { TAB_ICON } else { 0.0 };
+    let fitted = style::fit(atlas, name, (pw - icon_w - 4.0).max(8.0));
+    let drawn_w = icon_w + atlas.font.width(&fitted);
+    let left = px + ((pw - drawn_w) / 2.0).floor().max(2.0);
+    let ty = py + ((ph - 8.0) / 2.0).floor();
+    if let Some(icon) = icon {
+        let color = if open { color } else { style::accent() };
+        style::icon(batch, atlas, [left, ty], icon, color);
+    }
+    batch.text_styled(atlas, &Text::literal(fitted), left + icon_w, ty, color, true);
+    if focused {
+        style::soft_ring(batch, atlas, rect, style::WHITE);
+    }
+}
+
+/// The row the tabs stand on: a glowing line under the cards' tabs, the panel's one bar.
+pub(crate) fn tab_bar(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, open: Option<usize>) {
+    let [x, y, w, h] = cols.tabs;
+    match cols.look {
+        Look::Panel => {
+            style::panel(batch, atlas, cols.tabs);
+            for i in 1..cols.page_room() {
+                let [tx, ..] = cols.page(i);
+                style::fill(batch, atlas, [tx, y + 1.0, 1.0, h - 2.0], style::edge());
+            }
+        }
+        Look::Cards => {
+            style::fill(batch, atlas, [x, y + h, w, 1.0], style::faded(style::open(), 0.45));
+            if let Some(i) = open {
+                let [tx, _, tw, _] = cols.page(i);
+                let glow = style::open();
+                style::fill(batch, atlas, [tx, y + h, tw, 1.0], glow);
+                batch.fill_gradient(
+                    atlas,
+                    (tx, y + h + 1.0, tw, 4.0),
+                    style::faded(glow, 0.45),
+                    style::faded(glow, 0.0),
+                );
+            }
+        }
+    }
+}
+
+/// Puts the edit box where the search field draws it.
+pub(crate) fn place_search(search: &mut ui::EditBox, cols: &Columns) {
+    let [x, y, _, h] = cols.search();
+    search.bordered = false;
+    (search.x, search.y) = (x + 17.0, y + ((h - 8.0) / 2.0).floor());
+    search.width = (cols.clear()[0] - search.x).max(8.0);
+    search.height = 10.0;
+}
+
+/// The search field, with its hint or clear button.
+pub(crate) fn search_field(
     search: &mut ui::EditBox,
     batch: &mut HudBatch,
     atlas: &HudAtlas,
     cols: &Columns,
     cursor: (f32, f32),
     focused: bool,
-    dx: f32,
-    alpha: f32,
 ) {
-    let [x, y, w, h] = cols.search;
-    let x = x + dx;
-    let rect = [x, y, w, h];
-    style::fill(batch, atlas, rect, with_alpha(shade::well(), alpha));
-    let edge = if focused {
-        with_alpha(ink::text(), alpha)
-    } else {
-        let hover = ui::hovered(cursor, x, y, w, h);
-        with_alpha(
-            if hover { ink::text() } else { shade::well_edge() },
-            alpha,
-        )
-    };
-    style::ring(batch, atlas, rect, edge);
-    // The edit box draws itself where the shell puts it; a slot at the field's end belongs to the
-    // clear cross, so a click there does not land in the text.
-    let clear_w = 12.0;
-    search.x = x + 5.0;
-    search.y = y + ((h - 8.0) / 2.0).floor();
-    search.width = (w - 10.0 - clear_w).max(8.0);
-    search.height = 10.0;
-    search.text_color = with_alpha(ink::text(), alpha);
-    search.bordered = false;
+    let rect = cols.search();
+    let [x, y, w, h] = rect;
+    style::well(batch, atlas, rect, focused);
+    widgets::target_as(rect, widgets::Kind::Field);
+    widgets::widget_cursor(ui::hovered(cursor, x, y, w, h), true);
+    let ty = y + ((h - 8.0) / 2.0).floor();
+    style::magnifier(batch, atlas, [x + 5.0, ty], style::soft());
+    place_search(search, cols);
+    search.focused = focused;
+    search.text_color = style::WHITE;
     search.draw(batch, atlas, None);
     if search.value.is_empty() && !focused {
-        let hint = Text::literal(search.message.clone());
-        batch.text_styled(atlas, &hint, search.x, search.y, with_alpha(ink::dim(), alpha), true);
+        let hint = style::fit(atlas, &lang::get("Search options"), w - 22.0);
+        batch.text_styled(atlas, &Text::literal(hint), search.x, ty, style::muted(), true);
     }
     if !search.value.is_empty() {
-        let cx = x + w - clear_w - 2.0;
-        let hover = ui::hovered(cursor, cx - 2.0, y, clear_w + 4.0, h);
-        crate::widgets::widget_cursor(hover, true);
-        let color = if hover {
-            with_alpha(ink::text(), alpha)
-        } else {
-            with_alpha(ink::dim(), alpha)
-        };
-        ui::centered_text(batch, atlas, &Text::literal("x"), cx, search.y, clear_w, color);
-    }
-    if ui::hovered(cursor, x, y, w, h) {
-        crate::widgets::request_cursor(crate::widgets::Cursor::PointingHand);
+        let [cx, cy, cw, ch] = cols.clear();
+        let hover = ui::hovered(cursor, cx, cy, cw, ch);
+        let color = if hover { style::WHITE } else { style::muted() };
+        ui::centered_text(batch, atlas, &Text::literal("×"), cx, ty, cw, color);
     }
 }
 
-/// A page in the page list: the open page on a plate with the accent's bar beside it, the others
-/// bare text, the pointer's lit a little. `openers`: how far the lit plate is on this page, 0 to 1,
-/// so it can be drawn on the page it is sliding from and toward.
-pub fn page_tab(
+/// What a row's setting is worked with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Control {
+    /// Nothing but the press: it opens something.
+    Press,
+    Switch(bool),
+    Slider(f32),
+    /// A value a press steps on.
+    Choice,
+    /// A key, and whether it waits for one.
+    Key(bool),
+}
+
+/// A setting's row as the screen reads it.
+pub(crate) struct RowView<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) value: &'a str,
+    /// What it does, on its card.
+    pub(crate) about: &'a str,
+    pub(crate) control: Control,
+    /// Can be used now.
+    pub(crate) live: bool,
+    pub(crate) hover: bool,
+    pub(crate) focused: bool,
+    /// Its slider is being dragged.
+    pub(crate) held: bool,
+    /// Has a small button of its own at the lower right.
+    pub(crate) extra: bool,
+}
+
+/// A setting at `cell`: a card with its name and value over what it does, or a ruled row of the
+/// panel, its name at the left and its control at the right.
+pub(crate) fn row(
     batch: &mut HudBatch,
     atlas: &HudAtlas,
-    rect: [f32; 4],
-    name: &str,
-    flags: (bool, bool, bool),
-    cursor: (f32, f32),
-    dx: f32,
-    alpha: f32,
-    lit: f32,
+    cols: &Columns,
+    cell: [f32; 4],
+    view: &RowView,
 ) {
-    let (has, open, focused) = flags;
-    let [px, py, pw, ph] = rect;
-    let px = px + dx;
-    crate::widgets::record(name, [px, py, pw, ph], has);
-    let hover = has && ui::hovered(cursor, px, py, pw, ph);
-    crate::widgets::narratable(|| {
-        crate::widgets::Narratable::button(name.to_owned(), [px, py, pw, ph], has)
-            .hovered(hover)
-            .focused(focused)
-    });
-    crate::widgets::widget_cursor(hover, has);
-    if has {
-        crate::widgets::target_as([px, py, pw, ph], crate::widgets::Kind::Tab(open));
-    }
-    if lit > 0.01 {
-        // The open page: a pill of aqua liquid under glass, its rim catching the light.
-        let pill = [px, py, pw, ph];
-        style::fill(batch, atlas, pill, with_alpha(shade::open(), alpha * lit));
-        glass_rim(batch, atlas, pill, alpha * lit);
-        // The bar beside it: the accent, as the glass screens draw it.
-        style::fill(
-            batch,
-            atlas,
-            [px, py + 1.0, 2.0, ph - 2.0],
-            with_alpha(ink::focus(), alpha * lit),
-        );
-    }
-    if hover && !open {
-        style::fill(
-            batch,
-            atlas,
-            [px, py, pw, ph],
-            with_alpha(shade::hover(), alpha * 0.5),
-        );
-    }
-    let color = match (open || hover, has) {
-        (true, _) => with_alpha(ink::text(), alpha),
-        (false, true) => with_alpha(ink::dim(), alpha),
-        (false, false) => with_alpha(ink::dim(), alpha * 0.7),
+    let &RowView { name, value, about, control, live, hover, focused, held, extra } = view;
+    let [tx, tw] = cols.track(cell);
+    let kind = match control {
+        Control::Slider(value) => widgets::Kind::Slider {
+            value,
+            track: [tx + style::HANDLE, tw - 2.0 * style::HANDLE],
+        },
+        _ => widgets::Kind::Button,
     };
-    let ty = py + ((ph - 8.0) / 2.0).floor();
-    let shown = fit(atlas, name, pw - 14.0);
-    batch.text_styled(
-        atlas,
-        &Text::literal(shown),
-        px + 9.0,
-        ty,
-        color,
-        true,
-    );
+    let label = match value {
+        "" => name.to_owned(),
+        value => format!("{name}: {value}"),
+    };
+    widgets::record_as(name, cell, live, kind);
+    if live {
+        widgets::target_as(cell, kind);
+    }
+    widgets::narratable(|| {
+        match control {
+            Control::Slider(_) => widgets::Narratable::slider(label.clone(), cell, live),
+            _ => widgets::Narratable::button(label.clone(), cell, live),
+        }
+        .hovered(hover)
+        .focused(focused)
+    });
+    widgets::widget_cursor(hover && live, live);
+    let [x, y, w, h] = cell;
+    let (left, right) = (x + style::INSET, x + w - style::INSET);
+    let lit = live && (hover || focused || held);
+    let paint = (lit, live, 1.0);
+    let ink = |color| if live { color } else { style::muted() };
+    let write = |batch: &mut HudBatch, text: &str, x: f32, y: f32, color: u32| {
+        batch.text_styled(atlas, &Text::literal(text), x, y, color, true);
+    };
+    // A value gives way to its name on a narrow card.
+    let value = style::fit(atlas, value, (w * 0.55).floor());
+    let vw = atlas.font.width(&value);
+    let card = cols.look == Look::Cards;
+    if card {
+        let face = if lit { style::hover() } else { style::card() };
+        style::soft_rect(batch, atlas, cell, face);
+    } else {
+        if lit {
+            let inner = [x + 1.0, y + 1.0, w - 2.0, h - 3.0];
+            style::soft_rect(batch, atlas, inner, style::hover());
+        }
+        let rule = [x + 4.0, y + h - 1.0, w - 8.0, 1.0];
+        style::fill(batch, atlas, rule, style::row_rule());
+    }
+    // A card with nothing to say under its name has the name in its middle.
+    let bare = about.is_empty() && !matches!(control, Control::Slider(_));
+    let ty = match (card, bare) {
+        (true, false) => y + 7.0,
+        _ => y + ((h - 8.0) / 2.0).floor(),
+    };
+    // Where the control begins: the name ends before it.
+    let end = match control {
+        Control::Switch(on) => {
+            let (top, wide) = if card { (ty - 1.0, 20.0) } else { (ty - 2.0, 24.0) };
+            style::toggle(batch, atlas, [right, top], on, !card, paint);
+            right - wide
+        }
+        Control::Slider(position) => {
+            let at = if card { y + 22.0 } else { y + ((h - 4.0) / 2.0).floor() };
+            let paint = (held, live, 1.0);
+            style::track(batch, atlas, [tx, at, tw], position, !card, paint);
+            write(batch, &value, right - vw, ty, ink(style::value()));
+            if card { right - vw } else { tx }
+        }
+        Control::Choice if card => {
+            let chip = [right - 12.0, ty - 2.0, 12.0, 12.0];
+            style::arrow_chip(batch, atlas, chip, paint);
+            write(batch, &value, right - 17.0 - vw, ty, ink(style::value()));
+            right - 17.0 - vw
+        }
+        Control::Choice => {
+            let [bx, _, bw, _] = cols.stepper(cell);
+            let color = ink(style::accent());
+            let ay = y + ((h - 8.0) / 2.0).floor();
+            style::arrow(batch, atlas, [bx, ay], false, color);
+            style::arrow(batch, atlas, [bx + bw - 4.0, ay], true, color);
+            let value = style::fit(atlas, &value, bw - 16.0);
+            let vw = atlas.font.width(&value);
+            let at = bx + ((bw - vw) / 2.0).floor();
+            write(batch, &value, at, ty, ink(style::value()));
+            bx
+        }
+        Control::Key(waiting) => {
+            let chip = [right - vw - 12.0, ty - 3.0, vw + 12.0, 14.0];
+            let edge = if waiting { style::accent() } else { style::edge() };
+            style::soft_rect(batch, atlas, chip, style::sheet());
+            style::soft_ring(batch, atlas, chip, edge);
+            write(batch, &value, chip[0] + 6.0, ty, ink(style::value()));
+            chip[0]
+        }
+        Control::Press => {
+            let chip = [right - 12.0, y + ((h - 12.0) / 2.0).floor(), 12.0, 12.0];
+            style::arrow_chip(batch, atlas, chip, paint);
+            chip[0]
+        }
+    };
+    // The name, cut short before the control where a translation runs long.
+    let shown = style::fit(atlas, name, (end - 6.0 - left).max(12.0));
+    write(batch, &shown, left, ty, ink(style::WHITE));
+    if card && !about.is_empty() {
+        let until = match control {
+            Control::Slider(_) => tx - 6.0,
+            Control::Press => end - 6.0,
+            _ if extra => cols.extra(cell)[0] - 6.0,
+            _ => right,
+        };
+        let shown = style::fit(atlas, about, (until - left).max(12.0));
+        let color = ink(style::soft());
+        write(batch, &shown, left, y + 19.0, color);
+    }
     if focused {
-        style::ring(batch, atlas, [px, py, pw, ph], with_alpha(ink::text(), alpha));
+        style::soft_ring(batch, atlas, cell, style::WHITE);
     }
 }
 
-/// The open page's name and rule over its already-painted plate.
-pub fn plate(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, heading: &str, alpha: f32) {
-    let [px, py, pw, _] = cols.plate;
-    let shown = fit(atlas, heading, pw - 24.0);
-    batch.text_styled(
-        atlas,
-        &Text::literal(shown),
-        px + 12.0,
-        py + 10.0,
-        with_alpha(ink::text(), alpha),
-        true,
-    );
-    style::fill(
-        batch,
-        atlas,
-        [px + 8.0, py + 24.0, pw - 16.0, 1.0],
-        with_alpha(shade::head_rule(), alpha),
-    );
-}
-
-/// The plate and the strip under it, painted before their contents: two sheets of glass, a lit rim
-/// along their top and left and a dim one along their bottom and right.
-pub fn panels(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, alpha: f32) {
-    for rect in [cols.rail, cols.plate, cols.dock] {
-        style::fill(batch, atlas, rect, with_alpha(shade::glass(), alpha));
-        glass_rim(batch, atlas, rect, alpha);
-    }
-}
-
-/// The bright top-left and dim bottom-right rims of a sheet of glass, 1 px inside its edge: what
-/// makes the glass read as a solid in front of the black rather than a flat tint.
-pub fn glass_rim(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4], alpha: f32) {
-    let [x, y, w, h] = rect;
-    if w < 3.0 || h < 3.0 {
-        return;
-    }
-    let hi = with_alpha(shade::rim_hi(), alpha);
-    let lo = with_alpha(shade::rim_lo(), alpha);
-    style::fill(batch, atlas, [x, y, w, 1.0], hi);
-    style::fill(batch, atlas, [x, y + 1.0, 1.0, h - 2.0], hi);
-    style::fill(batch, atlas, [x, y + h - 1.0, w, 1.0], lo);
-    style::fill(batch, atlas, [x + w - 1.0, y + 1.0, 1.0, h - 2.0], lo);
-}
-
-/// A group's panel on the plate, its rows on it.
-pub fn group_panel(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32, h: f32, alpha: f32) {
-    let rect = [cols.list_x, y, cols.list_w, h];
-    style::fill(batch, atlas, rect, with_alpha(shade::group(), alpha));
-    glass_rim(batch, atlas, rect, alpha);
-}
-
-/// The list's scroller on the plate's right edge: a faint track, and the thumb for `content`
-/// pixels of list seen `scroll` down through a view `view_h` high.
-pub fn scroller(
+/// The list's thin scroller, sized as `ui::Scroll` drags it.
+pub(crate) fn scroller(
     batch: &mut HudBatch,
     atlas: &HudAtlas,
     cols: &Columns,
     content: f32,
     scroll: f32,
-    alpha: f32,
 ) {
-    let x = cols.list_x + cols.list_w + 2.0;
-    let (top, bottom) = (cols.top, cols.bottom);
-    let h = (bottom - top).max(1.0);
-    style::fill(batch, atlas, [x, top, SCROLLER_W, h], with_alpha(shade::groove(), alpha));
-    if content <= h {
+    let Some((y, bar)) = ui::scrollbar_thumb(cols.top, cols.bottom, content, scroll) else {
         return;
-    }
-    let thumb_h = (h * h / content).max(12.0);
-    let travel = (h - thumb_h).max(0.0);
-    let at = top + travel * (scroll / (content - h).max(1.0)).clamp(0.0, 1.0);
-    style::fill(
-        batch,
-        atlas,
-        [x, at, SCROLLER_W, thumb_h],
-        with_alpha(shade::track(), alpha),
-    );
+    };
+    let (x, w) = (cols.bar_x(), style::SCROLLER_W);
+    let track = [x, cols.top, w, cols.bottom - cols.top];
+    style::scroller(batch, atlas, track, [x, y, w, bar]);
 }
 
-/// The strip under the plate: the hovered setting's name, its cost square and its description.
-pub fn dock(
+/// The strip: a setting's name, its cost's square before it, and what it does.
+pub(crate) fn dock(
     batch: &mut HudBatch,
     atlas: &HudAtlas,
     cols: &Columns,
     name: &str,
-    description: &str,
-    cost: Option<crate::graphics_style::Cost>,
-    alpha: f32,
+    about: &str,
+    cost: Option<style::Cost>,
 ) {
-    let [x, y, w, _] = cols.dock;
-    let mut nx = x + DOCK_INSET;
-    let name_y = y + DOCK_NAME_Y;
+    let [x, y, ..] = cols.dock;
+    let mut said = name.to_owned();
+    let (mut at, mut color) = (x, style::accent());
     if let Some(cost) = cost {
-        style::fill(
-            batch,
-            atlas,
-            [nx, name_y + 2.0, 4.0, 4.0],
-            with_alpha(style::cost_color(cost), alpha),
-        );
-        nx += 8.0;
+        color = style::cost_color(cost);
+        let square = [x, y + DOCK_NAME_Y + COST_SQUARE_Y - 2.0, COST_SQUARE, COST_SQUARE];
+        style::fill(batch, atlas, square, color);
+        at += COST_NAME_X;
+        said = format!("{name} · {}", lang::get(cost.label()));
     }
-    batch.text_styled(
-        atlas,
-        &Text::literal(name.to_owned()),
-        nx,
-        name_y,
-        with_alpha(ink::text(), alpha),
-        true,
-    );
-    let lines = wrap(atlas, description, w - DOCK_INSET * 2.0, cols.note_lines);
-    for (i, line) in lines.iter().enumerate() {
-        batch.text_styled(
-            atlas,
-            &Text::literal(line.clone()),
-            x + DOCK_INSET,
-            name_y + NOTE_LINE_H * (i as f32 + 1.6),
-            with_alpha(ink::dim(), alpha),
-            true,
-        );
+    let said = style::fit(atlas, &said, cols.note_width());
+    batch.text_styled(atlas, &Text::literal(said), at, y + DOCK_NAME_Y, color, true);
+    let lines = atlas.font.split(&Text::literal(about), cols.note_width());
+    for (i, line) in lines.iter().take(NOTE_LINES).enumerate() {
+        let ty = y + DOCK_NOTE_Y + i as f32 * NOTE_LINE_H;
+        batch.text_styled(atlas, line, x, ty, style::soft(), true);
     }
 }
 
-/// The foot's buttons: Undo while there is something to undo and Apply while changes wait for it,
-/// side by side over Done. Returns the rects in that order.
-pub fn foot(cols: &Columns, undo: bool, apply: bool, alpha: f32) -> Vec<([f32; 4], &'static str, bool)> {
-    let _ = alpha;
-    let [x, y, w, h] = cols.done;
-    let shown = [(undo, "Undo"), (apply, "Apply")];
-    let over: Vec<_> = shown.into_iter().filter(|s| s.0).collect();
-    let n = over.len().max(1) as f32;
-    let each = ((w - FOOT_GAP * (n - 1.0)) / n).floor();
-    let mut out: Vec<_> = over
-        .into_iter()
-        .enumerate()
-        .map(|(i, (_, label))| ([x + i as f32 * (each + FOOT_GAP), y - 24.0, each, 20.0], label, false))
-        .collect();
-    out.push(([x, y, w, h], "Done", true));
-    out
-}
-
-/// A button with its label centred, the primary one in the accent.
-pub fn foot_button(
+/// Done, or a one-press choice under the tabs.
+pub(crate) fn foot_button(
     batch: &mut HudBatch,
     atlas: &HudAtlas,
     rect: [f32; 4],
     label: &str,
-    flags: (bool, bool, bool),
-    alpha: f32,
+    cursor: (f32, f32),
+    focused: bool,
+    tone: style::Tone,
 ) {
-    let (hover, live, primary) = flags;
     let [x, y, w, h] = rect;
-    let _ = primary;
-    // Vanilla's button: a grey face with a dark edge and a light line along its top, both of the
-    // foot's buttons the same, as the light screens draw Done and Undo.
-    let face = match (live, hover) {
-        (false, _) => shade::well(),
-        (true, false) => shade::button(),
-        (true, true) => shade::button_hover(),
-    };
-    style::fill(batch, atlas, rect, with_alpha(face, alpha));
-    style::ring(batch, atlas, rect, with_alpha(shade::button_edge(), alpha));
-    if live {
-        style::fill(
-            batch,
-            atlas,
-            [x + 1.0, y + 1.0, w - 2.0, 1.0],
-            with_alpha(shade::button_lip(), alpha),
-        );
-    }
-    let color = with_alpha(if live { ink::text() } else { ink::dim() }, alpha);
-    ui::centered_text(
-        batch,
-        atlas,
-        &Text::literal(label.to_owned()),
-        x + 2.0,
-        y + ((h - 8.0) / 2.0).floor(),
-        w - 4.0,
-        color,
-    );
-}
-
-/// `text` cut to `width` from the front with an ellipsis: a value gives up its first characters,
-/// not its last, so `2 Chunks` stays `...unks` and never `2 Ch`.
-pub fn fit_end<'a>(atlas: &HudAtlas, text: &'a str, width: f32) -> String {
-    if atlas.font.width(text) <= width {
-        return text.to_owned();
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let mut start = 0;
-    while start < chars.len() && atlas.font.width(&format!("...{}", chars[start..].iter().collect::<String>())) > width {
-        start += 1;
-    }
-    format!("...{}", chars[start.min(chars.len())..].iter().collect::<String>())
-}
-
-/// `text` cut to `width` with an ellipsis, as a long name gives way to its control.
-pub fn fit<'a>(atlas: &HudAtlas, text: &'a str, width: f32) -> &'a str {
-    if atlas.font.width(text) <= width {
-        return text;
-    }
-    let n = atlas.font.fit(text, (width - 6.0).max(0.0));
-    match text.char_indices().nth(n) {
-        Some((i, _)) => &text[..i],
-        None => text,
+    let hover = ui::hovered(cursor, x, y, w, h);
+    widgets::record(label, rect, true);
+    widgets::target(rect);
+    widgets::narratable(|| {
+        widgets::Narratable::button(label.to_owned(), rect, true)
+            .hovered(hover)
+            .focused(focused)
+    });
+    widgets::widget_cursor(hover, true);
+    style::sheet_button(batch, atlas, rect, label, hover || focused, tone);
+    if focused {
+        style::soft_ring(batch, atlas, rect, style::WHITE);
     }
 }
 
-/// `description` wrapped to `width`, at most `lines` lines, the last cut with an ellipsis.
-pub fn wrap(atlas: &HudAtlas, description: &str, width: f32, lines: usize) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut line = String::new();
-    for word in description.split_whitespace() {
-        let mut candidate = line.clone();
-        if !candidate.is_empty() {
-            candidate.push(' ');
+/// What the keyboard is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Focus<T, K> {
+    Search,
+    Tab(T),
+    /// A one-press choice under the tabs.
+    Chip(usize),
+    Item(K),
+    /// The button beside the search field.
+    Button,
+    Done,
+}
+
+/// A setting as the list shows it.
+#[derive(Clone, Debug)]
+pub(crate) struct Entry<K> {
+    pub(crate) key: K,
+    pub(crate) name: String,
+    pub(crate) value: String,
+    /// What it does, or why it can't be used now.
+    pub(crate) about: String,
+    pub(crate) control: Control,
+    pub(crate) live: bool,
+    pub(crate) cost: Option<style::Cost>,
+    /// The button at its card's lower right, by name: a mod's own settings.
+    pub(crate) extra: Option<String>,
+}
+
+/// A tab: which it is, its name and its icon.
+pub(crate) type Tab<T> = (T, String, Option<&'static [u8; 8]>);
+/// A group's name and its settings; no name, no line for it.
+pub(crate) type Group<K> = (String, Vec<Entry<K>>);
+
+/// Everything a screen shows, read from the settings when it is drawn or pressed.
+pub(crate) struct Frame<T, K> {
+    pub(crate) look: Look,
+    pub(crate) sky: &'static str,
+    pub(crate) title: String,
+    pub(crate) tabs: Vec<Tab<T>>,
+    pub(crate) chips: Vec<(String, bool)>,
+    pub(crate) button: Option<String>,
+    pub(crate) groups: Vec<Group<K>>,
+    /// Said in the list's place when nothing is in it.
+    pub(crate) empty: String,
+}
+impl<T, K> Frame<T, K> {
+    pub(crate) fn columns(&self, size: (f32, f32)) -> Columns {
+        let names: Vec<_> = self.tabs.iter().map(|(_, name, icon)| (name.clone(), icon.is_some())).collect();
+        Columns::laid_out(size, self.look, !self.chips.is_empty()).with_tabs(&names)
+    }
+    /// The list's lines scrolled by `scroll`, and the content's height.
+    pub(crate) fn placed(&self, cols: &Columns, scroll: f32) -> (Vec<Placed<&Entry<K>>>, f32) {
+        let groups = self.groups.iter();
+        let groups = groups.map(|(name, rows)| (name.clone(), rows.iter().collect()));
+        place(cols, groups.collect(), scroll)
+    }
+}
+
+/// What a press lands on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Press<T, K> {
+    Nothing,
+    Search,
+    Tab(T),
+    Chip(usize),
+    Button,
+    Done,
+    Item(K, Part),
+}
+/// The part of a setting's row it lands on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Part {
+    Row,
+    /// Steps the value back.
+    Back,
+    /// The slider, moved to here.
+    Slide(f32),
+    /// Its own small button.
+    Extra,
+}
+/// What a key does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Key<T, K> {
+    /// Nothing here: the key is the screen's owner's.
+    Pass,
+    /// It typed or moved the focus.
+    Taken,
+    /// As a press.
+    Press(Press<T, K>),
+    /// Moves the setting's value on or back.
+    Step(K, bool),
+}
+
+/// A screen's own state: the open tab, how far its list is scrolled, and what is held.
+#[derive(Clone, Debug)]
+pub struct List<T, K> {
+    pub tab: T,
+    pub scroll: ui::Scroll,
+    pub focus: Option<Focus<T, K>>,
+    /// The setting the strip describes while none is pointed at.
+    pub inspected: Option<K>,
+    dragging: Option<K>,
+}
+impl<T: Default, K> Default for List<T, K> {
+    fn default() -> Self {
+        Self {
+            tab: T::default(),
+            scroll: ui::Scroll::default(),
+            focus: None,
+            inspected: None,
+            dragging: None,
         }
-        candidate.push_str(word);
-        if atlas.font.width(&candidate) > width && !line.is_empty() {
-            out.push(std::mem::take(&mut line));
-            if out.len() == lines {
-                let last = out.last_mut().expect("pushed one");
-                let cut = fit(atlas, last, width - 4.0).to_owned();
-                *last = format!("{cut}...");
-                return out;
+    }
+}
+impl<T: Copy + PartialEq + Default, K: Copy + PartialEq> List<T, K> {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+    pub fn reset_scroll(&mut self) {
+        self.scroll.amount = 0.0;
+    }
+    /// Lets go of the scroller or the slider; whether a slider was held.
+    pub fn release(&mut self) -> bool {
+        self.scroll.release();
+        self.dragging.take().is_some()
+    }
+    pub fn select_tab(&mut self, tab: T) {
+        if self.tab != tab {
+            *self = Self { tab, focus: self.focus, ..Self::default() };
+        }
+    }
+    /// The lines where they are on screen, the scroll kept within them, and their height.
+    fn lines<'a>(
+        &mut self,
+        frame: &'a Frame<T, K>,
+        cols: &Columns,
+    ) -> (Vec<Placed<&'a Entry<K>>>, f32) {
+        let (_, content) = frame.placed(cols, 0.0);
+        self.scroll.clamp(cols.top, cols.bottom, content);
+        frame.placed(cols, self.scroll.amount)
+    }
+
+    pub(crate) fn draw_frame(
+        &mut self,
+        frame: &Frame<T, K>,
+        batch: &mut HudBatch,
+        atlas: &HudAtlas,
+        cursor: (f32, f32),
+        search: &mut ui::EditBox,
+    ) {
+        let cols = frame.columns((batch.width, batch.height));
+        style::sky(batch, atlas, frame.sky);
+        let beside = match frame.button {
+            Some(_) => cols.button()[0],
+            None => cols.search()[0],
+        };
+        mark(batch, atlas, &cols, &frame.title, beside - cols.head[0] - 8.0);
+        if let Some(name) = &frame.button {
+            let focused = self.focus == Some(Focus::Button);
+            let tone = style::Tone::Plain;
+            foot_button(batch, atlas, cols.button(), name, cursor, focused, tone);
+        }
+        let typing = self.focus == Some(Focus::Search) || search.focused;
+        search_field(search, batch, atlas, &cols, cursor, typing);
+        let done = Text::tr("gui.done", &[]).plain();
+        let (focused, tone) = (self.focus == Some(Focus::Done), style::Tone::Primary);
+        foot_button(batch, atlas, cols.done(), &done, cursor, focused, tone);
+
+        // Searching looks through every tab, so none is the open one.
+        let searching = !search.value.trim().is_empty();
+        let open = frame.tabs.iter().position(|(tab, ..)| !searching && *tab == self.tab);
+        tab_bar(batch, atlas, &cols, open);
+        for (i, (tab, name, icon)) in frame.tabs.iter().enumerate() {
+            let state = (open == Some(i), self.focus == Some(Focus::Tab(*tab)));
+            page_tab(batch, atlas, cols.page(i), name, *icon, state, cursor);
+        }
+        for (i, (name, chosen)) in frame.chips.iter().enumerate() {
+            let Some(rect) = cols.chip(i, frame.chips.len()) else {
+                continue;
+            };
+            let tone = if *chosen { style::Tone::Chosen } else { style::Tone::Plain };
+            let focused = self.focus == Some(Focus::Chip(i));
+            foot_button(batch, atlas, rect, name, cursor, focused, tone);
+        }
+
+        let (lines, content) = self.lines(frame, &cols);
+        if cols.look == Look::Panel {
+            style::panel(batch, atlas, cols.plate);
+        }
+        let (from, targets) = (batch.vertices.len(), widgets::targets_mark());
+        let in_list = cursor.1 >= cols.top && cursor.1 < cols.bottom;
+        let mut pointed = None;
+        for Placed { rect, line } in &lines {
+            let [x, y, w, h] = *rect;
+            if y + h <= cols.top || y >= cols.bottom {
+                continue;
             }
-            line.push_str(word);
-        } else if atlas.font.width(&candidate) > width {
-            line.push_str(fit(atlas, word, width));
-        } else {
-            line = candidate;
+            let entry = match line {
+                Line::Group(name) => {
+                    let name = style::fit(atlas, name, w - 4.0);
+                    let color = style::accent();
+                    batch.text_styled(atlas, &Text::literal(name), x + 2.0, y + 2.0, color, true);
+                    continue;
+                }
+                Line::Setting(entry) => entry,
+            };
+            let hover = in_list && ui::hovered(cursor, x, y, w, h);
+            if hover {
+                pointed = Some(entry.key);
+            }
+            let view = RowView {
+                name: &entry.name,
+                value: &entry.value,
+                about: &entry.about,
+                control: entry.control,
+                live: entry.live,
+                hover,
+                focused: self.focus == Some(Focus::Item(entry.key)),
+                held: self.dragging == Some(entry.key),
+                extra: entry.extra.is_some(),
+            };
+            row(batch, atlas, &cols, *rect, &view);
+            if let Some(name) = &entry.extra {
+                let rect = cols.extra(*rect);
+                let near = if in_list { cursor } else { (-1.0, -1.0) };
+                foot_button(batch, atlas, rect, name, near, false, style::Tone::Plain);
+            }
+        }
+        batch.clip_since(from, cols.list_x, cols.top, cols.list_x + cols.list_w, cols.bottom);
+        widgets::clip_targets(targets, cols.top, cols.bottom);
+        if lines.is_empty() {
+            let (x, w) = (cols.list_x + 8.0, cols.list_w - 16.0);
+            let middle = ((cols.top + cols.bottom) / 2.0).floor();
+            for (i, line) in atlas.font.split(&Text::literal(&frame.empty), w).iter().enumerate() {
+                let y = middle - 10.0 + i as f32 * 10.0;
+                ui::centered_text(batch, atlas, line, x, y, w, style::soft());
+            }
+        }
+        scroller(batch, atlas, &cols, content, self.scroll.amount);
+
+        if pointed.is_some() {
+            self.inspected = pointed;
+        }
+        let focused = match self.focus {
+            Some(Focus::Item(key)) => Some(key),
+            _ => None,
+        };
+        let entries = || frame.groups.iter().flat_map(|(_, rows)| rows);
+        let find = |key: Option<K>| entries().find(|e| Some(e.key) == key);
+        let said = find(pointed.or(focused)).or_else(|| find(self.inspected));
+        if let Some(entry) = said.or_else(|| entries().next()) {
+            dock(batch, atlas, &cols, &entry.name, &entry.about, entry.cost);
         }
     }
-    if !line.is_empty() && out.len() < lines {
-        out.push(line);
-    }
-    out
-}
 
-/// The plates' own colours: Liquid Glass on Black. Every surface is a sheet of glass floating in a
-/// black void — a faint white tint, a bright rim along its top and left, a dim one bottom and right,
-/// and the aqua accent for what is open, on or pointed at. Nothing here tints the background: the
-/// black stays black, and the glass reads by its edges rather than by what is behind it.
-#[allow(dead_code)]
-mod shade {
-    use crate::hud::rgba;
+    pub(crate) fn press(
+        &mut self,
+        frame: &Frame<T, K>,
+        atlas: &HudAtlas,
+        pos: (f32, f32),
+        size: (f32, f32),
+        right: bool,
+        search: &mut ui::EditBox,
+    ) -> Press<T, K> {
+        let cols = frame.columns(size);
+        let on = |[x, y, w, h]: [f32; 4]| ui::hovered(pos, x, y, w, h);
+        self.dragging = None;
+        if !right {
+            search.focused = on(cols.search());
+            if search.focused {
+                if !search.value.is_empty() && on(cols.clear()) {
+                    search.set_value("");
+                    self.reset_scroll();
+                }
+                place_search(search, &cols);
+                search.click(atlas, pos.0, false, false);
+                self.focus = Some(Focus::Search);
+                return Press::Search;
+            }
+            self.focus = None;
+            for (i, (tab, ..)) in frame.tabs.iter().enumerate() {
+                if on(cols.page(i)) {
+                    return self.open(*tab, search);
+                }
+            }
+            let chips = frame.chips.len();
+            if let Some(i) = (0..chips).find(|i| cols.chip(*i, chips).is_some_and(on)) {
+                return Press::Chip(i);
+            }
+            if frame.button.is_some() && on(cols.button()) {
+                return Press::Button;
+            }
+            if on(cols.done()) {
+                return Press::Done;
+            }
+        }
+        let (lines, content) = self.lines(frame, &cols);
+        let (top, bottom) = (cols.top, cols.bottom);
+        if !right && self.scroll.press(pos, cols.bar_x(), top, bottom, content) {
+            return Press::Nothing;
+        }
+        if pos.1 < top || pos.1 >= bottom {
+            return Press::Nothing;
+        }
+        for Placed { rect, line } in &lines {
+            let Line::Setting(entry) = line else {
+                continue;
+            };
+            if !on(*rect) {
+                continue;
+            }
+            let key = entry.key;
+            self.inspected = Some(key);
+            if entry.extra.is_some() && on(cols.extra(*rect)) {
+                return Press::Item(key, Part::Extra);
+            }
+            if !entry.live {
+                return Press::Nothing;
+            }
+            let part = match entry.control {
+                Control::Slider(_) if !right && cols.on_track(*rect, pos.0) => {
+                    self.dragging = Some(key);
+                    Part::Slide(cols.slider_at(*rect, pos.0))
+                }
+                // Beside its track a slider is only looked at.
+                Control::Slider(_) => return Press::Nothing,
+                Control::Choice if right || cols.steps_back(*rect, pos.0) => Part::Back,
+                Control::Press | Control::Key(_) if right => return Press::Nothing,
+                _ => Part::Row,
+            };
+            return Press::Item(key, part);
+        }
+        Press::Nothing
+    }
 
-    /// A sheet of glass: a thin white wash over the black.
-    pub fn glass() -> u32 {
-        rgba(255, 255, 255, 14)
+    /// Opens `tab`, ending a search.
+    fn open(&mut self, tab: T, search: &mut ui::EditBox) -> Press<T, K> {
+        if !search.value.is_empty() {
+            search.set_value("");
+            self.reset_scroll();
+        }
+        self.select_tab(tab);
+        Press::Tab(tab)
     }
-    /// A plate's edge: the dim rim on its bottom and right.
-    pub fn edge() -> u32 {
-        rgba(255, 255, 255, 24)
-    }
-    /// The bright rim along a sheet's top and left, where the light catches the glass.
-    pub fn rim_hi() -> u32 {
-        rgba(255, 255, 255, 96)
-    }
-    /// The dim rim along its bottom and right.
-    pub fn rim_lo() -> u32 {
-        rgba(255, 255, 255, 22)
-    }
-    /// The backdrop is already black: nothing veils it.
-    pub fn veil() -> u32 {
-        rgba(0, 0, 0, 0)
-    }
-    /// A sunk well: the search field, a slider's trough. Darker glass, so it reads as a hollow.
-    pub fn well() -> u32 {
-        rgba(255, 255, 255, 8)
-    }
-    /// A well's edge.
-    pub fn well_edge() -> u32 {
-        rgba(255, 255, 255, 60)
-    }
-    /// A group's panel on the plate: a touch lighter, so a group reads as one sheet.
-    pub fn group() -> u32 {
-        rgba(255, 255, 255, 10)
-    }
-    /// The ruled line between two settings of a group: the glass's own hairline.
-    pub fn rule() -> u32 {
-        rgba(255, 255, 255, 18)
-    }
-    /// The rule under a plate's heading.
-    pub fn head_rule() -> u32 {
-        rgba(255, 255, 255, 34)
-    }
-    /// The page the page list has open: aqua liquid under glass (the list draws the bar beside it).
-    pub fn open() -> u32 {
-        rgba(111, 243, 214, 34)
-    }
-    /// A row lit under the pointer.
-    pub fn hover() -> u32 {
-        rgba(255, 255, 255, 26)
-    }
-    /// A scroller's track, and its thumb: a droplet of the accent.
-    pub fn track() -> u32 {
-        rgba(111, 243, 214, 220)
-    }
-    /// The scroller's track behind its thumb.
-    pub fn groove() -> u32 {
-        rgba(255, 255, 255, 16)
-    }
-    /// A button's face, at rest and under the pointer: glass, not vanilla's grey.
-    pub fn button() -> u32 {
-        rgba(255, 255, 255, 20)
-    }
-    pub fn button_hover() -> u32 {
-        rgba(255, 255, 255, 34)
-    }
-    /// A button's edge, and the light line along its top.
-    pub fn button_edge() -> u32 {
-        rgba(255, 255, 255, 38)
-    }
-    pub fn button_lip() -> u32 {
-        rgba(255, 255, 255, 88)
-    }
-}
 
-/// The colours the screens that share this frame paint their contents with: white ink on the glass,
-/// muted grey for descriptions and group names, and the aqua accent for values, sliders and focus.
-#[allow(dead_code)]
-pub mod ink {
-    use crate::hud::rgba;
+    /// The pointer moved while down: the scroller follows it, or the held slider, whose new
+    /// position this gives.
+    pub(crate) fn drag(
+        &mut self,
+        frame: &Frame<T, K>,
+        pos: (f32, f32),
+        size: (f32, f32),
+    ) -> Option<(K, f32)> {
+        let cols = frame.columns(size);
+        let (lines, content) = self.lines(frame, &cols);
+        if self.scroll.held() {
+            self.scroll.drag(pos.1, cols.top, cols.bottom, content);
+            return None;
+        }
+        let key = self.dragging?;
+        lines.iter().find_map(|placed| match &placed.line {
+            Line::Setting(entry) if entry.key == key => {
+                Some((key, cols.slider_at(placed.rect, pos.0)))
+            }
+            _ => None,
+        })
+    }
 
-    /// A row's name, a value, a plate's heading: white, with the HUD's shadow.
-    pub fn text() -> u32 {
-        rgba(255, 255, 255, 255)
+    pub(crate) fn wheel_list(&mut self, frame: &Frame<T, K>, size: (f32, f32), amount: f32) {
+        let cols = frame.columns(size);
+        let (_, content) = self.lines(frame, &cols);
+        self.scroll.wheel(amount, 20.0, cols.top, cols.bottom, content);
     }
-    /// A name whose setting cannot be changed here, and the descriptions.
-    pub fn dim() -> u32 {
-        rgba(145, 152, 158, 255)
+    /// The setting whose stepped value the wheel at `cursor` turns: the one under the keyboard,
+    /// or the one whose value is pointed at. Elsewhere on a row the wheel scrolls the list.
+    pub(crate) fn wheel_target(
+        &mut self,
+        frame: &Frame<T, K>,
+        cursor: (f32, f32),
+        size: (f32, f32),
+    ) -> Option<K> {
+        let cols = frame.columns(size);
+        let (lines, _) = self.lines(frame, &cols);
+        let in_list = cursor.1 >= cols.top && cursor.1 < cols.bottom;
+        lines.iter().find_map(|placed| {
+            let Line::Setting(entry) = &placed.line else {
+                return None;
+            };
+            let focused = self.focus == Some(Focus::Item(entry.key));
+            let [x, y, w, h] = cols.stepper(placed.rect);
+            let pointed = in_list
+                && entry.control == Control::Choice
+                && ui::hovered(cursor, x, y, w, h);
+            (entry.live && (focused || pointed)).then_some(entry.key)
+        })
     }
-    /// A group's name over its panel.
-    pub fn group() -> u32 {
-        rgba(138, 144, 149, 255)
+
+    pub(crate) fn key_press(
+        &mut self,
+        frame: &Frame<T, K>,
+        key: winit::keyboard::KeyCode,
+        text: Option<&str>,
+        shift: bool,
+        size: (f32, f32),
+        search: &mut ui::EditBox,
+    ) -> Key<T, K> {
+        use winit::keyboard::KeyCode as Code;
+        let enter = matches!(key, Code::Enter | Code::NumpadEnter);
+        let moves = matches!(key, Code::Tab | Code::ArrowDown | Code::ArrowUp);
+        if key == Code::Escape {
+            return Key::Press(Press::Done);
+        }
+        if (self.focus == Some(Focus::Search) || search.focused) && !moves && !enter {
+            let before = search.value.clone();
+            if !search.key(key, false, shift)
+                && let Some(text) = text
+            {
+                let typed: String = text.chars().filter(|c| !c.is_control()).collect();
+                if !typed.is_empty() {
+                    search.insert_text(&typed);
+                }
+            }
+            if search.value != before {
+                self.reset_scroll();
+            }
+            return Key::Taken;
+        }
+        let cols = frame.columns(size);
+        let (lines, content) = self.lines(frame, &cols);
+        let rows: Vec<([f32; 4], &Entry<_>)> = lines
+            .iter()
+            .filter_map(|placed| match &placed.line {
+                Line::Setting(entry) if entry.live => Some((placed.rect, *entry)),
+                _ => None,
+            })
+            .collect();
+        let current = match self.focus {
+            Some(Focus::Item(item)) => rows.iter().position(|(_, e)| e.key == item),
+            _ => None,
+        };
+        if moves {
+            let next = if key == Code::Tab {
+                // Everything in reading order, the settings last.
+                let mut stops = vec![Focus::Search];
+                stops.extend(frame.button.is_some().then_some(Focus::Button));
+                stops.push(Focus::Done);
+                stops.extend(frame.tabs.iter().map(|(tab, ..)| Focus::Tab(*tab)));
+                stops.extend((0..frame.chips.len()).map(Focus::Chip));
+                stops.extend(rows.iter().map(|(_, e)| Focus::Item(e.key)));
+                let at = stops.iter().position(|stop| Some(*stop) == self.focus);
+                let count = stops.len();
+                stops[match (at, shift) {
+                    (Some(at), false) => (at + 1) % count,
+                    (Some(at), true) => (at + count - 1) % count,
+                    (None, false) => 0,
+                    (None, true) => count - 1,
+                }]
+            } else {
+                // A line at a time, keeping to the card's column.
+                let down = key == Code::ArrowDown;
+                let to = match current.map(|i| rows[i].0) {
+                    Some([x, y, ..]) if down => rows
+                        .iter()
+                        .position(|(r, _)| r[1] > y && r[0] == x)
+                        .or_else(|| rows.iter().position(|(r, _)| r[1] > y)),
+                    Some([x, y, ..]) => rows
+                        .iter()
+                        .rposition(|(r, _)| r[1] < y && r[0] == x)
+                        .or_else(|| rows.iter().rposition(|(r, _)| r[1] < y)),
+                    None if down => (!rows.is_empty()).then_some(0),
+                    None => rows.len().checked_sub(1),
+                };
+                match to {
+                    Some(i) => Focus::Item(rows[i].1.key),
+                    None if down => return Key::Taken,
+                    None => Focus::Tab(self.tab),
+                }
+            };
+            self.focus = Some(next);
+            search.focused = next == Focus::Search;
+            if let Focus::Item(item) = next {
+                self.inspected = Some(item);
+                let rect = rows.iter().find(|(_, e)| e.key == item).map(|(r, _)| *r);
+                if let Some([_, y, _, h]) = rect {
+                    let over = (cols.top + 4.0 - y).max(0.0);
+                    let under = (y + h + 4.0 - cols.bottom).max(0.0);
+                    self.scroll.amount += under - over;
+                    self.scroll.clamp(cols.top, cols.bottom, content);
+                }
+            }
+            return Key::Taken;
+        }
+        let entry = current.map(|i| rows[i].1);
+        if matches!(key, Code::ArrowLeft | Code::ArrowRight) {
+            let steps = |e: &&Entry<_>| !matches!(e.control, Control::Press | Control::Key(_));
+            return match entry.filter(steps) {
+                Some(entry) => Key::Step(entry.key, key == Code::ArrowRight),
+                None => Key::Pass,
+            };
+        }
+        if enter || key == Code::Space {
+            return match self.focus {
+                Some(Focus::Done) => Key::Press(Press::Done),
+                Some(Focus::Button) => Key::Press(Press::Button),
+                Some(Focus::Chip(i)) => Key::Press(Press::Chip(i)),
+                Some(Focus::Tab(tab)) => Key::Press(self.open(tab, search)),
+                Some(Focus::Item(_)) => match entry {
+                    Some(e) if !matches!(e.control, Control::Slider(_)) => {
+                        let back = shift && e.control == Control::Choice;
+                        let part = if back { Part::Back } else { Part::Row };
+                        Key::Press(Press::Item(e.key, part))
+                    }
+                    _ => Key::Taken,
+                },
+                _ => Key::Pass,
+            };
+        }
+        Key::Pass
     }
-    /// The rule between two rows of a group.
-    pub fn rule() -> u32 {
-        rgba(255, 255, 255, 18)
+
+    /// Where the setting's row is, and the part of it a press works: a slider's track, or a
+    /// stepped value's box.
+    #[cfg(test)]
+    pub(crate) fn cell(
+        &mut self,
+        frame: &Frame<T, K>,
+        size: (f32, f32),
+        key: K,
+    ) -> Option<([f32; 4], [f32; 4])> {
+        let cols = frame.columns(size);
+        let (lines, _) = self.lines(frame, &cols);
+        lines.iter().find_map(|placed| match &placed.line {
+            Line::Setting(entry) if entry.key == key => {
+                let [_, y, _, h] = placed.rect;
+                let [x, w] = cols.track(placed.rect);
+                let part = match entry.control {
+                    Control::Slider(_) => {
+                        [x + style::HANDLE, y, w - 2.0 * style::HANDLE, h]
+                    }
+                    _ => cols.stepper(placed.rect),
+                };
+                Some((placed.rect, part))
+            }
+            _ => None,
+        })
     }
-    /// A row's plate, lit under the pointer or held by the keyboard.
-    pub fn hover() -> u32 {
-        rgba(255, 255, 255, 26)
-    }
-    /// The bar beside the row the keyboard is on, and beside the open page: the accent.
-    pub fn focus() -> u32 {
-        rgba(111, 243, 214, 255)
-    }
-    /// A value's own control: a sheet of glass, its rim, and its rim under the pointer.
-    pub fn control() -> u32 {
-        rgba(255, 255, 255, 20)
-    }
-    pub fn control_edge() -> u32 {
-        rgba(255, 255, 255, 44)
-    }
-    pub fn control_lit() -> u32 {
-        rgba(255, 255, 255, 120)
-    }
-    /// The arrows beside a value, and the value's own text.
-    pub fn arrow() -> u32 {
-        rgba(240, 247, 249, 250)
-    }
-    /// The ink on the accent: the wordmark in the rail's tile.
-    pub fn on_accent() -> u32 {
-        rgba(4, 24, 26, 255)
-    }
-    /// A slider's trough and its filled part: dark glass, then the aqua liquid.
-    pub fn trough() -> u32 {
-        rgba(255, 255, 255, 22)
-    }
-    pub fn fill() -> u32 {
-        rgba(111, 243, 214, 235)
-    }
-}
-/// `color` at `alpha` (0 to 1), keeping its hue: the HUD's colours are `0xAABBGGRR`.
-pub fn with_alpha(color: u32, alpha: f32) -> u32 {
-    let a = (color >> 24) & 0xFF;
-    let scaled = (a as f32 * alpha.clamp(0.0, 1.0)).round() as u32;
-    (color & 0x00FF_FFFF) | (scaled.min(255) << 24)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A first-order follow lands on its target and never overshoots it.
     #[test]
-    fn follow_is_monotonic_and_exact() {
-        let mut v = 0.0;
-        for _ in 0..200 {
-            let next = follow(v, 1.0, 16.0, 1.0 / 60.0);
-            assert!(next >= v && next <= 1.0, "{v} -> {next}");
-            v = next;
+    fn the_parts_keep_clear_of_each_other() {
+        for size in [(320.0, 240.0), (427.0, 240.0), (600.0, 270.0), (960.0, 540.0)] {
+            for look in [Look::Cards, Look::Panel] {
+                let names: Vec<_> = (0..8).map(|i| (format!("Settings {i}"), true)).collect();
+                let cols = Columns::laid_out(size, look, look == Look::Panel).with_tabs(&names);
+                let below = |a: [f32; 4], b: f32| assert!(a[1] + a[3] <= b, "{look:?} {size:?}");
+                below(cols.head, cols.page(0)[1]);
+                below(cols.page(0), cols.top);
+                assert!(cols.bottom <= cols.dock[1] && cols.bottom - cols.top >= 40.0);
+                assert!(cols.dock[1] + cols.dock[3] <= size.1);
+                let last = cols.page(cols.page_room() - 1);
+                assert!(last[0] + last[2] <= size.0);
+                assert!(cols.bar_x() + style::SCROLLER_W <= size.0);
+            }
         }
-        assert_eq!(v, 1.0);
-        assert_eq!(follow(0.0, 1.0, 16.0, 0.0), 1.0);
     }
 
-    /// The same motion over the same time, however it is sliced into frames.
     #[test]
-    fn the_same_time_gives_the_same_place_at_30_and_120_fps() {
-        let mut slow = 0.0;
-        for _ in 0..30 {
-            slow = follow(slow, 1.0, 10.0, 1.0 / 30.0);
-        }
-        let mut fast = 0.0;
-        for _ in 0..120 {
-            fast = follow(fast, 1.0, 10.0, 1.0 / 120.0);
-        }
-        assert!((slow - fast).abs() < 0.01, "{slow} vs {fast}");
-    }
-
-    /// The strip grows only as far as the list keeps its height.
-    #[test]
-    fn a_grown_strip_leaves_the_list_its_height() {
-        let cols = Columns::of(480.0, 270.0, 5);
-        let tall = cols.with_note_lines(20);
-        assert!(tall.bottom - tall.top >= MIN_LIST_H - 0.01);
-        assert!(tall.note_lines > cols.note_lines);
-    }
-
-    /// Alpha keeps the colour and scales only its own byte.
-    #[test]
-    fn with_alpha_scales_only_the_alpha() {
-        let color = 0xFF80_4020;
-        assert_eq!(with_alpha(color, 1.0), color);
-        assert_eq!(with_alpha(color, 0.0), 0x0080_4020);
-        assert_eq!(with_alpha(color, 0.5) >> 24, 128);
-    }
-
-    /// A value keeps its end: cutting a number from the front leaves its last digit.
-    #[test]
-    fn a_value_that_does_not_fit_keeps_its_end() {
-        let atlas = HudAtlas::boot();
-        assert_eq!(fit_end(&atlas, "2 Chunks", 200.0), "2 Chunks");
-        let cut = fit_end(&atlas, "2 Chunks", 20.0);
-        assert!(cut.starts_with("..."), "{cut}");
-        assert!(cut.ends_with("ks"), "{cut}");
-        assert!(atlas.font.width(&cut) <= 20.0, "{cut}");
-    }
-
-    /// A description longer than its lines is cut with an ellipsis, and every line fits.
-    #[test]
-    fn wrap_cuts_to_its_lines() {
-        let atlas = HudAtlas::boot();
-        let long = "Performance, Balanced, Quality or Ultra: tunes distances, clouds and the \
-                    effects together, then sets everything the presets share.";
-        let lines = wrap(&atlas, long, 200.0, 2);
-        assert!(!lines.is_empty() && lines.len() <= 2);
-        for line in &lines {
-            assert!(atlas.font.width(line) <= 200.0, "{line}");
-        }
+    fn cards_stand_two_to_a_line_and_rows_one() {
+        let rows = || vec![("Group".to_owned(), vec![0, 1, 2])];
+        let cols = Columns::laid_out((600.0, 270.0), Look::Cards, false);
+        let (placed, _) = place(&cols, rows(), 0.0);
+        assert_eq!(placed[1].rect[1], placed[2].rect[1]);
+        assert!(placed[1].rect[0] + placed[1].rect[2] <= placed[2].rect[0]);
+        assert!(placed[3].rect[1] >= placed[1].rect[1] + style::CARD_H);
+        let cols = Columns::laid_out((600.0, 270.0), Look::Panel, true);
+        let (placed, _) = place(&cols, rows(), 10.0);
+        assert_eq!(placed[0].rect[1], cols.top - 10.0);
+        assert_eq!(placed[2].rect[1] - placed[1].rect[1], style::ROW);
     }
 }

@@ -12399,8 +12399,9 @@ impl Launcher {
                     self.catalog.config.volt_version = version;
                     // Keep the game directory of each version separate.
                     let home = self.catalog.config.game_home(&self.home);
-                    std::fs::create_dir_all(&home)?;
+                    crate::game_launch::ensure_game_home(&home)?;
                     self.catalog.config.save(&self.home)?;
+                    crate::platform::show_documents_of(version.is_legacy());
                     // Only the current build follows releases; the frozen old
                     // Volt must never prompt for an update.
                     crate::updater::set_updates_enabled(version.updates());
@@ -12408,7 +12409,9 @@ impl Launcher {
                     self.installed_cache = None;
                     self.stock_runtime_cache = None;
                     self.pending_mixins_cache = None;
-                    self.catalog.refresh(&self.home);
+                    self.catalog.follow_game_home(&self.home);
+                    // The touch layout on the dashboard is this folder's too.
+                    let _ = self.touch_settings();
                     self.discord_presence_enabled = self.game_settings().extras.discord_presence;
                     self.sync_discord_presence();
                     self.catalog.status = if version.is_legacy() {
@@ -12472,7 +12475,7 @@ impl Launcher {
                 self.catalog.config.profile = profile;
                 self.catalog.config.save(&self.home)?;
                 self.invalidate_settings_cache();
-                self.catalog.refresh(&self.home);
+                self.catalog.follow_game_home(&self.home);
                 self.discord_presence_enabled = self.game_settings().extras.discord_presence;
                 self.sync_discord_presence();
                 self.chooser = None;

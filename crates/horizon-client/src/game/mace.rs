@@ -593,9 +593,6 @@ impl Game<'_> {
         pos: BlockPos,
         fall_distance: f64,
     ) {
-        if horizon_client::particles::disabled() {
-            return;
-        }
         let Some((sprite, tint)) = self.particle_sprite(state, [pos.x, pos.y, pos.z]) else {
             return;
         };
@@ -616,9 +613,6 @@ impl Game<'_> {
     /// Level event 2013 (`ParticleUtils.spawnSmashAttackParticles`): dust
     /// pillars of the block at `pos`, a cluster over it and a ring 3.5 out.
     pub(super) fn smash_dust(&mut self, pos: BlockPos, count: i32) {
-        if horizon_client::particles::disabled() {
-            return;
-        }
         let state = self.world.block(pos.x, pos.y, pos.z);
         let Some((sprite, tint)) = self.particle_sprite(state, [pos.x, pos.y, pos.z]) else {
             return;

@@ -14,9 +14,6 @@ pub enum ItemPose {
     Swing,
     /// A STAB swing (`SwingAnimationType` 2): a spear's jab.
     Stab,
-    /// The mace's own swing: the hammer is raised behind the shoulder and
-    /// brought down in front, its head leading.
-    Smash,
     Using,
     Eat {
         remaining: f32,
@@ -102,24 +99,6 @@ pub fn item_pose(left: bool, inverse_height: f32, attack: f32, pose: ItemPose) -
     }
     if matches!(pose, ItemPose::Stab) {
         return m * crate::spear::first_person_attack(attack, !left);
-    }
-    if matches!(pose, ItemPose::Smash) {
-        // Up behind the shoulder over the first third of the swing, down
-        // through the target over the next, and back to rest after that.
-        let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
-        let wind = smooth((attack / 0.35).clamp(0.0, 1.0));
-        let hit = smooth(((attack - 0.35) / 0.3).clamp(0.0, 1.0));
-        let back = smooth(((attack - 0.65) / 0.35).clamp(0.0, 1.0));
-        let pitch = 38.0 * wind - 133.0 * hit + 95.0 * back;
-        let strike = hit * (1.0 - back);
-        m *= Mat4::from_translation(Vec3::new(
-            invert * -0.12 * strike,
-            0.18 * wind * (1.0 - hit) - 0.1 * strike,
-            -0.3 * strike,
-        ));
-        m *= Mat4::from_rotation_x(pitch.to_radians());
-        m *= Mat4::from_rotation_y((invert * 12.0 * strike).to_radians());
-        return m;
     }
     if matches!(pose, ItemPose::SpinAttack) {
         return m

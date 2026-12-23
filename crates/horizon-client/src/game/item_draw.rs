@@ -9,7 +9,7 @@ use horizon_assets::item_model::{
 };
 use horizon_client::{
     block_entity_render::{diffuse_lights, vertex_light},
-    hud::{HudBatch, Rect, rgba},
+    hud::{HudBatch, Rect},
     item_render::{self, ItemRenderState, SpecialHost, WorldSink},
     items::ItemStack,
     mesher::Vertex,
@@ -352,9 +352,7 @@ impl Game<'_> {
         if cg.enabled {
             cg.preset.rgba_factor(self.started.elapsed().as_secs_f32())
         } else {
-            // Built in: the enchantment glint is crimson instead of vanilla's
-            // purple. (The custom glint's own presets still override it.)
-            [1.0, 0.16, 0.22, 1.0]
+            [1.0, 1.0, 1.0, 0.0]
         }
     }
     /// The `ENTITY_GLINT_TEXTURING` inputs of this frame.

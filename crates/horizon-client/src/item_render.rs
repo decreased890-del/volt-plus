@@ -142,11 +142,6 @@ pub enum Foil {
 /// Where submitted quads go.
 pub trait ItemSink {
     fn quad(&mut self, quad: ItemQuad);
-    /// A quad that is its own light (a flame): drawn at full brightness,
-    /// unshaded by the level's light. Sinks that shade override this.
-    fn glow(&mut self, quad: ItemQuad) {
-        self.quad(quad);
-    }
 }
 impl ItemSink for Vec<ItemQuad> {
     fn quad(&mut self, quad: ItemQuad) {
@@ -184,9 +179,6 @@ pub enum LayerGeometry {
         model: SpecialModel,
         argument: Value,
     },
-    /// The built-in red hammer the mace is drawn as
-    /// (`special::submit_hammer`).
-    Hammer,
 }
 /// `ItemStackRenderState.LayerRenderState`.
 #[derive(Clone, Debug)]
@@ -209,10 +201,6 @@ pub struct ItemRenderState {
     pub layers: Vec<LayerRender>,
     pub oversized_in_gui: bool,
     pub animated: bool,
-    /// The item burns: crimson fire is drawn over it in the world (the
-    /// netherite sword and axe, built in). The blade's two ends, hilt to
-    /// tip, in block units (the item model's sixteenths).
-    pub burning: Option<&'static str>,
 }
 impl ItemRenderState {
     pub fn is_empty(&self) -> bool {
@@ -265,141 +253,8 @@ impl ItemRenderState {
                     host,
                     sink,
                 ),
-                LayerGeometry::Hammer => {
-                    special::submit_hammer(m, self.display, layer.foil != FoilType::None, sprites, sink)
-                }
             }
         }
-        if let Some(name) = self.burning
-            && let Some(sheet) = sprites.get(name).copied()
-        {
-            submit_tool_fire(sheet, self, pose, sink);
-        }
-    }
-}
-
-/// Vanilla fire remains in use by armour wings.
-pub const FIRE_SPRITE: &str = "block/fire_0";
-const ENCHANTED_GOLDEN_APPLE_SPRITE: &str = "horizon/enchanted_golden_apple";
-
-/// Select a frame of the built-in 4 by 4 looping tool-fire sheet.
-fn tool_fire_frame(sheet: Rect, frame: usize) -> [f32; 4] {
-    let du = (sheet.u1 - sheet.u0) / 4.0;
-    let dv = (sheet.v1 - sheet.v0) / 4.0;
-    let u = sheet.u0 + (frame % 4) as f32 * du;
-    let v = sheet.v0 + ((frame / 4) % 4) as f32 * dv;
-    [u, v, u + du, v + dv]
-}
-
-/// A 24-unit sheet around the 16-unit item, on each face of the extruded
-/// model. It follows the same item display transform as the baked geometry.
-fn submit_tool_fire(sheet: Rect, state: &ItemRenderState, pose: Mat4, sink: &mut dyn ItemSink) {
-    let Some(layer) = state.layers.first() else { return; };
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    let frame = (START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32() * 12.0) as usize % 16;
-    let [u0, v0, u1, v1] = tool_fire_frame(sheet, frame);
-    let m = pose * layer.matrix;
-    for (z, normal, corners, uv) in [
-        (0.534, Vec3::Z, [[-0.25, 1.25], [-0.25, -0.25], [1.25, -0.25], [1.25, 1.25]], [[u0,v0], [u0,v1], [u1,v1], [u1,v0]]),
-        (0.466, -Vec3::Z, [[1.25, 1.25], [1.25, -0.25], [-0.25, -0.25], [-0.25, 1.25]], [[u1,v0], [u1,v1], [u0,v1], [u0,v0]]),
-    ] {
-        sink.glow(ItemQuad {
-            pos: corners.map(|[x,y]| m.transform_point3(Vec3::new(x, y, z))),
-            uv,
-            foil_uv: [[0.0; 2]; 4],
-            normal: transform_normal(m, normal),
-            color: u32::MAX,
-            foil: Foil::None,
-            light_emission: 15,
-            cull_back: true,
-            translucent: true,
-            oit: false,
-        });
-    }
-}
-
-/// Crimson tint for the unchanged armour-wing fire.
-const FIRE_COLOR: u32 = 0xFFD6_121A;
-
-/// The original vanilla fire sheet used by netherite armour wings.
-fn fire_quad(fire: [f32; 4], m: Mat4, corners: [Vec3; 4], normal: Vec3) -> ItemQuad {
-    let [u0, v0, u1, v1] = fire;
-    ItemQuad {
-        pos: corners.map(|p| m.transform_point3(p)),
-        // The fire's base runs along the blade, its flames stand off it.
-        uv: [[u0, v1], [u1, v1], [u1, v0], [u0, v0]],
-        foil_uv: [[0.0; 2]; 4],
-        normal: transform_normal(m, normal),
-        color: FIRE_COLOR,
-        foil: Foil::None,
-        light_emission: 15,
-        cull_back: false,
-        translucent: false,
-        oit: false,
-    }
-}
-
-/// A worn netherite armour piece, for its flame wings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FireWing {
-    Helmet,
-    Chestplate,
-    Leggings,
-    Boots,
-}
-
-impl FireWing {
-    /// The model parts the piece's wings hang from, each with its side of the
-    /// body (the model's left is +x, its back +z).
-    pub fn anchors(self) -> &'static [(&'static str, f32)] {
-        match self {
-            Self::Helmet => &[("head", 1.0), ("head", -1.0)],
-            Self::Chestplate | Self::Leggings => &[("body", 1.0), ("body", -1.0)],
-            Self::Boots => &[("left_leg", 1.0), ("right_leg", -1.0)],
-        }
-    }
-    /// The wings of one side, in the anchor part's own units (sixteenths of a
-    /// block, the model's y pointing down): each sheet's root along the
-    /// piece's back edge, and how far its flames reach out, up and behind.
-    fn sheets(self, side: f32) -> [([f32; 3], [f32; 3], [f32; 3]); 2] {
-        let x = |v: f32| side * v;
-        match self {
-            Self::Helmet => [
-                ([x(3.5), -1.0, 4.0], [x(3.5), -7.5, 4.0], [x(6.0), -4.0, 6.0]),
-                ([x(3.5), -1.0, 4.0], [x(3.5), -7.5, 4.0], [x(3.5), -7.0, 7.0]),
-            ],
-            Self::Chestplate => [
-                ([x(3.5), 1.0, 2.0], [x(3.5), 11.0, 2.0], [x(13.0), -6.0, 8.0]),
-                ([x(3.5), 1.0, 2.0], [x(3.5), 11.0, 2.0], [x(8.0), -11.0, 10.0]),
-            ],
-            Self::Leggings => [
-                ([x(4.0), 5.0, 2.0], [x(4.0), 12.0, 2.0], [x(8.0), -1.0, 8.0]),
-                ([x(4.0), 5.0, 2.0], [x(4.0), 12.0, 2.0], [x(5.0), -6.0, 9.0]),
-            ],
-            Self::Boots => [
-                ([0.0, 7.0, 2.0], [0.0, 12.0, 2.0], [x(4.0), -2.5, 6.0]),
-                ([0.0, 7.0, 2.0], [0.0, 12.0, 2.0], [x(2.0), -5.0, 6.5]),
-            ],
-        }
-    }
-}
-
-/// Crimson flame wings behind a worn netherite armour piece: two sheets of
-/// vanilla's animated fire on each side, rooted on the piece's back edge and
-/// sweeping out, up and behind it like a wing. `pose` is the transform of
-/// the part the piece sits on ([`FireWing::anchors`]); `fire` is the fire
-/// sprite's atlas rect, `[u0, v0, u1, v1]`.
-pub fn submit_wing_fire(
-    wing: FireWing,
-    side: f32,
-    pose: Mat4,
-    fire: [f32; 4],
-    sink: &mut dyn ItemSink,
-) {
-    for (a, b, lift) in wing.sheets(side) {
-        let (a, b, lift) = (Vec3::from(a) / 16.0, Vec3::from(b) / 16.0, Vec3::from(lift) / 16.0);
-        let normal = (b - a).cross(lift).normalize_or_zero();
-        sink.glow(fire_quad(fire, pose, [a, b, b + lift, a + lift], normal));
     }
 }
 
@@ -629,8 +484,6 @@ pub struct ItemRenderer {
     sprites: FileSprites,
     baked: Mutex<HashMap<String, Arc<BakedItemModel>>>,
     extents: Mutex<HashMap<String, Arc<Vec<Vec3>>>>,
-    /// Baked models whose sprites were swapped ([`Self::reskin`]).
-    reskinned: Mutex<HashMap<String, Arc<BakedItemModel>>>,
     /// GUI items already drawn: the HUD vertices (and any animated glint quad UVs)
     /// of an item at a GUI position (`gui::draw`), reused across frames.
     pub(crate) gui_drawn: Mutex<HashMap<gui::DrawnKey, Arc<gui::GuiCachedItem>>>,
@@ -736,7 +589,6 @@ impl ItemRenderer {
             },
             baked: Mutex::default(),
             extents: Mutex::default(),
-            reskinned: Mutex::default(),
             gui_drawn: Mutex::default(),
             parts,
             grass,
@@ -820,12 +672,6 @@ impl ItemRenderer {
             seed,
         };
         let resolved = self.models.resolve(stack, &ctx, env);
-        // Built in: the mace is a red hammer, not its sprite.
-        let hammer = stack.item == "minecraft:mace";
-        // Built in: the enchanted golden apple has a sprite of its own, where
-        // vanilla gives it the golden apple's.
-        let reskin = (stack.item == "minecraft:enchanted_golden_apple")
-            .then_some(ENCHANTED_GOLDEN_APPLE_SPRITE);
         let mut animated = false;
         let layers = resolved
             .layers
@@ -835,14 +681,7 @@ impl ItemRenderer {
                     LayerContent::Model { model } => {
                         let baked = self.bake(&model);
                         let extents = self.quad_extents(&model, &baked);
-                        if hammer {
-                            (LayerGeometry::Hammer, baked, special::hammer_extents())
-                        } else if let Some(sprite) = reskin {
-                            let baked = self.reskin(&model, &baked, sprite);
-                            (LayerGeometry::Quads(baked.clone()), baked, extents)
-                        } else {
-                            (LayerGeometry::Quads(baked.clone()), baked, extents)
-                        }
+                        (LayerGeometry::Quads(baked.clone()), baked, extents)
                     }
                     LayerContent::Missing => {
                         let baked = self.bake(MISSING_MODEL);
@@ -878,32 +717,7 @@ impl ItemRenderer {
             layers,
             oversized_in_gui: resolved.oversized_in_gui,
             animated,
-            burning: match stack.item.as_str() {
-                "minecraft:netherite_sword" => Some("item/horizon_fire_sword"),
-                "minecraft:netherite_axe" => Some("item/horizon_fire_axe"),
-                _ => None,
-            },
         }
-    }
-    /// The baked model with every sprite swapped for `sprite`, cached by the
-    /// model it was made from.
-    fn reskin(&self, model: &str, baked: &Arc<BakedItemModel>, sprite: &str) -> Arc<BakedItemModel> {
-        let key = format!("{model}->{sprite}");
-        if let Ok(cache) = self.reskinned.lock()
-            && let Some(hit) = cache.get(&key)
-        {
-            return hit.clone();
-        }
-        let mut copy = (**baked).clone();
-        for q in &mut copy.quads {
-            q.material.sprite = sprite.to_owned();
-        }
-        copy.particle.sprite = sprite.to_owned();
-        let out = Arc::new(copy);
-        if let Ok(mut cache) = self.reskinned.lock() {
-            cache.insert(key, out.clone());
-        }
-        out
     }
     /// `GrassColor.get` over the loaded colormap.
     pub fn grass_color(&self, temperature: f64, downfall: f64) -> i32 {
@@ -1029,15 +843,6 @@ pub struct WorldSink<'a> {
 impl ItemSink for WorldSink<'_> {
     fn quad(&mut self, q: ItemQuad) {
         let brightness = self.lights.map_or(1.0, |l| diffuse(q.normal, l));
-        self.push(q, brightness);
-    }
-    /// A flame: full brightness, whatever the level's light.
-    fn glow(&mut self, q: ItemQuad) {
-        self.push(q, 1.0);
-    }
-}
-impl WorldSink<'_> {
-    fn push(&mut self, q: ItemQuad, brightness: f32) {
         let [a, r, g, b] = q.color.to_be_bytes();
         let c = |v: u8| (f32::from(v) * brightness) as u32;
         let color = u32::from(a) << 24 | c(b) << 16 | c(g) << 8 | c(r);
@@ -1130,15 +935,6 @@ pub fn cluster_poses(state: &ItemRenderState, pose: Mat4, amount: u32, seed: i64
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn tool_fire_frames_cover_the_sheet_and_loop() {
-        let sheet = Rect { u0: 0.0, v0: 0.0, u1: 1.0, v1: 1.0, w: 768, h: 768 };
-        assert_eq!(tool_fire_frame(sheet, 0), [0.0, 0.0, 0.25, 0.25]);
-        assert_eq!(tool_fire_frame(sheet, 5), [0.25, 0.25, 0.5, 0.5]);
-        assert_eq!(tool_fire_frame(sheet, 15), [0.75, 0.75, 1.0, 1.0]);
-        assert_eq!(tool_fire_frame(sheet, 16), tool_fire_frame(sheet, 0));
-    }
 
     /// One frame's glint is read once and shared: every item drawn from the
     /// same `GlintFrame` scrolls by the same phase, and without the atlas

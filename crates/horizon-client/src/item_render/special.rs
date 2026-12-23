@@ -3,17 +3,12 @@
 //! books and copper golem statues). Each submits its model at the layer pose
 //! as vanilla's `submit` does (no block-entity placement transform) and
 //! reports `getExtents` over the same posed parts.
-use super::{Foil, ItemQuad, ItemRenderer, ItemSink, SpecialHost, argb, transform_normal};
+use super::{Foil, ItemQuad, ItemRenderer, ItemSink, SpecialHost, argb};
 use crate::{block_entity_render::ModelPart, hud::Rect};
 use glam::{Mat4, Quat, Vec3};
-use horizon_assets::item_model::{DisplayContext, SpecialKind, SpecialModel};
+use horizon_assets::item_model::{SpecialKind, SpecialModel};
 use serde_json::Value;
-use std::{
-    collections::HashMap,
-    f32::consts::PI,
-    path::Path,
-    sync::{Arc, OnceLock},
-};
+use std::{collections::HashMap, f32::consts::PI, path::Path};
 
 /// Entity model layers the special renderers bake (`ModelLayers`).
 const LAYERS: [(&str, &str); 22] = [
@@ -304,144 +299,6 @@ fn statue_layer(pose: &str) -> &'static str {
         "sitting" => "copper_golem_sitting",
         "star" => "copper_golem_star",
         _ => "copper_golem",
-    }
-}
-
-/// One box of the built-in hammer, in the item model's own units: its centre
-/// on the sprite's diagonal (`q`, 0 at the lower left corner and 16 at the
-/// upper right one), its offset across the diagonal (`u`) and in depth (`w`,
-/// from the sprite's middle), its half sizes along the diagonal, across it
-/// and in depth, and its ARGB colour.
-struct HammerBox {
-    q: f32,
-    u: f32,
-    w: f32,
-    along: f32,
-    across: f32,
-    depth: f32,
-    color: u32,
-}
-
-/// The boxes of the red hammer the mace is drawn as, in the space of the
-/// sprite it replaces: a pommel, a wrapped grip and a shaft along the
-/// diagonal, and the head across its end with two bands, its two striking
-/// faces and a cap.
-const HAMMER: &[HammerBox] = &[
-    HammerBox { q: 1.9, u: 0.0, w: 0.0, along: 0.9, across: 1.3, depth: 1.3, color: 0xFF7A_1016 },
-    HammerBox { q: 3.9, u: 0.0, w: 0.0, along: 1.9, across: 0.95, depth: 0.95, color: 0xFF2E_0A0E },
-    HammerBox { q: 7.9, u: 0.0, w: 0.0, along: 4.4, across: 0.75, depth: 0.75, color: 0xFF6A_1A1C },
-    HammerBox { q: 11.8, u: 0.0, w: 0.0, along: 1.75, across: 3.7, depth: 2.1, color: 0xFFC4_1C22 },
-    HammerBox { q: 11.8, u: 2.5, w: 0.0, along: 1.9, across: 0.55, depth: 2.25, color: 0xFF7E_1016 },
-    HammerBox { q: 11.8, u: -2.5, w: 0.0, along: 1.9, across: 0.55, depth: 2.25, color: 0xFF7E_1016 },
-    HammerBox { q: 13.4, u: 0.0, w: 0.0, along: 0.5, across: 1.0, depth: 1.0, color: 0xFF8E_1218 },
-    HammerBox { q: 11.8, u: 3.95, w: 0.0, along: 1.5, across: 0.25, depth: 1.8, color: 0xFFE0_3038 },
-    HammerBox { q: 11.8, u: -3.95, w: 0.0, along: 1.5, across: 0.25, depth: 1.8, color: 0xFFE0_3038 },
-];
-
-/// The hammer's frame in model units: along the sprite's diagonal (toward
-/// the upper right), across it, and in depth.
-fn hammer_axes() -> [Vec3; 3] {
-    let k = 1.0 / 2.0f32.sqrt();
-    [Vec3::new(k, k, 0.0), Vec3::new(k, -k, 0.0), Vec3::Z]
-}
-
-/// The six faces of a box, each wound so that its outward side is the front
-/// (the baked quads' winding), in model units.
-fn hammer_faces(b: &HammerBox) -> [([Vec3; 4], Vec3); 6] {
-    let axes = hammer_axes();
-    let half = [b.along, b.across, b.depth];
-    let center = Vec3::new(b.q, b.q, 8.0) + axes[1] * b.u + axes[2] * b.w;
-    let mut out = [([Vec3::ZERO; 4], Vec3::ZERO); 6];
-    for a in 0..3 {
-        for (i, sign) in [1.0f32, -1.0].into_iter().enumerate() {
-            let normal = axes[a] * sign;
-            let face = center + normal * half[a];
-            let (t1, h1) = (axes[(a + 1) % 3], half[(a + 1) % 3]);
-            let (t2, h2) = (axes[(a + 2) % 3], half[(a + 2) % 3]);
-            let mut corners = [
-                face - t1 * h1 - t2 * h2,
-                face + t1 * h1 - t2 * h2,
-                face + t1 * h1 + t2 * h2,
-                face - t1 * h1 + t2 * h2,
-            ];
-            if (corners[2] - corners[0])
-                .cross(corners[3] - corners[1])
-                .dot(normal)
-                < 0.0
-            {
-                corners.swap(1, 3);
-            }
-            out[a * 2 + i] = (corners, normal);
-        }
-    }
-    out
-}
-
-/// The corners of the hammer's boxes, in block units: what bounds it.
-pub(super) fn hammer_extents() -> Arc<Vec<Vec3>> {
-    static EXTENTS: OnceLock<Arc<Vec<Vec3>>> = OnceLock::new();
-    EXTENTS
-        .get_or_init(|| {
-            let mut out = Vec::new();
-            for b in HAMMER {
-                for (corners, _) in hammer_faces(b) {
-                    for c in corners.map(|c| c / 16.0) {
-                        if !out.contains(&c) {
-                            out.push(c);
-                        }
-                    }
-                }
-            }
-            Arc::new(out)
-        })
-        .clone()
-}
-
-/// The built-in red hammer the mace is drawn as, in every context: its boxes
-/// under the layer's pose (the display transform of the mace's own model, so
-/// it sits in the hand, on the ground and on a shelf like the sprite did).
-/// In an inventory slot it turns a little, so that its depth shows.
-pub(super) fn submit_hammer(
-    pose: Mat4,
-    display: DisplayContext,
-    has_foil: bool,
-    sprites: &HashMap<String, Rect>,
-    sink: &mut dyn ItemSink,
-) {
-    let Some(white) = sprites.get("horizon/white").copied() else {
-        return;
-    };
-    let pose = if display == DisplayContext::Gui {
-        pose * Mat4::from_translation(Vec3::splat(0.5))
-            * Mat4::from_rotation_y(28.0f32.to_radians())
-            * Mat4::from_rotation_x(15.0f32.to_radians())
-            * Mat4::from_scale(Vec3::splat(0.9))
-            * Mat4::from_translation(Vec3::splat(-0.5))
-    } else {
-        pose
-    };
-    // A flat colour from the atlas's white sprite: the boxes' own colours,
-    // shaded by the light on each face.
-    let uv = [
-        white.u0 + (white.u1 - white.u0) * 0.5,
-        white.v0 + (white.v1 - white.v0) * 0.5,
-    ];
-    let foil = if has_foil { Foil::Standard } else { Foil::None };
-    for b in HAMMER {
-        for (corners, normal) in hammer_faces(b) {
-            sink.quad(ItemQuad {
-                pos: corners.map(|c| pose.transform_point3(c / 16.0)),
-                uv: [uv; 4],
-                foil_uv: corners.map(|c| [(c.x + c.z * 0.5) / 16.0, (c.y + c.z * 0.5) / 16.0]),
-                normal: transform_normal(pose, normal),
-                color: b.color,
-                foil,
-                light_emission: 0,
-                cull_back: true,
-                translucent: false,
-                oit: false,
-            });
-        }
     }
 }
 

@@ -15,10 +15,12 @@ import android.webkit.MimeTypeMap;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
- * The game folder as a place in Android's Files app and the system's file pickers: browse, open,
+ * Each Volt version's game folder as a place in Android's Files app and the system's file pickers: browse, open,
  * copy in and out, rename, delete. GameFolder holds the paths and the file operations; this is the
  * part that speaks to Android. MANAGE_DOCUMENTS in the manifest lets only the system bind it; an
  * app reaches a file or folder only after the player picks it there. Adapted from Horizon Android's
@@ -39,10 +41,36 @@ public final class GameFolderProvider extends DocumentsProvider {
         return true;
     }
 
+    /** The old Volt's folder, a place of its own beside this build's (GameFolder.ROOT). */
+    private static final String LEGACY = "volt-1.1.4";
+
+    private static boolean legacy(String id) {
+        return LEGACY.equals(id) || (id != null && id.startsWith(LEGACY + "/"));
+    }
+
+    /** A document's id as its GameFolder has it, which knows one root only. */
+    private static String inner(String id) {
+        return legacy(id) ? GameFolder.ROOT + id.substring(LEGACY.length()) : id;
+    }
+
+    /** An id of the folder `like` is in, as the system knows it. */
+    private static String outer(String like, String inner) {
+        return legacy(like) ? LEGACY + inner.substring(GameFolder.ROOT.length()) : inner;
+    }
+
     /** Looked up on each call: the player can allow shared storage while this process lives. */
-    private GameFolder folder() {
+    private GameFolder folder(String id) {
         Context context = getContext();
-        return StarlingActivity.playerDocuments(context);
+        return legacy(id) ? StarlingActivity.legacyDocuments(context)
+                : StarlingActivity.playerDocuments(context);
+    }
+
+    /** One version's folder can't move a document into the other's by itself: refused here, the
+     * Files app copies it as it does between any two places. */
+    private static void sameFolder(String a, String b) throws FileNotFoundException {
+        if (legacy(a) != legacy(b)) {
+            throw new FileNotFoundException(a + " and " + b + " are in different game folders");
+        }
     }
 
     /** The manifest's authority, which follows the package: Starling and its Preview side by side. */
@@ -50,10 +78,11 @@ public final class GameFolderProvider extends DocumentsProvider {
         return getContext().getPackageName() + ".documents";
     }
 
-    /** The app's name, as the phone lists it: Starling, Starling Preview... */
-    private String title() {
+    /** The app's name, as the phone lists it, and the version whose folder it is. */
+    private String title(String id) {
         Context context = getContext();
-        return context.getApplicationInfo().loadLabel(context.getPackageManager()).toString();
+        return context.getApplicationInfo().loadLabel(context.getPackageManager())
+                + (legacy(id) ? " 1.1.4" : " 1.2.3");
     }
 
     private void changed(String folderId) {
@@ -71,23 +100,26 @@ public final class GameFolderProvider extends DocumentsProvider {
     @Override
     public Cursor queryRoots(String[] projection) throws FileNotFoundException {
         MatrixCursor cursor = new MatrixCursor(projection == null ? ROOT_COLUMNS : projection);
-        MatrixCursor.RowBuilder row = cursor.newRow();
-        row.add(Root.COLUMN_ROOT_ID, GameFolder.ROOT);
-        row.add(Root.COLUMN_DOCUMENT_ID, GameFolder.ROOT);
-        row.add(Root.COLUMN_TITLE, title());
-        // SUPPORTS_CREATE: without it the system does not offer this place to copy to.
-        row.add(Root.COLUMN_FLAGS,
-                Root.FLAG_LOCAL_ONLY | Root.FLAG_SUPPORTS_CREATE | Root.FLAG_SUPPORTS_IS_CHILD);
-        row.add(Root.COLUMN_ICON, getContext().getApplicationInfo().icon);
-        row.add(Root.COLUMN_MIME_TYPES, "*/*");
-        row.add(Root.COLUMN_AVAILABLE_BYTES, folder().file(GameFolder.ROOT).getUsableSpace());
+        for (String id : new String[] {GameFolder.ROOT, LEGACY}) {
+            MatrixCursor.RowBuilder row = cursor.newRow();
+            row.add(Root.COLUMN_ROOT_ID, id);
+            row.add(Root.COLUMN_DOCUMENT_ID, id);
+            row.add(Root.COLUMN_TITLE, title(id));
+            // SUPPORTS_CREATE: without it the system does not offer this place to copy to.
+            row.add(Root.COLUMN_FLAGS,
+                    Root.FLAG_LOCAL_ONLY | Root.FLAG_SUPPORTS_CREATE | Root.FLAG_SUPPORTS_IS_CHILD);
+            row.add(Root.COLUMN_ICON, getContext().getApplicationInfo().icon);
+            row.add(Root.COLUMN_MIME_TYPES, "*/*");
+            row.add(Root.COLUMN_AVAILABLE_BYTES,
+                    folder(id).file(GameFolder.ROOT).getUsableSpace());
+        }
         return cursor;
     }
 
     @Override
     public Cursor queryDocument(String id, String[] projection) throws FileNotFoundException {
         MatrixCursor cursor = new MatrixCursor(projection == null ? DOCUMENT_COLUMNS : projection);
-        addRow(cursor, folder(), id);
+        addRow(cursor, folder(id), id);
         return cursor;
     }
 
@@ -95,11 +127,11 @@ public final class GameFolderProvider extends DocumentsProvider {
     public Cursor queryChildDocuments(String id, String[] projection, String sortOrder)
             throws FileNotFoundException {
         MatrixCursor cursor = new MatrixCursor(projection == null ? DOCUMENT_COLUMNS : projection);
-        GameFolder folder = folder();
+        GameFolder folder = folder(id);
         try {
-            for (String child : folder.children(id)) {
+            for (String child : folder.children(inner(id))) {
                 try {
-                    addRow(cursor, folder, child);
+                    addRow(cursor, folder, outer(id, child));
                 } catch (FileNotFoundException e) {
                     // Gone since the listing.
                 }
@@ -114,15 +146,16 @@ public final class GameFolderProvider extends DocumentsProvider {
 
     private void addRow(MatrixCursor cursor, GameFolder folder, String id)
             throws FileNotFoundException {
-        File file = folder.file(id);
+        String inner = inner(id);
+        File file = folder.file(inner);
         boolean directory = file.isDirectory();
         if (!directory && !file.isFile()) {
             throw new FileNotFoundException(id);
         }
         int flags = directory
-                ? (folder.takesNew(id) ? Document.FLAG_DIR_SUPPORTS_CREATE : 0)
+                ? (folder.takesNew(inner) ? Document.FLAG_DIR_SUPPORTS_CREATE : 0)
                 : Document.FLAG_SUPPORTS_WRITE;
-        if (!folder.fixed(id)) {
+        if (!folder.fixed(inner)) {
             flags |= Document.FLAG_SUPPORTS_DELETE
                     | Document.FLAG_SUPPORTS_RENAME
                     | Document.FLAG_SUPPORTS_COPY
@@ -130,7 +163,7 @@ public final class GameFolderProvider extends DocumentsProvider {
         }
         MatrixCursor.RowBuilder row = cursor.newRow();
         row.add(Document.COLUMN_DOCUMENT_ID, id);
-        row.add(Document.COLUMN_DISPLAY_NAME, GameFolder.ROOT.equals(id) ? title() : file.getName());
+        row.add(Document.COLUMN_DISPLAY_NAME, GameFolder.ROOT.equals(inner) ? title(id) : file.getName());
         row.add(Document.COLUMN_MIME_TYPE, directory ? Document.MIME_TYPE_DIR : mimeType(file.getName()));
         row.add(Document.COLUMN_FLAGS, flags);
         row.add(Document.COLUMN_SIZE, directory ? null : Long.valueOf(file.length()));
@@ -181,15 +214,23 @@ public final class GameFolderProvider extends DocumentsProvider {
 
     @Override
     public boolean isChildDocument(String parent, String child) {
-        return folder().isChild(parent, child);
+        return legacy(parent) == legacy(child)
+                && folder(parent).isChild(inner(parent), inner(child));
     }
 
     /** Lets the Files app show the way down to a document opened by its link. */
     @Override
     public DocumentsContract.Path findDocumentPath(String parent, String child)
             throws FileNotFoundException {
-        return new DocumentsContract.Path(
-                parent == null ? GameFolder.ROOT : null, folder().path(parent, child));
+        if (parent != null) {
+            sameFolder(parent, child);
+        }
+        List<String> ids = new ArrayList<>();
+        for (String id : folder(child).path(parent == null ? null : inner(parent), inner(child))) {
+            ids.add(outer(child, id));
+        }
+        String root = legacy(child) ? LEGACY : GameFolder.ROOT;
+        return new DocumentsContract.Path(parent == null ? root : null, ids);
     }
 
     @Override
@@ -198,7 +239,7 @@ public final class GameFolderProvider extends DocumentsProvider {
         if (signal != null) {
             signal.throwIfCanceled();
         }
-        File file = folder().file(id);
+        File file = folder(id).file(inner(id));
         // Before opening: a write mode would make a file that is not there.
         if (!file.isFile()) {
             throw new FileNotFoundException(id);
@@ -272,7 +313,7 @@ public final class GameFolderProvider extends DocumentsProvider {
                     finalName = finalName + ext;
                 }
             }
-            String id = folder().create(parent, finalName, isFolder);
+            String id = outer(parent, folder(parent).create(inner(parent), finalName, isFolder));
             changed(parent);
             return id;
         } catch (IOException e) {
@@ -284,7 +325,9 @@ public final class GameFolderProvider extends DocumentsProvider {
     public String copyDocument(String sourceDocumentId, String targetParentDocumentId)
             throws FileNotFoundException {
         try {
-            String copied = folder().copy(sourceDocumentId, targetParentDocumentId);
+            sameFolder(sourceDocumentId, targetParentDocumentId);
+            String copied = outer(sourceDocumentId, folder(sourceDocumentId).copy(
+                    inner(sourceDocumentId), inner(targetParentDocumentId)));
             changed(targetParentDocumentId);
             return copied;
         } catch (IOException e) {
@@ -303,8 +346,10 @@ public final class GameFolderProvider extends DocumentsProvider {
             String oldParent = sourceParentDocumentId != null
                     ? sourceParentDocumentId
                     : GameFolder.parent(sourceDocumentId);
-            String moved = folder().move(
-                    sourceDocumentId, sourceParentDocumentId, targetParentDocumentId);
+            sameFolder(sourceDocumentId, targetParentDocumentId);
+            String moved = outer(sourceDocumentId, folder(sourceDocumentId).move(
+                    inner(sourceDocumentId), inner(sourceParentDocumentId),
+                    inner(targetParentDocumentId)));
             changed(oldParent);
             if (!oldParent.equals(targetParentDocumentId)) {
                 changed(targetParentDocumentId);
@@ -326,7 +371,7 @@ public final class GameFolderProvider extends DocumentsProvider {
             if (parentDocumentId != null && !parentDocumentId.equals(actualParent)) {
                 throw new FileNotFoundException(documentId + " is not in " + parentDocumentId);
             }
-            folder().delete(documentId);
+            folder(documentId).delete(inner(documentId));
             changed(actualParent);
         } catch (IOException e) {
             throw failed(e);
@@ -336,7 +381,7 @@ public final class GameFolderProvider extends DocumentsProvider {
     @Override
     public String renameDocument(String id, String name) throws FileNotFoundException {
         try {
-            String renamed = folder().rename(id, name);
+            String renamed = outer(id, folder(id).rename(inner(id), name));
             changed(GameFolder.parent(id));
             return renamed;
         } catch (IOException e) {
@@ -347,7 +392,7 @@ public final class GameFolderProvider extends DocumentsProvider {
     @Override
     public void deleteDocument(String id) throws FileNotFoundException {
         try {
-            folder().delete(id);
+            folder(id).delete(inner(id));
             changed(GameFolder.parent(id));
         } catch (IOException e) {
             throw failed(e);

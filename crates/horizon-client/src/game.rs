@@ -13696,8 +13696,6 @@ impl Game<'_> {
                 {
                     ItemPose::Stab
                 }
-                // Built in: the mace is a hammer, and swings like one.
-                "minecraft:mace" => ItemPose::Smash,
                 _ => ItemPose::Swing,
             };
             let mut m = to_world
@@ -22783,7 +22781,7 @@ pub fn run() -> Result<()> {
     mods::register_components(&vanilla_root)?;
     let mut early_settings = Settings::load(&std::env::current_dir()?.join("options.txt"));
     // Nexora's crystal buttons are a resource pack the player turns on and off in Options ->
-    // Resource Packs; it is put in the game folder (and on the stack once) before they are read.
+    // Resource Packs; it is put in the game folder before they are read, and is off by default.
     horizon_client::nexora::apply_resource_pack(&mut early_settings, &std::env::current_dir()?);
     // Minecraft's constructor opens the narrator; a server has none.
     if options.execution_role.is_client() {

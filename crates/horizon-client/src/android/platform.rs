@@ -323,50 +323,80 @@ pub fn cache_dir() -> Option<std::path::PathBuf> {
 pub fn open_repository() -> bool {
     open_url("https://github.com/decreased890-del/volt-plus")
 }
-fn map_to_game_folder_id(id: &str) -> String {
+/// The roots of the two game folders in Android's Files app (`GameFolderProvider`): the current
+/// build's and the old Volt's.
+const CURRENT_DOCUMENTS: &str = "starling";
+const LEGACY_DOCUMENTS: &str = "volt-1.1.4";
+static LEGACY_SELECTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Which of the two folders [`open_documents`] opens: the selected version's.
+pub fn show_documents_of(legacy: bool) {
+    LEGACY_SELECTED.store(legacy, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn map_to_game_folder_id(id: &str, legacy: bool) -> String {
+    let root = if legacy { LEGACY_DOCUMENTS } else { CURRENT_DOCUMENTS };
     let trimmed = id.trim().trim_matches('/');
     if trimmed.is_empty() || trimmed == "horizon" || trimmed == "starling" {
-        return "starling".to_owned();
+        return root.to_owned();
     }
-    if trimmed.starts_with("starling/") {
-        return trimmed.to_owned();
+    if let Some(rest) = trimmed.strip_prefix("starling/") {
+        return format!("{root}/{rest}");
     }
     if trimmed == "musics" || trimmed.starts_with("musics/") {
-        return format!("starling/{trimmed}");
+        return format!("{root}/{trimmed}");
     }
-    if trimmed == "reports" || trimmed == "recordings" {
-        return "starling".to_owned();
+    let Some((number, tail)) = trimmed.strip_prefix('p').and_then(|rest| rest.split_once('/'))
+    else {
+        return root.to_owned();
+    };
+    let Ok(profile) = number.parse::<u32>() else {
+        return root.to_owned();
+    };
+    // The current build's root is the open profile's own folder; the old Volt's holds them all.
+    let base = match profile {
+        profile if legacy && profile > 0 => format!("{root}/profiles/profile-{profile}"),
+        _ => root.to_owned(),
+    };
+    let (folder, sub) = match tail.split_once('/') {
+        Some((folder, sub)) => (folder, sub),
+        None => (tail, ""),
+    };
+    let mapped = match folder {
+        "worlds" => "saves",
+        "packs" => "resourcepacks",
+        "shaders" => "shaderpacks",
+        "mods" => "mods",
+        "configuration" => "config",
+        "musics" => "musics",
+        "raw_replays" | "rendered_replays" => "replays",
+        _ => return base,
+    };
+    match sub {
+        "" => format!("{base}/{mapped}"),
+        sub => format!("{base}/{mapped}/{sub}"),
     }
-    if let Some(rest) = trimmed.strip_prefix('p') {
-        if let Some((num, tail)) = rest.split_once('/') {
-            if !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit()) {
-                let (folder, sub) = match tail.split_once('/') {
-                    Some((f, s)) => (f, Some(s)),
-                    None => (tail, None),
-                };
-                let mapped = match folder {
-                    "worlds" => "saves",
-                    "packs" => "resourcepacks",
-                    "shaders" => "shaderpacks",
-                    "mods" => "mods",
-                    "configuration" => "config",
-                    "musics" => "musics",
-                    "raw_replays" | "rendered_replays" => "replays",
-                    _ => return "starling".to_owned(),
-                };
-                return match sub {
-                    Some(s) if !s.is_empty() => format!("starling/{mapped}/{s}"),
-                    _ => format!("starling/{mapped}"),
-                };
-            }
-        }
+}
+
+#[cfg(test)]
+mod document_id_tests {
+    use super::map_to_game_folder_id as map;
+
+    #[test]
+    fn a_folder_opens_in_the_selected_versions_root() {
+        assert_eq!(map("horizon", false), "starling");
+        assert_eq!(map("p0/worlds", false), "starling/saves");
+        assert_eq!(map("p2/packs/a", false), "starling/resourcepacks/a");
+        assert_eq!(map("reports", true), "volt-1.1.4");
+        assert_eq!(map("p0/worlds", true), "volt-1.1.4/saves");
+        assert_eq!(map("p2/packs/a", true), "volt-1.1.4/profiles/profile-2/resourcepacks/a");
     }
-    "starling".to_owned()
 }
 
 /// Browse our SAF directory through the system file manager, never a private path.
 pub fn open_documents(id: &str) -> bool {
-    let doc_id = map_to_game_folder_id(id);
+    let legacy = LEGACY_SELECTED.load(std::sync::atomic::Ordering::Relaxed);
+    let doc_id = map_to_game_folder_id(id, legacy);
     with_context(|env, activity| {
         let package = env
             .call_method(activity, "getPackageName", "()Ljava/lang/String;", &[])?

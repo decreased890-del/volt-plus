@@ -1044,14 +1044,6 @@ impl ParticleLevel<'_> {
     }
 }
 
-/// Built in: every particle is off. The engine makes none, so nothing draws
-/// (`render` submits nothing), and the callers that work for particles that
-/// are not there (the mace's smash dust) ask first. The engine's own tests
-/// keep their particles.
-pub fn disabled() -> bool {
-    !cfg!(test)
-}
-
 /// `ParticleEngine` plus the sprite sets of `ParticleResources`.
 pub struct ParticleEngine {
     particles: Vec<Particle>,
@@ -1261,9 +1253,6 @@ impl ParticleEngine {
     /// A vibration signal flying from `from` to `to` in `ticks`
     /// (`VibrationParticleOption`).
     pub fn vibration(&mut self, from: [f64; 3], to: [f64; 3], ticks: i32) {
-        if disabled() {
-            return;
-        }
         let mut q = Particle::blank(ParticleType::Vibration, from);
         q.size = 0.3;
         q.lifetime = ticks;
@@ -1284,9 +1273,6 @@ impl ParticleEngine {
     }
     /// `ParticleEngine.add` (via `particlesToAdd`, applied on the next tick).
     pub fn push(&mut self, particle: Particle) {
-        if disabled() {
-            return;
-        }
         self.pending.push(particle);
     }
     /// Random generator shared by particle constructors and spawners.
@@ -1312,9 +1298,6 @@ impl ParticleEngine {
         override_limiter: bool,
         always_show: bool,
     ) {
-        if disabled() {
-            return;
-        }
         let c = self.camera;
         let d2 = (p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2) + (p[2] - c[2]).powi(2);
         if let Some(requested) = &mut self.requested {
@@ -1556,9 +1539,6 @@ impl ParticleEngine {
         speed: f64,
         count: u32,
     ) {
-        if disabled() {
-            return;
-        }
         if count == 0 {
             let v = [speed * spread[0], speed * spread[1], speed * spread[2]];
             self.add(options, at, v);
@@ -1582,9 +1562,6 @@ impl ParticleEngine {
     /// `ParticleEngine.createParticle`: always spawned, but `ParticleEngine.add`
     /// drops a spore blossom air particle once `ParticleLimit.SPORE_BLOSSOM` is full.
     pub fn create(&mut self, options: &ParticleOptions, p: [f64; 3], v: [f64; 3]) {
-        if disabled() {
-            return;
-        }
         let seed = self.seeds.next_long();
         if let Some(particle) = self.make(options, p, v, seed) {
             *self.made.entry(options.ty.name()).or_default() += 1;
@@ -4126,9 +4103,6 @@ impl ParticleEngine {
         light_at: &dyn Fn([i32; 3]) -> u8,
         out: &mut Vec<Vertex>,
     ) {
-        if disabled() {
-            return;
-        }
         // Camera.setRotation: rotationYXZ(PI - yRot, -xRot, 0).
         let base = Quat::from_rotation_y(std::f32::consts::PI - yaw.to_radians())
             * Quat::from_rotation_x(-pitch.to_radians());

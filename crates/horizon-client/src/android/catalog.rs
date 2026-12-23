@@ -101,8 +101,14 @@ impl VoltVersion {
 }
 
 /// Preference files copied between Volt versions when switching engines.
-const SHARED_PREFERENCE_FILES: [&str; 8] = [
+const SHARED_PREFERENCE_FILES: [&str; 13] = [
     "options.txt",
+    // The names both versions write now; the older ones below are read when these are missing.
+    "volt.txt",
+    "volt-graphics.txt",
+    "volt-touch.json",
+    "volt-extras.txt",
+    "volt-keypad.json",
     "sunrise.txt",
     "horizon-graphics.txt",
     "sunrise-graphics.txt",
@@ -508,8 +514,23 @@ impl Config {
         }
         for name in SHARED_PREFERENCE_FILES {
             let destination = target.join(name);
-            if !destination.exists() {
+            // An older name's copy would be the newer file, and win over the settings in use.
+            let current = ["sunrise", "horizon"].iter().find_map(|old| name.strip_prefix(old));
+            let outdated =
+                current.is_some_and(|rest| target.join(format!("volt{rest}")).exists());
+            if destination.exists() || outdated {
+                continue;
+            }
+            if name != "options.txt" {
                 let _ = std::fs::copy(previous.join(name), destination);
+            } else if let Ok(options) = std::fs::read_to_string(previous.join(name)) {
+                // The packs stay with the folder they are in: a new one starts vanilla.
+                let packs = |line: &str| {
+                    line.starts_with("resourcePacks:")
+                        || line.starts_with("incompatibleResourcePacks:")
+                };
+                let kept: String = options.split_inclusive('\n').filter(|l| !packs(l)).collect();
+                let _ = std::fs::write(destination, kept);
             }
         }
         let _ = std::fs::write(target.join(".volt-preferences-adopted"), b"1");
@@ -1724,6 +1745,23 @@ impl Catalog {
             self.sections[i] = true;
         }
     }
+    /// The selected version or profile changed: everything the dashboard lists is read again
+    /// from its folder, and nothing of the other one stays open, picked or copied.
+    pub fn follow_game_home(&mut self, home: &Path) {
+        self.fm_current_dir.clear();
+        self.fm_back_stack.clear();
+        self.fm_forward_stack.clear();
+        self.fm_selected.clear();
+        self.fm_clipboard = None;
+        self.world_inspection = None;
+        self.refresh(home);
+        self.refresh_worlds(home);
+        self.refresh_screenshots(home);
+        self.refresh_replays(home);
+        self.refresh_fm(home);
+        horizon_client::internet_music::invalidate_offline_cache();
+    }
+
     pub fn refresh(&mut self, home: &Path) {
         let game = self.config.game_home(home);
         let installed = Installed::load(&game);
@@ -5198,6 +5236,25 @@ mod world_tests {
             config.game_home(home),
             home.join("profiles").join("profile-2")
         );
+    }
+
+    #[test]
+    fn a_folder_takes_over_the_settings_but_not_the_packs() {
+        let root = std::env::temp_dir().join(format!("volt-adopt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (from, to) = (root.join("Starling"), root.join("StarlingLegacy"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(
+            from.join("options.txt"),
+            "fov:0.5\nresourcePacks:[\"vanilla\",\"file/red.zip\"]\nguiScale:3\n",
+        )
+        .unwrap();
+        std::fs::write(from.join("volt-touch.json"), "{}").unwrap();
+        Config::adopt_preferences(&from, &to);
+        let options = std::fs::read_to_string(to.join("options.txt")).unwrap();
+        assert_eq!(options, "fov:0.5\nguiScale:3\n");
+        assert!(to.join("volt-touch.json").is_file());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

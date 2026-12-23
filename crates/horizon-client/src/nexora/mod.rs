@@ -4,10 +4,10 @@
 //! screen and Customize panel over Horizon. None of that is here any more. What is left is the
 //! pack — `assets/nexora/pack/`: `gui/sprites/widget/button{,_highlighted,_disabled}.png` with
 //! their `nine_slice` metadata and a `pack.png` icon — installed into the game folder's
-//! `resourcepacks/` on every launch, so **Options → Resource Packs always lists it**, and put on
-//! the stack the first time the game sees it, so a fresh install looks like Nexora without anyone
-//! going looking for a switch. From that first launch on, the selection in `options.txt` is the
-//! truth and is never overridden: the Resource Packs screen is the only switch there is.
+//! `resourcepacks/` on every launch, so **Options → Resource Packs always lists it**. It is off
+//! until the player turns it on there: the game looks like vanilla out of the box. Earlier builds
+//! put it on the stack at the first launch, so a game folder one of them marked has it taken off
+//! once ([`PACK_SEEN`]); after that the selection in `options.txt` is never overridden.
 pub mod assets;
 
 use std::path::{Path, PathBuf};
@@ -63,11 +63,12 @@ const PACK_DIR: &str = "Nexora";
 /// Where 133's build put the pack, before it was named after Nexora itself.
 const OLD_DIR: &str = "rust-nexora";
 
-/// A note in the game folder once the pack has been switched on that first time: after it, the
-/// Resource Packs screen alone decides.
+/// The note an earlier build left in the game folder when it switched the pack on by itself
+/// (`on`), and what this one leaves once it has undone that.
 const PACK_SEEN: &str = ".nexora-pack-seen";
 
-/// Installs [`PACK_ID`] into `game_home/resourcepacks/` and switches it on the first time only.
+/// Installs [`PACK_ID`] into `game_home/resourcepacks/`, and takes it off the stack once where an
+/// earlier build had switched it on by itself.
 pub fn apply_resource_pack(settings: &mut crate::settings::Settings, game_home: &Path) {
     let packs = game_home.join("resourcepacks");
     // 133's older copy, under its former name: the player's list would show both.
@@ -75,14 +76,17 @@ pub fn apply_resource_pack(settings: &mut crate::settings::Settings, game_home: 
     if !install(&packs.join(PACK_DIR)) {
         return;
     }
-    if game_home.join(PACK_SEEN).is_file() {
+    let note = game_home.join(PACK_SEEN);
+    if !std::fs::read_to_string(&note).is_ok_and(|note| note.trim() == "on") {
         return;
     }
-    let _ = std::fs::write(game_home.join(PACK_SEEN), b"on\n");
-    if !settings.resource_packs.iter().any(|id| id == PACK_ID) {
-        settings.resource_packs.push(PACK_ID.to_owned());
+    if settings.resource_packs.iter().any(|id| id == PACK_ID) {
+        settings.resource_packs.retain(|id| id != PACK_ID);
+        // Kept now: a session that changes no option would not write the file.
+        settings.save(&game_home.join("options.txt"));
+        log::info!("Nexora: resource pack {PACK_ID} is off (an earlier build had put it on)");
     }
-    log::info!("Nexora: resource pack {PACK_ID} is on (first launch)");
+    let _ = std::fs::write(note, b"off\n");
 }
 
 /// Copies the pack out of the assets into `dir`, replacing an older copy, and answers whether the
@@ -138,26 +142,31 @@ mod pack_tests {
         dir
     }
 
-    /// The pack is in the folder and on the stack the first time only; after that the Resource
-    /// Packs screen decides and nothing here overrides it.
+    /// The pack is listed but not on; one an earlier build switched on comes off once, and the
+    /// player's own choice after that stays.
     #[test]
-    fn the_pack_is_switched_on_once_and_then_the_screen_decides() {
+    fn the_pack_is_off_until_the_player_turns_it_on() {
         let home = scratch("once");
         let mut settings = crate::settings::Settings::default();
         settings.resource_packs = vec!["vanilla".into(), "file/pixels.zip".into()];
 
         apply_resource_pack(&mut settings, &home);
 
-        assert_eq!(settings.resource_packs, ["vanilla", "file/pixels.zip", PACK_ID]);
+        assert_eq!(settings.resource_packs, ["vanilla", "file/pixels.zip"]);
         let pack = home.join("resourcepacks").join(PACK_DIR);
         assert!(pack.join("pack.mcmeta").is_file());
         assert!(pack.join("assets/minecraft/textures/gui/sprites/widget/button.png").is_file());
 
-        // Turned off in the screen: the next launch leaves it off, and still lists it.
-        settings.resource_packs.retain(|id| id != PACK_ID);
+        // An earlier build's note, with the pack on.
+        std::fs::write(home.join(PACK_SEEN), b"on\n").unwrap();
+        settings.resource_packs.push(PACK_ID.to_owned());
         apply_resource_pack(&mut settings, &home);
         assert_eq!(settings.resource_packs, ["vanilla", "file/pixels.zip"]);
-        assert!(pack.join("pack.mcmeta").is_file());
+
+        // Turned on in the screen since: it stays.
+        settings.resource_packs.push(PACK_ID.to_owned());
+        apply_resource_pack(&mut settings, &home);
+        assert_eq!(settings.resource_packs, ["vanilla", "file/pixels.zip", PACK_ID]);
     }
 
     /// The pack copies out with the folders and files it is made of.

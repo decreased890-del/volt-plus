@@ -5,7 +5,6 @@
 use super::{Game, InteractTarget};
 use horizon_client::{
     entities::ArmorStand,
-    item_render::FireWing,
     items::ItemStack,
     mesher::Vertex,
     mobs::{Mob, Part, anim::Poses},
@@ -157,14 +156,14 @@ impl ArmorStandAssets {
 impl Game<'_> {
     /// `HumanoidArmorLayer` for the player: (model, texture rect, colour,
     /// overlay) of each worn piece, head to feet.
-    pub(super) fn player_armor_layers(&self) -> Vec<(&Part, [f32; 4], u32, u32, Option<FireWing>)> {
+    pub(super) fn player_armor_layers(&self) -> Vec<(&Part, [f32; 4], u32, u32)> {
         self.stack_armor_layers(&self.armor)
     }
     /// `HumanoidArmorLayer` for worn stacks (head to feet), trims included.
     pub(super) fn stack_armor_layers(
         &self,
         armor: &[Option<ItemStack>; 4],
-    ) -> Vec<(&Part, [f32; 4], u32, u32, Option<FireWing>)> {
+    ) -> Vec<(&Part, [f32; 4], u32, u32)> {
         self.armor_layers(
             armor
                 .each_ref()
@@ -173,10 +172,7 @@ impl Game<'_> {
     }
     /// `HumanoidArmorLayer` for another player's model: the armour it wears
     /// (`extra.head` .. `extra.feet`).
-    pub(super) fn worn_armor_layers(
-        &self,
-        m: &Mob,
-    ) -> Vec<(&Part, [f32; 4], u32, u32, Option<FireWing>)> {
+    pub(super) fn worn_armor_layers(&self, m: &Mob) -> Vec<(&Part, [f32; 4], u32, u32)> {
         let e = &m.extra;
         self.armor_layers(
             [
@@ -193,7 +189,7 @@ impl Game<'_> {
     fn armor_layers(
         &self,
         worn: [Option<(&str, Option<&ItemStack>)>; 4],
-    ) -> Vec<(&Part, [f32; 4], u32, u32, Option<FireWing>)> {
+    ) -> Vec<(&Part, [f32; 4], u32, u32)> {
         let assets = &self.armor_stand_assets;
         let mut out = Vec::new();
         for (item, layer) in worn
@@ -236,15 +232,6 @@ impl Game<'_> {
             } else {
                 0
             };
-            // Built in: netherite armour burns, with a pair of flame wings
-            // behind each side of every piece.
-            let wing = match (asset == "netherite", layer) {
-                (true, "helmet") => Some(FireWing::Helmet),
-                (true, "chestplate") => Some(FireWing::Chestplate),
-                (true, "leggings") => Some(FireWing::Leggings),
-                (true, "boots") => Some(FireWing::Boots),
-                _ => None,
-            };
             // Every layer of the asset, the leather overlay too, then the
             // trim layer over the armour.
             for (i, (texture, undyed)) in layers.iter().enumerate() {
@@ -257,14 +244,13 @@ impl Game<'_> {
                     [r.u0, r.v0, r.u1, r.v1],
                     color,
                     if i == 0 { overlay } else { 0 },
-                    if i == 0 { wing } else { None },
                 ));
             }
             if let Some(r) = stack
                 .and_then(|s| assets.trim_texture(&asset, kind, s))
                 .and_then(|t| self.gui.atlas.sprites.get(&t.sprite()))
             {
-                out.push((part, [r.u0, r.v0, r.u1, r.v1], 0xFFFF_FFFF, overlay, None));
+                out.push((part, [r.u0, r.v0, r.u1, r.v1], 0xFFFF_FFFF, overlay));
             }
         }
         out
@@ -984,25 +970,6 @@ impl Game<'_> {
                     0xFFFF_FFFF,
                     packed,
                     overlay,
-                    out,
-                );
-            }
-            // Built in: netherite armour burns, as on a living entity.
-            if asset == "netherite"
-                && let Some(wing) = match layer {
-                    "helmet" => Some(FireWing::Helmet),
-                    "chestplate" => Some(FireWing::Chestplate),
-                    "leggings" => Some(FireWing::Leggings),
-                    _ => Some(FireWing::Boots),
-                }
-            {
-                horizon_client::mobs::render::fire_wings(
-                    wing,
-                    part,
-                    base,
-                    &layer_poses,
-                    &|name: &str| uv_of(name),
-                    packed,
                     out,
                 );
             }

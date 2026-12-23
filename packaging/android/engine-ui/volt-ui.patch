@@ -10767,17 +10767,17 @@ index 4a8c9a45..e33b0c8d 100644
      }
  
 diff --git a/crates/sunrise-client-render/src/lib.rs b/crates/sunrise-client-render/src/lib.rs
-index 113f58eb..96fc3072 100644
+index 113f58eb..11450b7d 100644
 --- a/crates/sunrise-client-render/src/lib.rs
 +++ b/crates/sunrise-client-render/src/lib.rs
-@@ -168,6 +168,7 @@ pub mod sprites;
- pub mod streaming;
- pub use sunrise_level::structure_block;
- pub(crate) mod sunrise_ui;
+@@ -178,6 +178,7 @@ pub mod touch;
+ pub mod trims;
+ pub mod ui;
+ pub use sunrise_level::vault;
 +pub(crate) mod volt_video_ui;
- pub mod system_stats;
- pub mod tab_list;
- pub use sunrise_level::test_block;
+ pub mod weather;
+ pub mod widgets;
+ pub use sunrise_assets::zip;
 diff --git a/crates/sunrise-client-render/src/menu_blur.rs b/crates/sunrise-client-render/src/menu_blur.rs
 index 1e2d5020..309d93d3 100644
 --- a/crates/sunrise-client-render/src/menu_blur.rs
@@ -12404,7 +12404,7 @@ index b4a075da..0821eed7 100644
              for (file, e) in sunrise_hooks::settings::engine::save_own(
                  dir,
 diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise-client-render/src/settings_shell.rs
-index a7fa05f5..73fe75bf 100644
+index a7fa05f5..35341109 100644
 --- a/crates/sunrise-client-render/src/settings_shell.rs
 +++ b/crates/sunrise-client-render/src/settings_shell.rs
 @@ -21,21 +21,39 @@ use crate::{
@@ -12495,7 +12495,7 @@ index a7fa05f5..73fe75bf 100644
 +const STEPPER_W: f32 = 112.0;
 +const STEPPER_BACK: f32 = 26.0;
 +/// A quick switch's size, and the gap between two.
-+const PILL: [f32; 2] = [42.0, 15.0];
++const PILL: [f32; 2] = [50.0, 15.0];
 +const PILL_GAP: f32 = 4.0;
 +
 +/// How wide vanilla's font draws `text`, near enough to place a tab: the tabs are laid out where no
@@ -14935,9 +14935,20 @@ index 4220227a..ba6b6dad 100644
  
  /// What a pack costs, set only with a pack on: the resolution it runs at, the frame limit and
 diff --git a/crates/sunrise-client-render/src/sunrise_ui.rs b/crates/sunrise-client-render/src/sunrise_ui.rs
-index b9775b86..15814f91 100644
+index b9775b86..1032ae0a 100644
 --- a/crates/sunrise-client-render/src/sunrise_ui.rs
 +++ b/crates/sunrise-client-render/src/sunrise_ui.rs
+@@ -57,9 +57,9 @@ pub const TABS: [Tab; 10 + cfg!(target_os = "android") as usize] = {
+         Tab::Graphics(G::Performance),
+         Tab::Graphics(G::Shaders),
+         Tab::PackOptions,
+-        Tab::Graphics(G::Advanced),
+         Tab::Graphics(G::Hdr),
+         Tab::Gameplay,
++        Tab::Graphics(G::Advanced),
+         Tab::Tools,
+         Tab::Extras,
+     ]
 @@ -193,6 +193,32 @@ fn open_row(page: Page, name: String) -> Row<SunriseRow> {
      Row::new(SunriseRow::Open(page), name, Value::Press).about(about)
  }
