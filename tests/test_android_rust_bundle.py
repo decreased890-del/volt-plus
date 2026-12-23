@@ -275,7 +275,7 @@ class AndroidRustBundleTests(unittest.TestCase):
 
         launcher_activity = (starling_pkg / "LauncherActivity.java").read_text(encoding="utf-8")
         self.assertIn("private boolean alive(int pid)", launcher_activity)
-        self.assertIn('new File("/proc/" + after).exists()', launcher_activity)
+        self.assertIn('new File("/proc/" + pid).exists()', launcher_activity)
         self.assertIn("StarlingActivity.consumeLauncherOpen(this)", launcher_activity)
         self.assertIn("StarlingActivity.openHostLauncher(this)", launcher_activity)
         self.assertIn("StarlingActivity.directGameIntent(this, requested)", launcher_activity)
