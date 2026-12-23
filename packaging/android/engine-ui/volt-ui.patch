@@ -8438,6 +8438,22 @@ index 4bde9d8784..7634b445a5 100644
              let toggled = self.latched_custom.contains(&button.key);
              let pressed = held || toggled;
              let base_opacity = if self.editor.is_some() {
+diff --git a/crates/sunrise-client-render/src/android_controls/foreign.rs b/crates/sunrise-client-render/src/android_controls/foreign.rs
+index acd9865319..29d3577ffd 100644
+--- a/crates/sunrise-client-render/src/android_controls/foreign.rs
++++ b/crates/sunrise-client-render/src/android_controls/foreign.rs
+@@ -282,8 +282,11 @@ impl Widget {
+             key: keys.next()?,
+             second_key: keys.next().unwrap_or_default(),
+             third_key: keys.next().unwrap_or_default(),
++            fourth_key: String::new(),
+             custom_label: label,
+             always_visible: self.in_menu,
++            layer_id: String::new(),
++            hidden: false,
+             layouts: [place; 3],
+         })
+     }
 diff --git a/crates/sunrise-client-render/src/android_controls/layout.rs b/crates/sunrise-client-render/src/android_controls/layout.rs
 index e7575afb54..06a4176701 100644
 --- a/crates/sunrise-client-render/src/android_controls/layout.rs

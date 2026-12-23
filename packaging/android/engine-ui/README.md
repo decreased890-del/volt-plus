@@ -15,7 +15,7 @@ symbols are saved under `.local/android/native-symbols/sunrise/<abi>`. A custom
 `SUNRISE_GAME_BUILD_ID` prevents loading native mods compiled against the
 unmodified stock engine.
 
-## Reviewed patch summary (106 files)
+## Reviewed patch summary (107 files)
 
 - **Volt settings look, Liquid Glass on Black (`sunrise_look.rs`, `graphics_style.rs`,
   `settings_shell.rs`, `options_ui/draw.rs`)**: every settings screen sits on a flat `#000000`
