@@ -2,7 +2,7 @@ name: Temporary engine check
 on:
   push:
     branches: [arena/cc234975-volt-plus]
-    paths: ['.github/workflows/tmp-engine-check.yml', '.github/tmp/**']
+    paths: ['.github/workflows/tmp-engine-check.yml', '.github/tmp/**', 'packaging/android/engine-ui/**']
 permissions:
   contents: write
 concurrency:
