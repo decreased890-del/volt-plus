@@ -9824,7 +9824,7 @@ index 5cba0292..4132c42e 100644
      s.cutout_leaves = t.cutout_leaves;
      s.weather_radius = t.weather_radius;
 diff --git a/crates/sunrise-client-render/src/graphics_style.rs b/crates/sunrise-client-render/src/graphics_style.rs
-index cda9ff99..949488a8 100644
+index cda9ff99..c593d374 100644
 --- a/crates/sunrise-client-render/src/graphics_style.rs
 +++ b/crates/sunrise-client-render/src/graphics_style.rs
 @@ -43,58 +43,131 @@ impl Cost {
@@ -10300,7 +10300,7 @@ index cda9ff99..949488a8 100644
 +            (Tone::Primary, true) => open_lit(),
 +            (Tone::Primary, false) => open(),
 +            (Tone::Chosen, _) => hex(0x553c9c, 240),
-+            (Tone::Plain, true) => hover(),
++            (Tone::Plain, true) => self::hover(),
 +            (Tone::Plain, false) => hex(0x33225f, 226),
          };
 -        ui::nine_slice(batch, atlas, sprite, x, y, w, h, sprite_tint);

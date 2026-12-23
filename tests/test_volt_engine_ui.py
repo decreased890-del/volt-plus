@@ -80,10 +80,12 @@ class VoltUiTests(unittest.TestCase):
 
     def test_patch_is_limited_to_reviewed_runtime_files(self):
         patch = ui.PATCH.read_text()
-        # 103 reviewed runtime files, plus `options_ui/draw.rs` for the Liquid Glass on Black
-        # canvas the settings pages are painted on (the world is no longer drawn behind them).
-        self.assertEqual(patch.count('--- a/'), 104)
-        self.assertEqual(patch.count('--- /dev/null'), 3)
+        # 104 reviewed runtime files, plus the five that Volt Settings' and Video Settings' End
+        # design touches (`volt_video_ui.rs` is a new file).
+        self.assertEqual(patch.count('--- a/'), 109)
+        self.assertEqual(patch.count('--- /dev/null'), 4)
+        # The other option pages keep the menu background: no black canvas.
+        self.assertNotIn('graphics_style::void()', patch)
         self.assertIn('--- a/crates/sunrise-client-gameplay/src/game/interface/options/starling.rs', patch)
         for expected in ['cfg!(target_os = "android") || logs.is_empty()',
                          'CONTROL STUDIO',
@@ -157,6 +159,9 @@ class VoltUiTests(unittest.TestCase):
         patch = ui.PATCH.read_text()
         self.assertEqual(len(ui.MARK.read_bytes()), 128 * 128 * 4)
         self.assertEqual(len(ui.MOD_LOGOS.read_bytes()), 320 * 160 * 4)
+        for sky in ui.SKIES:
+            self.assertEqual(sky.read_bytes()[:8], b'\x89PNG\r\n\x1a\n')
+            self.assertIn(sky.name, patch)
         self.assertIn('include_bytes!("../assets/volt/volt-mark.rgba")', patch)
         self.assertIn('include_bytes!("../assets/volt/volt-mod-logos.rgba")', patch)
         self.assertIn('VOLT_MARK_SIZE: u32 = 128', patch)
