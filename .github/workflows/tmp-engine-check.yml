@@ -76,7 +76,8 @@ jobs:
           print('::notice title=tests::'+e(t[i:][:3500] if i>=0 else t[-600:]))
           j=t.find('\nfailures:\n')
           import re
-          print('::notice title=panics::'+e('\n'.join(re.findall(r'panicked at .*\n.*',t))[:3600]))"
+          P=('\n'.join([x[:260] for x in re.findall(r'panicked at .*\n.*(?:\n .*)*',t) if 'NotFound {' not in x])[:14000])
+          [print('::notice title=panics::'+e(P[k:k+3500])) for k in range(0,len(P),3500)]"
   legacy:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -124,7 +125,8 @@ jobs:
           print('::notice title=tests::'+e(t[i:][:3500] if i>=0 else t[-600:]))
           j=t.find('\nfailures:\n')
           import re
-          print('::notice title=panics::'+e('\n'.join(re.findall(r'panicked at .*\n.*',t))[:3600]))"
+          P=('\n'.join([x[:260] for x in re.findall(r'panicked at .*\n.*(?:\n .*)*',t) if 'NotFound {' not in x])[:14000])
+          [print('::notice title=panics::'+e(P[k:k+3500])) for k in range(0,len(P),3500)]"
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         if: always()
         with:

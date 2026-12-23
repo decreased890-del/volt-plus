@@ -6953,7 +6953,7 @@ mod tests {
         let mut ui = OptionsUi::default();
         ui.show(Page::Video);
         let size = (480.0, 320.0);
-        ui.settings_search.set_value("render distance");
+        ui.settings_search.set_value("full-detail terrain");
         assert!(
             ui.volt_video
                 .test_row_rect(

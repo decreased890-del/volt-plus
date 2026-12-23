@@ -10580,7 +10580,7 @@ index cda9ff99..c593d374 100644
 -    }
  }
 diff --git a/crates/sunrise-client-render/src/graphics_ui.rs b/crates/sunrise-client-render/src/graphics_ui.rs
-index 5087ff53..e6a831e0 100644
+index 5087ff53..e33fb6b3 100644
 --- a/crates/sunrise-client-render/src/graphics_ui.rs
 +++ b/crates/sunrise-client-render/src/graphics_ui.rs
 @@ -1575,6 +1575,33 @@ fn row(setting: Setting, s: &Settings, out: &EffectiveOutput) -> Row<Item> {
@@ -10617,6 +10617,68 @@ index 5087ff53..e6a831e0 100644
  /// The vanilla rows `options.txt` keeps as it read them, not in `Settings`' own fields.
  const FILE_KEYS: [&str; 3] = [
      "exclusiveFullscreen",
+@@ -1842,9 +1869,7 @@ mod tests {
+     /// Where `item`'s row is on screen now (its page open and the list scrolled to it first).
+     pub(super) fn row(ui: &mut Ui, s: &Settings, item: Item) -> [f32; 4] {
+         ui.show(items().into_iter().find(|(_, i)| *i == item).unwrap().0);
+-        let (_, y) = ui.point_at(s, SIZE, item);
+-        let cols = Columns::of(SIZE.0, SIZE.1);
+-        [cols.list_x, y - style::ROW / 2.0, cols.list_w, style::ROW]
++        ui.cell_at(s, SIZE, item)
+     }
+     pub(super) fn press(ui: &mut Ui, s: &mut Settings, at: (f32, f32)) -> Vec<Output> {
+         ui.click(s, at, SIZE, false, false, false)
+@@ -1912,16 +1937,12 @@ mod tests {
+         assert_eq!(settings(&mut ui, &s), on(Page::Quality));
+         assert_eq!(ui.scroll_amount(), 0.0);
+         assert_eq!(ui.current_page(&s, SIZE), Some(Page::Quality));
+-        // Groups sit apart: each name follows the gap under the panel before it.
++        // Groups sit apart: each name follows the gap under the cards before it.
+         let (lines, _) = ui.lines_at(&s, SIZE);
+         let names: Vec<_> = lines.iter().filter(|l| l.group.is_some()).collect();
+         assert!(names.len() > 1);
+         for pair in names.windows(2) {
+-            let (_, panel) = pair[0].group.unwrap();
+-            assert_eq!(
+-                pair[1].y,
+-                pair[0].y + style::GROUP_ROW + panel + style::GROUP_GAP
+-            );
++            assert!(pair[1].y >= pair[0].y + style::GROUP_ROW + style::CARD_H + style::GROUP_GAP);
+         }
+         // Opened at a page (Advanced..., the HDR key), it shows that page.
+         let mut ui = Ui::default();
+@@ -2036,7 +2057,7 @@ mod tests {
+         let mut ui = ui();
+         s.sunrise.chunk_updates = 16;
+         let r = row(&mut ui, &s, Item::Sunrise(H::ChunkUpdates));
+-        let (tx, tw) = Columns::of(SIZE.0, SIZE.1).track();
++        let [tx, tw] = Columns::of(SIZE.0, SIZE.1).track(r);
+         // On its name: focused, unchanged.
+         assert!(press(&mut ui, &mut s, (r[0] + 4.0, r[1] + 4.0)).is_empty());
+         assert_eq!(s.sunrise.chunk_updates, 16);
+@@ -2700,7 +2721,7 @@ mod tests {
+         assert_eq!(item.blocked(&s, &NONE), None);
+         let mut ui = ui();
+         let row_rect = row(&mut ui, &s, item);
+-        let (track_x, track_w) = Columns::of(SIZE.0, SIZE.1).track();
++        let [track_x, track_w] = Columns::of(SIZE.0, SIZE.1).track(row_rect);
+         assert_eq!(
+             press(
+                 &mut ui,
+diff --git a/crates/sunrise-client-render/src/graphics_ui_hdr_tests.rs b/crates/sunrise-client-render/src/graphics_ui_hdr_tests.rs
+index c5c67b21..3ca87e30 100644
+--- a/crates/sunrise-client-render/src/graphics_ui_hdr_tests.rs
++++ b/crates/sunrise-client-render/src/graphics_ui_hdr_tests.rs
+@@ -97,8 +97,8 @@ fn hdr_auto_can_be_selected_before_querying_and_brightness_waits_for_output() {
+     }
+     s.sunrise.hdr = HdrMode::Off;
+     ui.screen.output = offering(true, None);
+-    let (tx, _) = Columns::of(SIZE.0, SIZE.1).track();
+     let peak = row(&mut ui, &s, Item::Sunrise(H::HdrPeak));
++    let [tx, _] = Columns::of(SIZE.0, SIZE.1).track(peak);
+     assert!(press(&mut ui, &mut s, (tx + 2.0, peak[1] + 4.0)).is_empty());
+     // The choice turns it on, and the sliders below it work.
+     let hdr = row(&mut ui, &s, Item::Sunrise(H::Hdr));
 diff --git a/crates/sunrise-client-render/src/hud/atlas_pack.rs b/crates/sunrise-client-render/src/hud/atlas_pack.rs
 index 8cee5ce0..8f9ed9c0 100644
 --- a/crates/sunrise-client-render/src/hud/atlas_pack.rs
@@ -12265,6 +12327,28 @@ index 9e3ea9fb..f866048e 100644
  }
  
  /// The profile `key`'s choice in [`PROFILES`], if it made one.
+diff --git a/crates/sunrise-client-render/src/pack_options_ui/tests.rs b/crates/sunrise-client-render/src/pack_options_ui/tests.rs
+index fa15f9af..c8ea2496 100644
+--- a/crates/sunrise-client-render/src/pack_options_ui/tests.rs
++++ b/crates/sunrise-client-render/src/pack_options_ui/tests.rs
+@@ -88,7 +88,7 @@ fn rows_switch_cycle_and_slide() {
+     let (page, fog) = entry(&shell, "p:fog");
+     shell.show(page);
+     let at = shell.point_at(&s, SIZE, fog);
+-    let (track, width) = Columns::of(SIZE.0, SIZE.1).track();
++    let [track, width] = shell.track_at(&s, SIZE, fog);
+     shell.click(&mut s, (track + width, at.1), SIZE, false, false, false);
+     shell.release();
+     assert_eq!(value(&shell, "p:fog"), Some(&ConfigValue::Number(1.0)));
+@@ -152,7 +152,7 @@ fn sliders_stop_at_the_entrys_step() {
+     assert_eq!(row.value, stops);
+     // A press a little past the middle of the track lands on the step nearest it.
+     let at = shell.point_at(&s, SIZE, Item::Entry(0));
+-    let (track, width) = Columns::of(SIZE.0, SIZE.1).track();
++    let [track, width] = shell.track_at(&s, SIZE, Item::Entry(0));
+     shell.click(
+         &mut s,
+         (track + width * 0.55, at.1),
 diff --git a/crates/sunrise-client-render/src/packs.rs b/crates/sunrise-client-render/src/packs.rs
 index 306b93f8..724a42ed 100644
 --- a/crates/sunrise-client-render/src/packs.rs
@@ -12404,7 +12488,7 @@ index b4a075da..0821eed7 100644
              for (file, e) in sunrise_hooks::settings::engine::save_own(
                  dir,
 diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise-client-render/src/settings_shell.rs
-index a7fa05f5..35341109 100644
+index a7fa05f5..67ac7981 100644
 --- a/crates/sunrise-client-render/src/settings_shell.rs
 +++ b/crates/sunrise-client-render/src/settings_shell.rs
 @@ -21,21 +21,39 @@ use crate::{
@@ -14868,7 +14952,7 @@ index a7fa05f5..35341109 100644
              Some(Target::Reset(row)) => self.reset(s, row),
              Some(Target::Undo) => {
                  // Undo goes away with the change it undid: Done has the focus.
-@@ -3481,14 +3815,12 @@ impl<S: Screen> Shell<S> {
+@@ -3481,14 +3815,24 @@ impl<S: Screen> Shell<S> {
          let view = self.view(s, size);
          let place = |shell: &Self, view| {
              let mut placed = shell.placed(view);
@@ -14884,10 +14968,22 @@ index a7fa05f5..35341109 100644
 -        )
 +        let [x, y, _, h] = place(self, &view);
 +        (x + 4.0, y + h / 2.0)
++    }
++    /// Where a row is, scrolled into view.
++    pub(crate) fn cell_at(&mut self, s: &Settings, size: (f32, f32), row: S::Row) -> [f32; 4] {
++        self.point_at(s, size, row);
++        let view = self.view(s, size);
++        let mut placed = self.placed(&view);
++        placed.find(|(r, _)| r.id == row).map(|(_, cell)| cell).unwrap()
++    }
++    /// A slider row's track: `[x, width]`.
++    pub(crate) fn track_at(&mut self, s: &Settings, size: (f32, f32), row: S::Row) -> [f32; 2] {
++        let cell = self.cell_at(s, size, row);
++        self.view(s, size).cols.track(cell)
      }
      pub(crate) fn scroll_amount(&self) -> f32 {
          self.scroll.amount
-@@ -3549,7 +3881,7 @@ impl<S: Screen> Shell<S> {
+@@ -3549,7 +3893,7 @@ impl<S: Screen> Shell<S> {
          let view = self.view(s, size);
          let cols = view.cols;
          let mut placed = self.placed(&view);
@@ -14896,8 +14992,81 @@ index a7fa05f5..35341109 100644
      }
      /// Whether Tab reaches `row` now.
      pub(crate) fn tab_reaches(&mut self, s: &Settings, size: (f32, f32), row: S::Row) -> bool {
+diff --git a/crates/sunrise-client-render/src/settings_shell/tests.rs b/crates/sunrise-client-render/src/settings_shell/tests.rs
+index 539af6fe..1e0c23d5 100644
+--- a/crates/sunrise-client-render/src/settings_shell/tests.rs
++++ b/crates/sunrise-client-render/src/settings_shell/tests.rs
+@@ -184,9 +184,9 @@ fn a_row_the_list_hides_part_of_scrolls_into_view_when_focused_and_then_takes_a_
+     // A filler far down, scrolled to just over the bottom: its middle is under the list's edge.
+     let cut = FIRST_FILLER + 20;
+     let view = shell.view(&s, SHORT);
+-    let (_, y) = shell.placed(&view).find(|(r, _)| r.id == cut).unwrap();
+-    shell.scroll.amount = y - cols.bottom + style::ROW / 2.0 - 1.0;
+-    let rect = cols.row(y - shell.scroll.amount);
++    let (_, [x, y, w, h]) = shell.placed(&view).find(|(r, _)| r.id == cut).unwrap();
++    shell.scroll.amount = y - cols.bottom + h / 2.0 - 1.0;
++    let rect = [x, y - shell.scroll.amount, w, h];
+     assert!(
+         rect[1] + rect[3] / 2.0 >= cols.bottom,
+         "the row's middle is hidden"
+@@ -279,8 +279,8 @@ fn growing_the_window_keeps_the_scroll_within_the_list() {
+     let tall = (SIZE.0, 4000.0);
+     let view = shell.view(&s, tall);
+     assert_eq!(shell.scroll.amount, 0.0);
+-    let first = shell.placed(&view).next().map(|(_, y)| y).unwrap();
+-    assert!(first >= view.cols.top);
++    let first = shell.placed(&view).next().map(|(_, cell)| cell).unwrap();
++    assert!(first[1] >= view.cols.top);
+ }
+ 
+ #[test]
+@@ -354,7 +354,7 @@ fn a_press_on_the_track_slides_and_on_the_name_only_focuses() {
+             .is_empty()
+     );
+     assert_eq!(shell.screen.slider, 0.0);
+-    let (track, width) = Columns::of(SIZE.0, SIZE.1).track();
++    let [track, width] = shell.track_at(&s, SIZE, SLIDER);
+     let mid = (track + width / 2.0, at.1);
+     assert_eq!(
+         shell.click(&mut s, mid, SIZE, false, false, false),
+@@ -419,7 +419,7 @@ fn enter_on_a_focused_slider_marks_its_row_editing_until_escape_or_the_focus_mov
+     assert_eq!(shell.slider_marks(SLIDER), (false, false));
+ 
+     let at = middle_of(&mut shell, SLIDER, SIZE);
+-    let (track, width) = Columns::of(SIZE.0, SIZE.1).track();
++    let [track, width] = shell.track_at(&s, SIZE, SLIDER);
+     shell.click(
+         &mut s,
+         (track + width / 2.0, at.1),
+@@ -471,7 +471,7 @@ fn a_drawn_choice_tells_the_pad_its_arrows_step_it() {
+     let view = shell.view(&s, (batch.width, batch.height));
+     let rect_of = |id| {
+         let mut placed = shell.placed(&view);
+-        view.cols.row(placed.find(|(r, _)| r.id == id).unwrap().1)
++        placed.find(|(r, _)| r.id == id).unwrap().1
+     };
+     assert!(crate::widgets::last_steps_value(rect_of(CHOICE)));
+     assert!(!crate::widgets::last_steps_value(rect_of(SLIDER)));
+@@ -704,7 +704,7 @@ fn pages_that_fit_are_listed_and_more_collapse_into_one_row_leaving_none_out() {
+     assert_eq!(shell.strip_ends(), Some((false, true)));
+     let cols = Columns::of(size.0, size.1);
+     for (_, [x, _, w, _], _) in &short {
+-        assert!(*x >= cols.side_x && x + w <= cols.side_x + style::CONTROL_W);
++        assert!(*x >= cols.head[0] && x + w <= cols.head[0] + cols.head[2]);
+     }
+     assert_eq!(short[1].1[1], short[2].1[1]);
+     assert_eq!(short[1].1[1], cols.page(2)[1]);
+@@ -927,7 +927,7 @@ fn a_page_list_with_no_sections_that_does_not_fit_scrolls() {
+     assert_eq!(shell.strip_ends(), None, "no collapsed row");
+     for (_, [x, y, w, h], part) in shell.page_places() {
+         assert_eq!(part, Part::Tab);
+-        assert!(x >= cols.side_x && x + w <= cols.side_x + style::CONTROL_W);
++        assert!(x >= cols.head[0] && x + w <= cols.head[0] + cols.head[2]);
+         assert!(
+             y + h <= cols.button(1)[1],
+             "every tab in view is above Undo"
 diff --git a/crates/sunrise-client-render/src/shader_ui.rs b/crates/sunrise-client-render/src/shader_ui.rs
-index f1267cd3..c9f8103b 100644
+index f1267cd3..67f32d49 100644
 --- a/crates/sunrise-client-render/src/shader_ui.rs
 +++ b/crates/sunrise-client-render/src/shader_ui.rs
 @@ -409,7 +409,7 @@ fn description(item: Item, s: &Settings, screens: &[PackScreen]) -> String {
@@ -14909,6 +15078,15 @@ index f1267cd3..c9f8103b 100644
          Item::Reset => lang::get("Puts every option of this pack back to its default."),
          Item::Resolution => {
              lang::get("Packs cost by the pixel: fewer run faster, and the world looks softer.")
+@@ -1281,7 +1281,7 @@ mod tests {
+         let mut s = sunrise_pack();
+         let mut shell = shell_at(Tab::Screen(0));
+         let (_, y) = shell.point_at(&s, SIZE, Item::Option(0));
+-        let (track, width) = crate::settings_shell::Columns::of(SIZE.0, SIZE.1).track();
++        let [track, width] = shell.track_at(&s, SIZE, Item::Option(0));
+         let start = shell.click(&mut s, (track + 2.0, y), SIZE, false, false, false);
+         assert_eq!(start, [Output::Event(Event::SliderDrag)]);
+         shell.click(&mut s, (track + width, y), SIZE, true, false, false);
 diff --git a/crates/sunrise-client-render/src/shader_ui/starling.rs b/crates/sunrise-client-render/src/shader_ui/starling.rs
 index 4220227a..ba6b6dad 100644
 --- a/crates/sunrise-client-render/src/shader_ui/starling.rs
@@ -15020,6 +15198,30 @@ index b9775b86..616f4b11 100644
                      let groups = g.groups.into_iter();
                      let groups: Vec<_> = groups.map(|g| g.map_id(SunriseRow::Graphics)).collect();
                      // Shaders says what the pack list said: how to get packs, or how to pick.
+diff --git a/crates/sunrise-client-render/src/sunrise_ui_tests.rs b/crates/sunrise-client-render/src/sunrise_ui_tests.rs
+index 3c4b694e..6794a70b 100644
+--- a/crates/sunrise-client-render/src/sunrise_ui_tests.rs
++++ b/crates/sunrise-client-render/src/sunrise_ui_tests.rs
+@@ -95,9 +95,7 @@ fn a_page_of_one_group_shows_no_group_name() {
+     for tab in [Tab::PackOptions, Tab::Tools, Tab::Extras] {
+         shell.show(tab);
+         let (lines, _) = shell.lines_at(&s, SIZE);
+-        assert_eq!(lines[0].group.map(|g| g.0), Some(""), "{tab:?}");
+-        assert_eq!(lines[0].h(), 0.0, "{tab:?}");
+-        assert_eq!((lines[1].y, lines[1].setting.is_some()), (0.0, true));
++        assert_eq!((lines[0].y, lines[0].setting.is_some()), (0.0, true), "{tab:?}");
+     }
+     assert_eq!(
+         shell.listed(&s, SIZE)[0].1,
+@@ -105,7 +103,7 @@ fn a_page_of_one_group_shows_no_group_name() {
+     );
+     shell.show(Tab::Graphics(G::General));
+     let (lines, _) = shell.lines_at(&s, SIZE);
+-    assert_eq!(lines[0].group.map(|g| g.0), Some("Preset"));
++    assert_eq!(lines[0].group, Some("Preset"));
+     assert!(lines[1].y > 0.0);
+ }
+ 
 diff --git a/crates/sunrise-client-render/src/system_stats.rs b/crates/sunrise-client-render/src/system_stats.rs
 index e9620467..267a9b5c 100644
 --- a/crates/sunrise-client-render/src/system_stats.rs
