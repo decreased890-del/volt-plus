@@ -89,7 +89,7 @@ class FollowupContracts(unittest.TestCase):
         self.assertIn('if options_path.is_file() && !marker.exists()', early)
         self.assertIn('if to.exists() { continue; }', HANDOFF)
         self.assertIn('starling_game_directory()', catalog)
-        self.assertIn('if !destination.exists()', catalog)
+        self.assertIn('if !destination.exists() && !outdated', catalog)
 
     def test_recording_uses_hardware_surface_and_saves_to_recordings_folder(self):
         java = ROOT / 'packaging/android/starling-runtime/java/io/github/juanluci/starling'

@@ -87,7 +87,8 @@ jobs:
         run: |
           mkdir -p crates/horizon-client-render/examples; cp .github/tmp/volt_shots_legacy.rs crates/horizon-client-render/examples/volt_shots.rs
           ok=0
-          cargo build --locked -p horizon-client-render --example volt_shots --message-format=json > $RUNNER_TEMP/m.json || ok=1
+          cargo build --locked -p horizon-client-render --example volt_shots --message-format=json > $RUNNER_TEMP/m.json 2>/tmp/e.txt || ok=1
+          [ $ok = 0 ] || python3 -c "print('::error title=stderr::'+open('/tmp/e.txt').read()[-2500:].replace('%','%25').replace('\n','%0A'))"
           python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json error
           python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json warning | grep -v 'title=count' | sed 's/^::error/::warning/' || true
           exit $ok
@@ -148,7 +149,7 @@ jobs:
           mkdir -p /tmp/cls; R=packaging/android/starling-runtime/java/io/github/juanluci/starling
           javac -proc:none -Xmaxerrs 40 -cp $ANDROID_HOME/platforms/android-36/android.jar -sourcepath packaging/android/starling-runtime/java -d /tmp/cls $R/GameFolderProvider.java > /tmp/j.txt 2>&1 || true
           python3 -c "
-          t=open('/tmp/j.txt').read(); t='\n'.join(l for l in t.splitlines())
+          t=open('/tmp/j.txt').read(); t='\n'.join(l for l in t.splitlines() if ': error:' in l and 'package R does' not in l)
           print('::notice title=java::'+(t[-3400:] or 'ok').replace('%','%25').replace('\n','%0A'))"
       - name: Check
         run: |

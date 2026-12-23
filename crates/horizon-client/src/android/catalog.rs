@@ -518,12 +518,12 @@ impl Config {
             let current = ["sunrise", "horizon"].iter().find_map(|old| name.strip_prefix(old));
             let outdated =
                 current.is_some_and(|rest| target.join(format!("volt{rest}")).exists());
-            if destination.exists() || outdated {
-                continue;
-            }
-            if name != "options.txt" {
+            if !destination.exists() && !outdated && name != "options.txt" {
                 let _ = std::fs::copy(previous.join(name), destination);
-            } else if let Ok(options) = std::fs::read_to_string(previous.join(name)) {
+            } else if name == "options.txt"
+                && !destination.exists()
+                && let Ok(options) = std::fs::read_to_string(previous.join(name))
+            {
                 // The packs stay with the folder they are in: a new one starts vanilla.
                 let packs = |line: &str| {
                     line.starts_with("resourcePacks:")
