@@ -1,0 +1,82 @@
+name: Temporary APK check
+on:
+  push:
+    branches: [arena/cc234975-volt-plus]
+    paths: ['.github/workflows/tmp-apk-check.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          for r in 51274053007 51128945265; do gh run download $r --repo "$GITHUB_REPOSITORY" --dir a/$r; done
+          BT="$ANDROID_HOME/build-tools/35.0.0"; [ -d "$BT" ] || BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          for f in $(find a -name '*.apk' | sort); do
+            {
+              echo "$f $(stat -c %s $f)"
+              (cd $(dirname $f); sha256sum -c SHA256SUMS.txt 2>&1 | head -2)
+              unzip -tq $f 2>&1 | tail -1
+              echo "ALIGN4 $($BT/zipalign -c -p 4 $f >/dev/null 2>&1; echo $?)"
+              echo "ALIGN16k $($BT/zipalign -c -P 16 4 $f >/dev/null 2>&1; echo $?)"
+              $BT/apksigner verify --verbose --print-certs $f 2>&1 | grep -vE '^WARNING: META-INF' | head -14
+              $BT/aapt2 dump badging $f 2>&1 | grep -E "^package|dkVersion|native-code|testOnly|install-location|debuggable|launchable|rror" 
+              echo "TESTONLY $($BT/aapt2 dump xmltree --file AndroidManifest.xml $f | grep -c -i 'testOnly\|requiredSplit')"
+              python3 -c "
+          import zipfile,sys,collections
+          z=zipfile.ZipFile(sys.argv[1]);n=z.namelist();print('entries',len(n),'dups',len(n)-len(set(n)))
+          for i in z.infolist():
+              if i.filename in('AndroidManifest.xml','resources.arsc') or i.filename.endswith('.dex'):print(i.filename,i.file_size,i.compress_type)
+          print(collections.Counter('/'.join(x.split('/')[:2]) for x in n if x.startswith('lib/')))" $f
+            } > out.txt 2>&1 || true
+            python3 -c "
+          t=open('out.txt').read()[:3900];print('::notice title=apk::'+t.replace('%','%25').replace('\n','%0A'))"
+          done
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 35]
+    steps:
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          for r in 51274053007 51128945265; do gh run download $r --repo "$GITHUB_REPOSITORY" --dir a/$r; done
+          mkdir n; mv $(find a/51274053007 -name '*universal.apk') n/uni.apk; mv $(find a/51274053007 -name '*arm64-v8a.apk') n/a64.apk; mv $(find a/51274053007 -name '*armeabi-v7a.apk') n/a32.apk
+          mv $(find a/51128945265 -name '*universal.apk') n/old-uni.apk
+          sudo chmod a+rw /dev/kvm
+          cat > t.sh <<'S'
+          P=vp.net.voltplus.debug
+          i() { echo "== $1"; adb install $2 n/$1.apk 2>&1 | tail -3; }
+          {
+          adb shell getprop ro.product.cpu.abilist
+          adb shell df -h /data | tail -1
+          i a64; adb uninstall $P
+          i a32; adb uninstall $P
+          i uni; adb uninstall $P
+          i old-uni; i uni -r
+          adb shell dumpsys package $P | grep -E 'versionName|primaryCpuAbi|versionCode'
+          adb logcat -c
+          adb shell am start -W -n $P/com.google.androidgamesdk.GameActivity 2>&1 | tail -6
+          sleep 25
+          adb shell pidof $P
+          adb logcat -d -b crash | tail -15 | cut -c1-200
+          } > out.txt 2>&1
+          S
+      - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          disk-size: 8G
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel on
+          disable-animations: true
+          script: bash t.sh || true
+      - if: always()
+        run: |
+          python3 -c "
+          t=open('out.txt').read()[:3900];print('::notice title=install::'+t.replace('%','%25').replace('\n','%0A'))"
