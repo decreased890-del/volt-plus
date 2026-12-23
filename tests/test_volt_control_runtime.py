@@ -15,7 +15,7 @@ import volt_engine_ui
 class ImportedControlRuntime(unittest.TestCase):
     @unittest.skipUnless(shutil.which('rustc'), 'Rust host compiler is installed in native CI')
     def test_real_runtime_layer_and_ownership_methods(self):
-        source = volt_engine_ui.prepare_source(ROOT / '.local/android/volt-ui091')
+        source = volt_engine_ui.prepare_source(ROOT / '.local/android/volt-ui093')
         custom = (source / 'crates/sunrise-client-render/src/android_controls/custom.rs').read_text()
         runtime = custom[custom.index('    fn imported_instant('):custom.index('    pub fn has_pending_key_events(')]
         clear = custom[custom.index('    pub(super) fn clear_custom('):custom.index('    pub(super) fn draw_custom(')]

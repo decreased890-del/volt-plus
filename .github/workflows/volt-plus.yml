@@ -227,7 +227,7 @@ jobs:
           if [[ "$(cargo ndk --version 2>/dev/null || true)" != "cargo-ndk 3.5.4" ]]; then
             cargo install --locked cargo-ndk --version 3.5.4 --force
           fi
-          rm -rf .local/ci-target/volt-ui091-tls
+          rm -rf .local/ci-target/volt-ui093-tls
           sudo swapoff -a || true
           where=/mnt size=20G
           avail=$(df --output=avail -BG "$where" 2>/dev/null | tail -1 | tr -dc 0-9)
@@ -547,7 +547,7 @@ jobs:
           notes = "\n".join([
               "## Volt Launcher Plus 1.2.4",
               "",
-              "Official signed Android Release (`vp.net.voltplus`) for **Minecraft: Java Edition 26.3**, powered by the bundled **Rust** engine (`v0.9.1`).",
+              "Official signed Android Release (`vp.net.voltplus`) for **Minecraft: Java Edition 26.3**, powered by the bundled **Rust** engine (`v0.9.3`).",
               "",
               "### What's New in 1.2.4",
               "- **Volt Cosmetics (local-only):** Adds 18 appearance categories, built-in collections, three saveable loadouts, color palettes, animation/reduced-effects controls, and a first-person visibility toggle. Lightweight avatar accents and armor tint are rendered client-side; selections stay in `volt-cosmetics.json` and are not sent to multiplayer servers or used to change gameplay.",

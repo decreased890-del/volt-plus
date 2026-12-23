@@ -157,7 +157,7 @@ pub fn mirror_launcher_touch(home: &Path) {
 
 /// Consolidates legacy `horizon-*`, `sunrise-*`, and `starling-servers.json` files inside `dir`
 /// into their canonical `volt-*` names (newest mtime wins). When `keep_stock_sunrise` is true
-/// (unmodified stock Starling v0.9.1 runtime pending for active Compile v2 native mods), keeps the
+/// (unmodified stock Starling v0.9.3 runtime pending for active Compile v2 native mods), keeps the
 /// primary `sunrise-*` mirror synced; otherwise removes superseded legacy duplicates safely.
 pub fn consolidate_volt_files(dir: &Path, keep_stock_sunrise: bool) {
     const GROUPS: &[(&str, &[&str])] = &[
@@ -832,7 +832,7 @@ fn ensure_direct_launcher_markers(private_home: &Path, storage_root: &Path, prof
     if !name.trim().is_empty() {
         obj.insert("name".into(), serde_json::json!(name.trim()));
     }
-    // Starling v0.9.1's ha_launcher::catalog::Config::load deserializes with
+    // Starling v0.9.3's ha_launcher::catalog::Config::load deserializes with
     // serde_json::from_value(...).unwrap_or_default(), and its BackgroundMode only accepts
     // "solid" and "gradient". Stash Volt-only variants in an unknown sibling field (restored
     // in catalog::Config::load) so Starling never falls back to open_directly = false /
@@ -937,7 +937,7 @@ pub fn launch(handoff: &RustHandoff) -> Result<(), String> {
     sync_appearance_to_rust(&handoff.private_home, &handoff.game_home, &profile_key)?;
 
     // Keep player/game folder cleanly `volt-*`-named; mirror `sunrise-*` only when the
-    // unmodified stock Starling v0.9.1 runtime is about to run for active Compile v2 native mods.
+    // unmodified stock Starling v0.9.3 runtime is about to run for active Compile v2 native mods.
     let stock_pending = crate::platform::is_stock_runtime_pending(&handoff.game_home);
     consolidate_volt_files(&handoff.game_home, stock_pending);
 

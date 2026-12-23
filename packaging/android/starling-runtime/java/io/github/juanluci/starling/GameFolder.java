@@ -159,7 +159,7 @@ final class GameFolder {
 
     /** Consolidates legacy {@code sunrise-*}/{@code horizon-*}/{@code starling-*} player files
      * into their canonical {@code volt-*} names (newest timestamp wins). When the unmodified stock
-     * Starling v0.9.1 runtime is about to run ({@code keepStockSunrise}), keeps the primary
+     * Starling v0.9.3 runtime is about to run ({@code keepStockSunrise}), keeps the primary
      * {@code sunrise-*}/{@code starling-*} mirror synced so stock reads the latest edits; otherwise
      * removes superseded duplicates once the {@code volt-*} copy is safely written. */
     static void migrateLegacyNames(File dir, boolean keepStockSunrise) {

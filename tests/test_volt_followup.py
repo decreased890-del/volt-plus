@@ -256,8 +256,9 @@ class FollowupContracts(unittest.TestCase):
         self.assertIn('horizon_client::keypad::resolve_key(key.physical_key, &key.logical_key)', pages)
 
         # Control Studio Add button: 256 cap parity, status message, mouse routing, responsive pod layout.
-        self.assertIn('self.custom_buttons.truncate(256);', patch)
-        self.assertIn('if tc.settings.custom_buttons.len() < 256 {', patch)
+        # Since v0.9.3 every limit check reads this one constant (64 upstream).
+        self.assertIn('+    pub const MOST_CUSTOM_BUTTONS: usize = 256;', patch)
+        self.assertIn('if tc.settings.custom_buttons.len() < crate::android_controls::Settings::MOST_CUSTOM_BUTTONS {', patch)
         self.assertIn('Button limit reached (256 max).', patch)
         self.assertIn('pub(in crate::game) fn mobile_editor_mouse', patch)
         self.assertIn('fn editor_pod_layout(w: f32, expanded: bool) -> (f32, f32, [f32; 7])', patch)
