@@ -65,15 +65,16 @@ pub const STYLE: Style = Style {
     band: 33.0,
     search_height: 16.0,
     title_color: u32::MAX,
-    // Volt Plus: lighter Volt Graphics violet section headings & muted text.
-    header_color: opaque(180, 164, 255),
-    description_color: opaque(196, 194, 214),
+    // Liquid Glass on Black: aqua section headings, muted grey descriptions, and cost badges in
+    // the accent's own family — amber for what costs frame time, aqua for what saves it.
+    header_color: opaque(111, 243, 214),
+    description_color: opaque(145, 152, 158),
     cost_colors: [
-        opaque(120, 200, 120),
-        opaque(170, 220, 120),
-        opaque(240, 200, 90),
-        opaque(240, 110, 90),
-        opaque(85, 255, 85),
+        opaque(150, 205, 190),
+        opaque(150, 230, 205),
+        opaque(255, 184, 107),
+        opaque(255, 140, 122),
+        opaque(102, 217, 255),
     ],
 };
 
@@ -96,24 +97,18 @@ impl Style {
         in_world: bool,
     ) {
         let (w, h) = (batch.width, batch.height);
-        ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
-        ui::list_background(batch, atlas, top, bottom, in_world);
-        // Volt Graphics frosted slate veil + violet chrome rules.
+        // Liquid Glass on Black: the canvas is a flat void, and the bands above and below the list
+        // are the glass's own rims — a lit aqua line on top, a dim one at the foot.
+        let _ = in_world;
+        batch.fill(atlas, 0.0, 0.0, w, h, crate::hud::rgba(0, 0, 0, 255));
+        batch.fill(atlas, 0.0, top, w, 1.0, crate::hud::rgba(111, 243, 214, 190));
         batch.fill(
             atlas,
             0.0,
-            0.0,
+            top + 1.0,
             w,
-            h,
-            crate::hud::rgba(22, 21, 34, if in_world { 112 } else { 142 }),
-        );
-        batch.fill(
-            atlas,
-            0.0,
-            top,
-            w,
-            1.0,
-            crate::hud::rgba(140, 118, 248, 210),
+            (bottom - top - 2.0).max(0.0),
+            crate::hud::rgba(255, 255, 255, 12),
         );
         batch.fill(
             atlas,
@@ -121,7 +116,7 @@ impl Style {
             bottom - 1.0,
             w,
             1.0,
-            crate::hud::rgba(255, 255, 255, 62),
+            crate::hud::rgba(255, 255, 255, 40),
         );
         batch.fill(
             atlas,
@@ -129,7 +124,7 @@ impl Style {
             top + 1.0,
             2.0,
             (bottom - top - 2.0).max(0.0),
-            crate::hud::rgba(116, 92, 235, 165),
+            crate::hud::rgba(111, 243, 214, 150),
         );
     }
     pub fn frame(
@@ -158,12 +153,12 @@ impl Style {
         hover: bool,
     ) {
         let fill = if hover {
-            crate::hud::rgba(140, 118, 248, 255)
+            crate::hud::rgba(158, 255, 233, 255)
         } else {
-            crate::hud::rgba(116, 92, 235, 255)
+            crate::hud::rgba(111, 243, 214, 255)
         };
         batch.fill(atlas, x, y, w, 20.0, fill);
-        batch.fill(atlas, x, y, w, 1.0, crate::hud::rgba(180, 164, 255, 225));
+        batch.fill(atlas, x, y, w, 1.0, crate::hud::rgba(232, 255, 250, 235));
         ui::centered_text(
             batch,
             atlas,
@@ -187,16 +182,16 @@ impl Style {
     ) {
         ui::button(batch, atlas, x, y, w, 20.0, label, active, hover);
         let fill = if !active {
-            crate::hud::rgba(34, 32, 48, 232)
+            crate::hud::rgba(255, 255, 255, 12)
         } else if hover {
-            crate::hud::rgba(68, 63, 98, 245)
+            crate::hud::rgba(255, 255, 255, 30)
         } else {
-            crate::hud::rgba(46, 43, 66, 238)
+            crate::hud::rgba(255, 255, 255, 20)
         };
         let edge = if active && hover {
-            crate::hud::rgba(140, 118, 248, 255)
+            crate::hud::rgba(111, 243, 214, 255)
         } else {
-            crate::hud::rgba(255, 255, 255, 62)
+            crate::hud::rgba(255, 255, 255, 56)
         };
         batch.fill(atlas, x, y, w, 20.0, fill);
         batch.fill(atlas, x, y, w, 1.0, edge);
@@ -204,9 +199,9 @@ impl Style {
         batch.fill(atlas, x, y, 1.0, 20.0, edge);
         batch.fill(atlas, x + w - 1.0, y, 1.0, 20.0, edge);
         let tc = if active {
-            crate::hud::rgba(248, 247, 255, 255)
+            crate::hud::rgba(255, 255, 255, 255)
         } else {
-            crate::hud::rgba(176, 174, 196, 255)
+            crate::hud::rgba(145, 152, 158, 255)
         };
         ui::centered_text(batch, atlas, label, x + 2.0, y + 6.0, w - 4.0, tc);
     }
@@ -262,16 +257,16 @@ impl Style {
             dragging && active,
         );
         let fill = if !active {
-            crate::hud::rgba(34, 32, 48, 232)
+            crate::hud::rgba(255, 255, 255, 12)
         } else if hover || dragging {
-            crate::hud::rgba(68, 63, 98, 245)
+            crate::hud::rgba(255, 255, 255, 30)
         } else {
-            crate::hud::rgba(46, 43, 66, 238)
+            crate::hud::rgba(255, 255, 255, 20)
         };
         let edge = if active && (hover || dragging || focused) {
-            crate::hud::rgba(140, 118, 248, 255)
+            crate::hud::rgba(111, 243, 214, 255)
         } else {
-            crate::hud::rgba(255, 255, 255, 62)
+            crate::hud::rgba(255, 255, 255, 56)
         };
         batch.fill(atlas, x, y, w, 20.0, fill);
         batch.fill(atlas, x, y, w, 1.0, edge);
@@ -284,7 +279,7 @@ impl Style {
         batch.fill(atlas, x + 4.0, track_y, track_w, 2.0, crate::hud::rgba(255, 255, 255, 58));
         let filled = (t * track_w).floor();
         if filled >= 1.0 {
-            batch.fill(atlas, x + 4.0, track_y, filled, 2.0, crate::hud::rgba(116, 92, 235, 255));
+            batch.fill(atlas, x + 4.0, track_y, filled, 2.0, crate::hud::rgba(111, 243, 214, 255));
         }
         let knob_x = x + 4.0 + (t * track_w).floor();
         batch.fill(atlas, knob_x - 1.0, track_y - 2.0, 4.0, 6.0, crate::hud::rgba(255, 255, 255, 255));
@@ -326,17 +321,17 @@ impl Style {
 
 /// The screen's title colour.
 pub const WHITE: u32 = u32::MAX;
-/// Body text: the same muted violet-grey the descriptions use, a shade brighter.
+/// Body text: the same muted grey the descriptions use, a shade brighter.
 pub fn soft() -> u32 {
-    crate::hud::rgba(226, 224, 240, 255)
+    crate::hud::rgba(206, 212, 216, 255)
 }
 /// Text that is present but secondary: hints, unselected pages.
 pub fn muted() -> u32 {
-    crate::hud::rgba(158, 154, 180, 255)
+    crate::hud::rgba(138, 144, 149, 255)
 }
-/// The Volt Graphics accent, `116, 92, 235`.
+/// The accent: aqua liquid, `111, 243, 214`.
 pub const fn accent() -> u32 {
-    opaque(116, 92, 235)
+    opaque(111, 243, 214)
 }
 /// A `Cost`'s colour, for the cost squares of a plate's description strip.
 pub fn cost_color(cost: Cost) -> u32 {

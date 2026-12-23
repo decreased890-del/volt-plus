@@ -501,7 +501,6 @@ pub fn install_controlled(home: &Path, progress: impl Fn(InstallProgress) -> boo
         crate::android_resources::controls_with_progress(&stage, |done, total| {
             let _ = report(InstallStage::Controls, done, total);
         })?;
-        report(InstallStage::Controls, 0, 0)?;
         report(InstallStage::Finalize, 0, 0)?;
         fs::write(stage.join("android-downloads-v2.json"), b"{\"schema\":2}")?;
         // Android can evict cache files under storage pressure. The verified

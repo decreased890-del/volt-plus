@@ -1263,26 +1263,26 @@ impl VoltVideoUi {
 
         let (header_title, rows, _) = self.build_list_rows(s, &geom, &search.value, scroll_draw);
 
-        // Backdrop scrim (keeps world/menu background subtly tinted lighter violet-slate)
-        ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
-        let scrim_a = if in_world { 74.0 } else { 96.0 } * (0.35 + 0.65 * open_p);
-        batch.fill(atlas, 0.0, 0.0, w, h, rgba(18, 17, 28, scrim_a.round() as u8));
+        // Liquid Glass on Black: the canvas is a flat void, never the world behind it.
+        let _ = in_world;
+        batch.fill(atlas, 0.0, 0.0, w, h, rgba(0, 0, 0, 255));
 
         let side_dx = (1.0 - open_p) * -10.0;
         let main_dy = (1.0 - open_p) * 6.0;
         let ui_alpha = 0.25 + 0.75 * open_p;
 
-        // Volt Graphics palette — lighter frosted slate surfaces for higher clarity
-        let panel_bg = with_alpha(rgba(34, 32, 48, 224), ui_alpha);
-        let bar_bg = with_alpha(rgba(42, 40, 60, 232), ui_alpha);
-        let border_subtle = with_alpha(rgba(255, 255, 255, 58), ui_alpha);
-        let border_strong = with_alpha(rgba(255, 255, 255, 232), ui_alpha);
-        let accent = with_alpha(rgba(116, 92, 235, 255), ui_alpha);
-        let accent_hi = with_alpha(rgba(140, 118, 248, 255), ui_alpha);
-        let accent_edge = with_alpha(rgba(180, 164, 255, 210), ui_alpha);
-        let text_primary = with_alpha(rgba(248, 247, 255, 255), ui_alpha);
-        let text_muted = with_alpha(rgba(188, 186, 206, 255), ui_alpha);
-        let text_dim = with_alpha(rgba(136, 134, 154, 255), ui_alpha);
+        // Liquid Glass on Black: sheets of frosted glass with a bright top-left rim, aqua liquid
+        // for what is open or on, and white ink.
+        let panel_bg = with_alpha(rgba(255, 255, 255, 14), ui_alpha);
+        let bar_bg = with_alpha(rgba(255, 255, 255, 22), ui_alpha);
+        let border_subtle = with_alpha(rgba(255, 255, 255, 40), ui_alpha);
+        let border_strong = with_alpha(rgba(255, 255, 255, 110), ui_alpha);
+        let accent = with_alpha(rgba(111, 243, 214, 255), ui_alpha);
+        let accent_hi = with_alpha(rgba(158, 255, 233, 255), ui_alpha);
+        let accent_edge = with_alpha(rgba(220, 255, 250, 230), ui_alpha);
+        let text_primary = with_alpha(rgba(255, 255, 255, 255), ui_alpha);
+        let text_muted = with_alpha(rgba(145, 152, 158, 255), ui_alpha);
+        let text_dim = with_alpha(rgba(112, 119, 125, 255), ui_alpha);
 
         // 1. Left Sidebar Brand ("Volt" / "Graphics")
         let bx = geom.side_x + side_dx;
@@ -1301,7 +1301,7 @@ impl VoltVideoUi {
         let sb_border = if sb_active {
             border_strong
         } else if sb_hover {
-            with_alpha(rgba(255, 255, 255, 115), ui_alpha)
+            with_alpha(rgba(255, 255, 255, 90), ui_alpha)
         } else {
             with_alpha(rgba(255, 255, 255, 58), ui_alpha)
         };
@@ -1360,7 +1360,7 @@ impl VoltVideoUi {
             };
             if fill_a > 0.01 {
                 let fill = if selected {
-                    with_alpha(rgba(60, 56, 86, 235), ui_alpha)
+                    with_alpha(rgba(255, 255, 255, 16), ui_alpha)
                 } else {
                     with_alpha(rgba(255, 255, 255, (fill_a * 255.0) as u8), ui_alpha)
                 };
@@ -1430,7 +1430,7 @@ impl VoltVideoUi {
                 &note,
                 hdr.x + hdr.w - nw - 8.0,
                 hdr_y + 5.0,
-                with_alpha(rgba(242, 198, 96, 255), ui_alpha),
+                with_alpha(rgba(255, 184, 107, 255), ui_alpha),
                 true,
             );
         }
@@ -1478,7 +1478,7 @@ impl VoltVideoUi {
                         dy + GROUP_HEIGHT - 3.0,
                         lp.w - 20.0,
                         1.0,
-                        with_alpha(rgba(255, 255, 255, 22), content_alpha),
+                        with_alpha(rgba(255, 255, 255, 16), content_alpha),
                     );
                 }
                 LaidRow::Entry {
@@ -1523,8 +1523,8 @@ impl VoltVideoUi {
                     }
 
                     // Row card plate
-                    let idle_fill = with_alpha(rgba(255, 255, 255, 20), content_alpha);
-                    let active_fill = with_alpha(rgba(255, 255, 255, 44), content_alpha);
+                    let idle_fill = with_alpha(rgba(255, 255, 255, 16), content_alpha);
+                    let active_fill = with_alpha(rgba(111, 243, 214, 48), content_alpha);
                     let row_bg = lerp_color(idle_fill, active_fill, hl);
                     batch.fill(atlas, rect.x, dy, rect.w, rect.h, row_bg);
 
@@ -1578,11 +1578,11 @@ impl VoltVideoUi {
                         let track_x = ctrl.x + 6.0;
                         let track_w = (ctrl.w - 12.0).max(16.0);
                         let track_y = dy + 14.0;
-                        let track_bg = with_alpha(rgba(255, 255, 255, 52), content_alpha);
+                        let track_bg = with_alpha(rgba(255, 255, 255, 26), content_alpha);
                         let track_fill = if live {
-                            with_alpha(rgba(130, 108, 245, 255), content_alpha)
+                            with_alpha(rgba(111, 243, 214, 255), content_alpha)
                         } else {
-                            with_alpha(rgba(110, 108, 128, 180), content_alpha)
+                            with_alpha(rgba(120, 128, 134, 170), content_alpha)
                         };
                         batch.fill(atlas, track_x, track_y, track_w, 2.0, track_bg);
                         batch.fill(atlas, track_x, track_y, track_w * shown_v, 2.0, track_fill);
@@ -1627,7 +1627,7 @@ impl VoltVideoUi {
                         let pill_h = 16.0;
 
                         let pill_bg = with_alpha(
-                            rgba(46, 43, 68, (175.0 + 45.0 * hl) as u8),
+                            rgba(255, 255, 255, (14.0 + 16.0 * hl) as u8),
                             content_alpha,
                         );
                         batch.fill(atlas, pill_x, pill_y, pill_w, pill_h, pill_bg);
@@ -1656,7 +1656,7 @@ impl VoltVideoUi {
                                 pill_y,
                                 pill_w,
                                 pill_h,
-                                with_alpha(rgba(255, 255, 255, 28), content_alpha),
+                                with_alpha(rgba(255, 255, 255, 22), content_alpha),
                             );
                         }
 
@@ -1804,7 +1804,7 @@ impl VoltVideoUi {
             let box_h = lines.len() as f32 * 9.0 + 10.0;
             let tx = (cursor.0 + 10.0).min((w - box_w - 6.0).max(4.0));
             let ty = (cursor.1 - box_h - 6.0).max(4.0);
-            batch.fill(atlas, tx, ty, box_w, box_h, rgba(16, 15, 24, 242));
+            batch.fill(atlas, tx, ty, box_w, box_h, rgba(22, 24, 26, 246));
             draw_border(batch, atlas, tx, ty, box_w, box_h, rgba(255, 255, 255, 85));
             for (i, line) in lines.iter().enumerate() {
                 batch.text_styled(atlas, line, tx + 6.0, ty + 5.0 + i as f32 * 9.0, text_primary, true);
@@ -2271,11 +2271,11 @@ impl VoltVideoUi {
 
 pub(crate) fn cost_color(cost: Cost) -> u32 {
     match cost {
-        Cost::None => rgba(182, 184, 198, 255),
-        Cost::Low => rgba(138, 218, 138, 255),
-        Cost::Medium => rgba(242, 204, 96, 255),
-        Cost::High => rgba(242, 112, 96, 255),
-        Cost::Saves => rgba(96, 235, 138, 255),
+        Cost::None => rgba(150, 205, 190, 255),
+        Cost::Low => rgba(150, 230, 205, 255),
+        Cost::Medium => rgba(255, 184, 107, 255),
+        Cost::High => rgba(255, 140, 122, 255),
+        Cost::Saves => rgba(102, 217, 255, 255),
     }
 }
 

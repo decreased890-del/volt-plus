@@ -149,8 +149,15 @@ pub fn controls_with_progress(root: &Path, progress: impl Fn(u64, u64)) -> Resul
     let entries = manifest["files"]
         .as_array()
         .ok_or("Missing control files")?;
-    progress(0, entries.len() as u64);
-    for (index, entry) in entries.iter().enumerate() {
+    // The progress view measures a stage by its bytes: without a total it can only say "Speed
+    // unavailable" and sit on a frozen percentage while the textures arrive.
+    let total_bytes: u64 = entries
+        .iter()
+        .map(|entry| entry["size"].as_u64().unwrap_or(0))
+        .sum();
+    let mut done_bytes = 0u64;
+    progress(0, total_bytes);
+    for entry in entries {
         let name = entry["path"].as_str().ok_or("Missing control path")?;
         let hash = entry["sha256"].as_str().ok_or("Missing control checksum")?;
         let size = entry["size"]
@@ -168,7 +175,8 @@ pub fn controls_with_progress(root: &Path, progress: impl Fn(u64, u64)) -> Resul
         if fs::read(&file).is_ok_and(|data| {
             data.len() as u64 == size && format!("{:x}", Sha256::digest(data)) == hash
         }) {
-            progress(index as u64 + 1, entries.len() as u64);
+            done_bytes += size;
+            progress(done_bytes, total_bytes);
             continue;
         }
         let source = if name == "LICENSE.md" {
@@ -193,7 +201,8 @@ pub fn controls_with_progress(root: &Path, progress: impl Fn(u64, u64)) -> Resul
         }
         fs::create_dir_all(file.parent().ok_or("Missing texture parent")?)?;
         fs::write(file, bytes)?;
-        progress(index as u64 + 1, entries.len() as u64);
+        done_bytes += size;
+        progress(done_bytes, total_bytes);
     }
     Ok(())
 }

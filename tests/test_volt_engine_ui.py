@@ -80,7 +80,9 @@ class VoltUiTests(unittest.TestCase):
 
     def test_patch_is_limited_to_reviewed_runtime_files(self):
         patch = ui.PATCH.read_text()
-        self.assertEqual(patch.count('--- a/'), 103)
+        # 103 reviewed runtime files, plus `options_ui/draw.rs` for the Liquid Glass on Black
+        # canvas the settings pages are painted on (the world is no longer drawn behind them).
+        self.assertEqual(patch.count('--- a/'), 104)
         self.assertEqual(patch.count('--- /dev/null'), 3)
         self.assertIn('--- a/crates/sunrise-client-gameplay/src/game/interface/options/starling.rs', patch)
         for expected in ['cfg!(target_os = "android") || logs.is_empty()',

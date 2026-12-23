@@ -12379,6 +12379,22 @@ impl Launcher {
             }
             Some(Action::SelectVoltVersion(version)) => {
                 if self.catalog.config.volt_version != version {
+                    // A preparation already running belongs to the version being left behind: it
+                    // finishes into that version's directory and boots from it, so the switch
+                    // looks as if it did nothing. Stop it here, keeping what it downloaded, and
+                    // let the version just picked prepare from its own dashboard.
+                    let was_preparing = self.worker.take().is_some();
+                    if was_preparing {
+                        self.install_cancelled.store(true, Ordering::Relaxed);
+                        self.install_paused.store(false, Ordering::Relaxed);
+                        self.road_game = None;
+                        self.auto_launch_after_install = false;
+                        self.install_transfer.reset();
+                        *self
+                            .install
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = Default::default();
+                    }
                     self.flush_pending_saves(true);
                     self.catalog.config.volt_version = version;
                     // Keep the game directory of each version separate.
@@ -12396,7 +12412,13 @@ impl Launcher {
                     self.discord_presence_enabled = self.game_settings().extras.discord_presence;
                     self.sync_discord_presence();
                     self.catalog.status = if version.is_legacy() {
-                        "Old Volt 1.1.4 selected (frozen, never updates).".into()
+                        if was_preparing {
+                            "Old Volt 1.1.4 selected (frozen, never updates). The other version's preparation was stopped; what it downloaded is kept.".into()
+                        } else {
+                            "Old Volt 1.1.4 selected (frozen, never updates).".into()
+                        }
+                    } else if was_preparing {
+                        "Volt 1.2.3 selected (follows new releases). The other version's preparation was stopped; what it downloaded is kept.".into()
                     } else {
                         "Volt 1.2.3 selected (follows new releases).".into()
                     };
