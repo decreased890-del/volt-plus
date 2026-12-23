@@ -59,7 +59,7 @@ const COST_NAME_X: f32 = 8.0;
 const FOOT_GAP: f32 = 4.0;
 const FOOT_W: f32 = 46.0;
 /// The width of the button beside the search field, and of a card's own small button.
-const BUTTON_W: f32 = 72.0;
+const BUTTON_W: f32 = 94.0;
 const EXTRA_W: f32 = 54.0;
 /// The most tabs in view at once.
 const MOST_TABS: usize = 16;

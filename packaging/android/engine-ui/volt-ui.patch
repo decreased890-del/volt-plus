@@ -14935,7 +14935,7 @@ index 4220227a..ba6b6dad 100644
  
  /// What a pack costs, set only with a pack on: the resolution it runs at, the frame limit and
 diff --git a/crates/sunrise-client-render/src/sunrise_ui.rs b/crates/sunrise-client-render/src/sunrise_ui.rs
-index b9775b86..1032ae0a 100644
+index b9775b86..616f4b11 100644
 --- a/crates/sunrise-client-render/src/sunrise_ui.rs
 +++ b/crates/sunrise-client-render/src/sunrise_ui.rs
 @@ -57,9 +57,9 @@ pub const TABS: [Tab; 10 + cfg!(target_os = "android") as usize] = {
@@ -15001,6 +15001,25 @@ index b9775b86..1032ae0a 100644
      /// Gameplay's descriptions run long, as the Extras page's did, and the packs' on Shaders as
      /// the pack list's did.
      fn note_lines_on(&self, tab: Tab) -> usize {
+@@ -234,14 +265,16 @@ impl Screen for SunriseScreen {
+         shell::stamp_of(&parts)
+     }
+     fn sheets(&self, s: &Settings) -> Vec<Sheet<Tab, SunriseRow>> {
+-        let mut graphics = self.graphics.sheets(s).into_iter();
++        let mut graphics = self.graphics.sheets(s);
+         let mut sheets = Vec::new();
+         for tab in TABS {
+             let made = match tab {
+                 Tab::Graphics(page) => {
+-                    let Some(g) = graphics.find(|g| g.id == page) else {
++                    // `TABS` has an order of its own: each page is looked for among all of them.
++                    let Some(at) = graphics.iter().position(|g| g.id == page) else {
+                         continue;
+                     };
++                    let g = graphics.swap_remove(at);
+                     let groups = g.groups.into_iter();
+                     let groups: Vec<_> = groups.map(|g| g.map_id(SunriseRow::Graphics)).collect();
+                     // Shaders says what the pack list said: how to get packs, or how to pick.
 diff --git a/crates/sunrise-client-render/src/system_stats.rs b/crates/sunrise-client-render/src/system_stats.rs
 index e9620467..267a9b5c 100644
 --- a/crates/sunrise-client-render/src/system_stats.rs
