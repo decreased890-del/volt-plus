@@ -254,7 +254,7 @@ impl Launcher {
         ready
     }
 
-    /// Whether tapping Play for the currently selected profile will boot stock Starling v0.9.1
+    /// Whether tapping Play for the currently selected profile will boot stock Starling v0.9.3
     /// for active Compile v2 native mods (cached briefly per profile folder).
     pub(super) fn stock_runtime_pending_for_display(&mut self) -> bool {
         let game_home = self.catalog.config.game_home(&self.home);

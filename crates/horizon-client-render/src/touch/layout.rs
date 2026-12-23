@@ -239,16 +239,18 @@ impl Default for JoystickStyle {
 }
 impl JoystickStyle {
     pub fn sanitize(&mut self) {
-        if self.stick_stroke_color == 0xFF9A7BFF {
+        // The engine's purple defaults become Volt's: as v0.9.1 wrote them, and with red and blue
+        // the right way round as v0.9.3 does.
+        if matches!(self.stick_stroke_color, 0xFF9A7BFF | 0xFFFF7B9A) {
             self.stick_stroke_color = 0xFFFFFFFF;
         }
-        if self.stick_color == 0xFFD8CEFF {
+        if matches!(self.stick_color, 0xFFD8CEFF | 0xFFFFCED8) {
             self.stick_color = 0xFF000000;
         }
-        if self.base_stroke_color == 0xFF6B5B95 {
+        if matches!(self.base_stroke_color, 0xFF6B5B95 | 0xFF955B6B) {
             self.base_stroke_color = 0xFF404040;
         }
-        if self.base_color == 0xFF1A1726 {
+        if matches!(self.base_color, 0xFF1A1726 | 0xFF26171A) {
             self.base_color = 0xFF000000;
         }
         self.stick_stroke = if self.stick_stroke.is_finite() {
@@ -384,6 +386,10 @@ pub struct Placement {
     /// normalized screen width (`0.0` = dynamically use the live screen aspect).
     #[serde(default)]
     pub ref_aspect: f32,
+    /// The label's colour in the bundled engine (`0` = the theme's), which a layout imported there
+    /// brings. Kept so saving the layout here does not lose it.
+    #[serde(default)]
+    pub text_color: u32,
 }
 impl Placement {
     pub fn new(x: f32, y: f32, size: f32) -> Self {
@@ -414,6 +420,7 @@ impl Placement {
             visible_in_game: true,
             visible_in_menu: false,
             ref_aspect: 0.0,
+            text_color: 0,
         }
     }
     pub fn rect(self, aspect: f32) -> [f32; 4] {
@@ -487,22 +494,22 @@ impl Placement {
         } else {
             10.0
         };
-        if self.stroke_color == 0xFF8A7AE6 {
+        if matches!(self.stroke_color, 0xFF8A7AE6 | 0xFFE67A8A) {
             self.stroke_color = 0xFF404040;
         }
-        if self.button_color == 0xFF1E1B2E {
+        if matches!(self.button_color, 0xFF1E1B2E | 0xFF2E1B1E) {
             self.button_color = 0xFF000000;
         }
-        if self.on_click_color == 0xFF423675 {
+        if matches!(self.on_click_color, 0xFF423675 | 0xFF753642) {
             self.on_click_color = 0xFF1A1A1A;
         }
-        if self.on_click_stroke_color == 0xFFD0BCFF {
+        if matches!(self.on_click_stroke_color, 0xFFD0BCFF | 0xFFFFBCD0) {
             self.on_click_stroke_color = 0xFFFFFFFF;
         }
-        if self.on_toggle_color == 0xFF543B94 {
+        if matches!(self.on_toggle_color, 0xFF543B94 | 0xFF943B54) {
             self.on_toggle_color = 0xFF121212;
         }
-        if self.on_toggle_stroke_color == 0xFFEADDFF {
+        if matches!(self.on_toggle_stroke_color, 0xFFEADDFF | 0xFFFFDDEA) {
             self.on_toggle_stroke_color = 0xFFFFFFFF;
         }
         for c in &mut self.center {
@@ -629,6 +636,10 @@ pub struct Settings {
     pub auto_jump: bool,
     #[serde(default)]
     pub vibrate: bool,
+    /// The bundled engine moves the whole layout clear of the camera cutout, which a layout
+    /// imported there asks for. Kept so saving the layout here does not lose it.
+    #[serde(default)]
+    pub fit_cutout: bool,
     #[serde(deserialize_with = "deserialize_visibility")]
     pub button_visibility: [u8; 14],
     pub horizontal_margin: f32,
@@ -789,6 +800,7 @@ impl Default for Settings {
             dynamic_area_y: 1.0,
             auto_jump: false,
             vibrate: true,
+            fit_cutout: false,
             button_visibility: [0; 14],
             horizontal_margin: 0.0,
             vertical_margin: 0.0,

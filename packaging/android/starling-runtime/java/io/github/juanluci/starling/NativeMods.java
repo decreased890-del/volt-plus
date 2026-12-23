@@ -36,10 +36,10 @@ final class NativeMods {
     static final String LIBRARY = "libsunrise_android.so";
     /** Bundled patched Volt arm64 entry library (loaded via the thin `libsunrise_android.so` trampoline). */
     static final String VOLT_LIBRARY = "libsunrise_volt.so";
-    /** Bundled unmodified Starling v0.9.1 arm64 entry library used when opted-in mixin mods are on. */
+    /** Bundled unmodified Starling v0.9.3 arm64 entry library used when opted-in mixin mods are on. */
     static final String STOCK_LIBRARY = "libsunrise_stock.so";
-    /** Pinned Starling v0.9.1 commit matching the bundled stock runtime and Compile v2 store. */
-    static final String STOCK_BUILD_COMMIT = "8eb271b31629aa7941618596b70ca93fc576fcb5";
+    /** Pinned Starling v0.9.3 commit matching the bundled stock runtime and Compile v2 store. */
+    static final String STOCK_BUILD_COMMIT = "e8f7d1528fd3384287110e52b62f770e0bae0df6";
     private static final String STOCK_MOD_HOST_PREFIX = "libsunrise_mod_host";
     private static final String NATIVE_LIBS = "native-libs";
     private static final String NATIVE_LIBS_RECORD = "native-mods.json";
@@ -105,7 +105,7 @@ final class NativeMods {
         return library.isFile() ? library : null;
     }
 
-    /** The bundled stock v0.9.1 dynamic entry library, or null on ABIs that do not ship it. */
+    /** The bundled stock v0.9.3 dynamic entry library, or null on ABIs that do not ship it. */
     static File stockLibrary(Context context) {
         String libDir = context.getApplicationInfo().nativeLibraryDir;
         if (libDir == null || libDir.isEmpty()) {
@@ -340,7 +340,7 @@ final class NativeMods {
         new File(dir, "starts").delete();
     }
 
-    /** Whether the next launch for `playerFolder` will run stock v0.9.1 (only after explicit opt-in). */
+    /** Whether the next launch for `playerFolder` will run stock v0.9.3 (only after explicit opt-in). */
     static boolean isStockRuntimePending(Context context, String playerFolder) {
         if (voltLibrary(context) == null) {
             return hasActiveStoreLibs(context, playerFolder);
@@ -477,7 +477,7 @@ final class NativeMods {
     }
 
     /**
-     * The bundled stock v0.9.1 runtime when active Compile v2 mods are staged for this exact APK
+     * The bundled stock v0.9.3 runtime when active Compile v2 mods are staged for this exact APK
      * install and active profile, else null so the patched Volt UI library runs. Stale staged
      * records left over from a previous APK install are paused automatically so updates never drop
      * silently into base Starling. Shares the `starts` crash-loop guard with `chosen`.

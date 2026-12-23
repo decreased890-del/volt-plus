@@ -842,7 +842,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
         return shared != null ? shared : getFilesDir().getAbsolutePath();
     }
 
-    /** Whether launching `playerFolder` will run stock Starling v0.9.1 for Compile v2 mods. */
+    /** Whether launching `playerFolder` will run stock Starling v0.9.3 for Compile v2 mods. */
     public boolean isStockRuntimePending(final String playerFolder) {
         return io.github.juanluci.starling.StarlingActivity.isStockRuntimePending(
                 this, playerFolder);
@@ -859,7 +859,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
                 this, playerFolder);
     }
 
-    /** Shows an explicit confirmation dialog before opting into the base v0.9.1 runtime for mixin mods. */
+    /** Shows an explicit confirmation dialog before opting into the base v0.9.3 runtime for mixin mods. */
     public void confirmCompatRuntime(final String playerFolder) {
         final String mixins = pendingMixinMods(playerFolder);
         if (mixins == null || mixins.isEmpty()) {
@@ -875,7 +875,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
                         .setTitle("Base runtime required")
                         .setMessage("These native mods patch engine internals (mixins) and cannot "
                                 + "load inside Volt UI: " + mixins + ".\n\n"
-                                + "Switching temporarily runs the unmodified base v0.9.1 runtime "
+                                + "Switching temporarily runs the unmodified base v0.9.3 runtime "
                                 + "without Volt UI or fixes. Tap Return to Volt UI at any time to "
                                 + "switch back while keeping API-only mods active.")
                         .setNegativeButton("Stay in Volt UI", null)
