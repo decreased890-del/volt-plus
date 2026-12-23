@@ -22,12 +22,13 @@ jobs:
           while read r k; do
             gh run download $r --repo "$GITHUB_REPOSITORY" --name volt-plus-debug-$k-arm64-v8a-64-bit --dir a/$k
             mv a/$k/*.apk n/$k.apk
-          done <<< "$(printf '51274053007 348\n51281145503 351')"
+          done <<< "$(printf '51294984635 352\n51281145503 351')"
+          gh run download 51294984635 --repo "$GITHUB_REPOSITORY" --name volt-plus-debug-352-universal --dir a/u; mv a/u/*.apk n/352u.apk; stat -c '%n %s' n/*.apk > sizes
           sudo chmod a+rw /dev/kvm
           cat > t.sh <<'S'
           P=vp.net.voltplus.debug
           i() { echo "== install $1"; adb install -r n/$1.apk 2>&1 | tail -2 | cut -c1-300; echo "now: $(adb shell dumpsys package $P | grep -m1 versionCode)"; }
-          { adb shell getprop ro.build.version.sdk; echo CLEAN; i 348; adb uninstall $P; echo OVER-NEWER; i 351; i 348; } > out.txt 2>&1
+          { adb shell getprop ro.build.version.sdk; cat sizes; i 351; i 352; adb uninstall $P; i 351; i 352u; adb uninstall $P; i 352; } > out.txt 2>&1
           S
       - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
