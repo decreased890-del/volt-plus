@@ -22,6 +22,8 @@ UPSTREAM_RUST_TOOLCHAIN = '1.99.1'
 PATCH = ROOT / 'packaging/android/engine-ui/volt-ui.patch'
 MARK = PATCH.parent / 'assets/volt-mark.rgba'
 MOD_LOGOS = PATCH.parent / 'assets/volt-mod-logos.rgba'
+# The End skies behind Volt Settings and Video Settings.
+SKIES = tuple(PATCH.parent / 'assets' / name for name in ('volt-sky.png', 'video-sky.png'))
 MUSIC_ENGINE = ROOT / 'crates/horizon-client/src/internet_music.rs'
 STOCK_LIBRARY = 'libsunrise_stock.so'
 VOLT_LIBRARY = 'libsunrise_volt.so'
@@ -165,7 +167,8 @@ def prepare_source(cache):
     source = cache / f'starling-{SOURCE_COMMIT}'
     stamp = source / '.volt-ui-patch-sha256'
     patch_hash = hashlib.sha256(
-        (digest(PATCH) + digest(MARK) + digest(MOD_LOGOS) + digest(MUSIC_ENGINE)).encode()
+        (digest(PATCH) + digest(MARK) + digest(MOD_LOGOS) + ''.join(map(digest, SKIES))
+         + digest(MUSIC_ENGINE)).encode()
     ).hexdigest()
     if stamp.is_file() and stamp.read_text() == patch_hash:
         return source
@@ -211,6 +214,8 @@ def prepare_source(cache):
         mark.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(MARK, mark)
         shutil.copyfile(MOD_LOGOS, mark.parent / 'volt-mod-logos.rgba')
+        for picture in SKIES:
+            shutil.copyfile(picture, mark.parent / picture.name)
         music_src = MUSIC_ENGINE.read_text(encoding='utf-8').replace(
             'horizon_port_pack::net::PreferIpv4Resolver', 'PreferIpv4Resolver'
         )

@@ -9824,129 +9824,812 @@ index 5cba0292..4132c42e 100644
      s.cutout_leaves = t.cutout_leaves;
      s.weather_radius = t.weather_radius;
 diff --git a/crates/sunrise-client-render/src/graphics_style.rs b/crates/sunrise-client-render/src/graphics_style.rs
-index cda9ff99..88bc4f39 100644
+index cda9ff99..949488a8 100644
 --- a/crates/sunrise-client-render/src/graphics_style.rs
 +++ b/crates/sunrise-client-render/src/graphics_style.rs
-@@ -43,20 +43,43 @@ impl Cost {
+@@ -43,58 +43,131 @@ impl Cost {
  }
  
  use menu_style::hud_colour as hex;
-+/// Liquid Glass on Black. Every surface is a sheet of glass floating in a black void: a faint white
-+/// tint, a bright rim along its top and left, a dim one along its bottom and right, and the aqua
-+/// accent for whatever is open, on or pointed at. The widgets keep their layout and hit boxes; only
-+/// the material changes.
-+/// A setting's card on the plate: a sheet of glass, lighter than the void behind it.
+-/// A hovered or focused row.
++/// The End sky: flat, slightly see-through violet sheets over a starry indigo picture (never
++/// black), lavender for whatever is open, on or pointed at, and end stone cream for values.
++/// A setting's card.
 +pub fn card() -> u32 {
-+    hex(0xffffff, 14)
++    hex(0x3a2670, 214)
 +}
-+/// The bright rim along a sheet's top and left, and the dim one along its bottom and right.
-+pub fn rim_hi() -> u32 {
-+    hex(0xffffff, 96)
-+}
-+pub fn rim_lo() -> u32 {
-+    hex(0xffffff, 22)
-+}
-+/// A card's edge, and the plate's: glass, not a hairline of ink.
-+pub fn edge() -> u32 {
-+    hex(0xffffff, 44)
-+}
-+/// The void every settings screen sits in.
-+pub fn void() -> u32 {
-+    hex(0x000000, 255)
-+}
- /// A hovered or focused row.
++/// A hovered or focused card or row.
  pub fn hover() -> u32 {
 -    hex(b().ink, 18)
-+    hex(0xffffff, 26)
++    hex(0x4f3795, 226)
++}
++/// The one wide panel Video Settings lays its rows on.
++pub fn sheet() -> u32 {
++    hex(0x1c1140, 206)
++}
++/// A sheet's edge.
++pub fn edge() -> u32 {
++    hex(0x7a63b8, 130)
++}
++/// The colour under the sky's picture: deep indigo.
++pub fn void() -> u32 {
++    hex(0x1a1033, 255)
  }
 -/// The open page in the page list.
-+/// The open page in the page list: aqua liquid under glass.
++/// The open page's tab, a pressed switch and the primary button.
  pub fn open() -> u32 {
 -    hex(b().ink, 26)
-+    hex(0x6ff3d6, 34)
++    hex(0xa283ee, 255)
  }
- /// The rule under the plate's heading, and between two rows of a group.
- pub fn head_rule() -> u32 {
+-/// The rule under the plate's heading, and between two rows of a group.
+-pub fn head_rule() -> u32 {
 -    hex(b().ink, 31)
-+    hex(0xffffff, 34)
++pub fn open_lit() -> u32 {
++    hex(0xb79cf6, 255)
  }
++/// The rule between two rows of the panel.
  pub fn row_rule() -> u32 {
 -    hex(b().ink, 15)
-+    hex(0xffffff, 18)
++    hex(0x8f7ac8, 70)
  }
  pub fn accent() -> u32 {
-     hex(b().accent, 255)
-@@ -76,7 +99,9 @@ pub const GREY: u32 = hex(0xaaaaaa, 255);
+-    hex(b().accent, 255)
++    hex(0xc9a7ff, 255)
+ }
+-/// Vanilla's white text, and its grey for what can't be used now.
++/// A value: end stone cream.
++pub fn value() -> u32 {
++    hex(0xf1ebb4, 255)
++}
++/// White text, and the violet grey for what can't be used now.
+ pub const WHITE: u32 = u32::MAX;
+ pub fn muted() -> u32 {
+-    hex(b().muted, 255)
++    hex(0x8676b4, 255)
+ }
+-/// A page that isn't open, a value at rest.
++/// A description, and a tab that isn't open.
+ pub fn soft() -> u32 {
+-    hex(b().ink_soft, 255)
++    hex(0xc3b4ea, 255)
++}
++/// The footer's description.
++pub const GREY: u32 = hex(0xcfc4ee, 255);
++
++/// The names of the two skies in the HUD atlas, and their size.
++pub const VOLT_SKY: &str = "volt:gui/volt_sky";
++pub const VIDEO_SKY: &str = "volt:gui/video_sky";
++const SKY: (f32, f32) = (640.0, 288.0);
++const SKIES: [(&str, &[u8]); 2] = [
++    (
++        VOLT_SKY,
++        include_bytes!("../../sunrise-client/assets/volt/volt-sky.png"),
++    ),
++    (
++        VIDEO_SKY,
++        include_bytes!("../../sunrise-client/assets/volt/video-sky.png"),
++    ),
++];
++/// The skies as the HUD atlas takes an image.
++pub fn sky_images() -> impl Iterator<Item = (String, u32, u32, Vec<u8>)> {
++    SKIES.into_iter().filter_map(|(name, png)| {
++        let (width, height, rgba) = crate::hud::decode_bytes(png).ok()?;
++        Some((name.to_owned(), width, height, rgba))
++    })
++}
++/// The sky `name` over the whole screen, cropped rather than stretched where the screen's shape
++/// isn't the picture's.
++pub fn sky(batch: &mut HudBatch, atlas: &HudAtlas, name: &str) {
++    let (w, h) = (batch.width, batch.height);
++    batch.fill_gradient(
++        atlas,
++        (0.0, 0.0, w, h),
++        hex(0x1a1033, 255),
++        hex(0x2c1a57, 255),
++    );
++    let Some(mut r) = atlas.sprites.get(name).copied() else {
++        return;
++    };
++    if w <= 0.0 || h <= 0.0 {
++        return;
++    }
++    let scale = (w / SKY.0).max(h / SKY.1);
++    // Half of what doesn't fit goes at each side.
++    let cut = |shown: f32, whole: f32| ((1.0 - shown / (whole * scale)) / 2.0).clamp(0.0, 0.45);
++    let (cx, cy) = (cut(w, SKY.0), cut(h, SKY.1));
++    let (du, dv) = ((r.u1 - r.u0) * cx, (r.v1 - r.v0) * cy);
++    (r.u0, r.u1, r.v0, r.v1) = (r.u0 + du, r.u1 - du, r.v0 + dv, r.v1 - dv);
++    batch.rect_uv(0.0, 0.0, w, h, r, WHITE);
+ }
+-/// Vanilla's grey for a tooltip's lines under its first (`ChatFormatting.GRAY`).
+-pub const GREY: u32 = hex(0xaaaaaa, 255);
+ 
  /// Sizes in GUI pixels.
- /// Shorter screens than this (a 720p window at scale 3) keep a narrower margin on top.
- pub const TITLED: f32 = 300.0;
+-/// Shorter screens than this (a 720p window at scale 3) keep a narrower margin on top.
+-pub const TITLED: f32 = 300.0;
 -pub const ROW: f32 = 20.0;
-+pub const ROW: f32 = 26.0;
-+/// A page tab's height, across the strip under the plate's head.
-+pub const TAB_H: f32 = 20.0;
- /// A group's name over its panel, and a page's over its groups while searching.
- pub const GROUP_ROW: f32 = 14.0;
+-/// A group's name over its panel, and a page's over its groups while searching.
+-pub const GROUP_ROW: f32 = 14.0;
++/// A row on Video Settings' panel.
++pub const ROW: f32 = 23.0;
++/// A setting's card: its name and value over its description, and the gap between two cards.
++pub const CARD_H: f32 = 33.0;
++pub const CARD_GAP: f32 = 5.0;
++/// A line to read across the cards.
++pub const NOTE_ROW: f32 = 16.0;
++/// A page tab's height.
++pub const TAB_H: f32 = 18.0;
++/// A group's name over its cards, and a page's over its groups while searching.
++pub const GROUP_ROW: f32 = 13.0;
  pub const PAGE_ROW: f32 = 16.0;
-@@ -106,39 +131,32 @@ pub fn ring(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], colo
+-/// Space under a group's panel, and more before the next page's name.
+-pub const GROUP_GAP: f32 = 10.0;
++/// Space under a group, and more before the next page's name.
++pub const GROUP_GAP: f32 = 5.0;
+ pub const PAGE_GAP: f32 = 6.0;
+-/// The control on the right of a row (a button, a box or a slider), and the
+-/// left column: the search field, the page list and the buttons.
+-pub const CONTROL_W: f32 = 112.0;
++/// A slider's widest track on a card.
++pub const CONTROL_W: f32 = 104.0;
+ pub const CONTROL_H: f32 = 16.0;
+-pub const SEARCH_H: f32 = 16.0;
+-/// Vanilla's scroller: the column `ui::Scroll::press` takes.
++pub const SEARCH_H: f32 = 18.0;
++/// Vanilla's scroller: the column `ui::Scroll::press` takes. It is drawn thinner.
+ pub const SCROLLER_W: f32 = 6.0;
+-/// The strip under the plate that describes a setting.
+-pub const DOCK_H: f32 = 50.0;
+-pub const BUTTON_H: f32 = 20.0;
+-/// A row's name and control, from its group panel's edges.
+-pub const INSET: f32 = 10.0;
++/// The strip at the screen's foot that describes a setting.
++pub const DOCK_H: f32 = 34.0;
++pub const BUTTON_H: f32 = 18.0;
++/// A row's name and value, from its card's or the panel's edges.
++pub const INSET: f32 = 8.0;
+ 
+ pub fn fill(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], color: u32) {
+     batch.fill(atlas, x, y, w, h, color);
+@@ -106,136 +179,191 @@ pub fn ring(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], colo
      batch.fill(atlas, x, y + 1.0, 1.0, h - 2.0, color);
      batch.fill(atlas, x + w - 1.0, y + 1.0, 1.0, h - 2.0, color);
  }
 -/// The plate and the strip under it: vanilla's list background, as options lists draw it.
-+/// The plate and the strip under it: a sheet of glass over the void, its top and left rims lit and
-+/// its bottom and right dim, not vanilla's tiled list background.
- pub fn panel(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], in_world: bool) {
+-pub fn panel(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], in_world: bool) {
 -    let sprite = if in_world {
 -        "gui/inworld_menu_list_background"
 -    } else {
 -        "gui/menu_list_background"
 -    };
 -    ui::tiled(batch, atlas, sprite, x, y, w, h, 32.0, WHITE);
-+    let _ = in_world;
-+    fill(batch, atlas, [x, y, w, h], card());
-+    ring(batch, atlas, [x, y, w, h], edge());
-+    fill(batch, atlas, [x, y, w, 1.0], rim_hi());
-+    fill(batch, atlas, [x, y + 1.0, 1.0, (h - 2.0).max(0.0)], rim_hi());
-+    fill(batch, atlas, [x, y + h - 1.0, w, 1.0], rim_lo());
++/// `rect` with its corner pixels cut, as every sheet here has them.
++pub fn soft_rect(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], color: u32) {
++    if w < 3.0 || h < 3.0 {
++        fill(batch, atlas, [x, y, w, h], color);
++        return;
++    }
++    fill(batch, atlas, [x + 1.0, y, w - 2.0, 1.0], color);
++    fill(batch, atlas, [x, y + 1.0, w, h - 2.0], color);
++    fill(batch, atlas, [x + 1.0, y + h - 1.0, w - 2.0, 1.0], color);
  }
 -/// The search field and other wells: vanilla's text field, highlighted while focused.
-+/// The search field and other wells: a hollow of darker glass in the sheet, its rim aqua while
-+/// focused.
- pub fn well(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], focused: bool) {
+-pub fn well(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], focused: bool) {
 -    let sprite = if focused {
 -        "widget/text_field_highlighted"
 -    } else {
 -        "widget/text_field"
 -    };
 -    ui::nine_slice(batch, atlas, sprite, x, y, w, h, WHITE);
--}
++/// The edge of a [`soft_rect`].
++pub fn soft_ring(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, h]: [f32; 4], color: u32) {
++    fill(batch, atlas, [x + 1.0, y, w - 2.0, 1.0], color);
++    fill(batch, atlas, [x + 1.0, y + h - 1.0, w - 2.0, 1.0], color);
++    fill(batch, atlas, [x, y + 1.0, 1.0, h - 2.0], color);
++    fill(batch, atlas, [x + w - 1.0, y + 1.0, 1.0, h - 2.0], color);
+ }
 -/// Vanilla's scroller: its background on the track, the scroller on the thumb.
 -pub fn scroller(batch: &mut HudBatch, atlas: &HudAtlas, track: [f32; 4], thumb: [f32; 4]) {
 -    let [x, y, w, h] = track;
 -    ui::nine_slice(
-+    fill(batch, atlas, [x, y, w, h], hex(0xffffff, 8));
-+    ring(
-         batch,
-         atlas,
+-        batch,
+-        atlas,
 -        "widget/scroller_background",
 -        x,
 -        y,
 -        w,
 -        h,
 -        WHITE,
-+        [x, y, w, h],
-+        if focused { hex(0x6ff3d6, 170) } else { edge() },
-     );
+-    );
 -    let [x, y, w, h] = thumb;
 -    ui::nine_slice(batch, atlas, "widget/scroller", x, y, w, h, WHITE);
++/// A disc in `[x, y, d, d]`: how far each line of it is in, by its size.
++fn disc(batch: &mut HudBatch, atlas: &HudAtlas, [x, y]: [f32; 2], insets: &[f32], color: u32) {
++    let d = insets.len() as f32;
++    for (i, inset) in insets.iter().enumerate() {
++        let line = [x + inset, y + i as f32, d - 2.0 * inset, 1.0];
++        fill(batch, atlas, line, color);
++    }
 +}
-+/// Vanilla's scroller: its background on the track, the scroller on the thumb.
-+pub fn scroller(batch: &mut HudBatch, atlas: &HudAtlas, track: [f32; 4], thumb: [f32; 4]) {
-+    // A glass groove with a droplet of the accent for its thumb.
-+    fill(batch, atlas, track, hex(0xffffff, 16));
-+    fill(batch, atlas, thumb, hex(0x6ff3d6, 220));
++const KNOB: [f32; 9] = [3.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 3.0];
++const DOT: [f32; 8] = [2.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0];
++/// The wide panel under Video Settings' rows.
++pub fn panel(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4], in_world: bool) {
++    let _ = in_world;
++    soft_rect(batch, atlas, rect, sheet());
++    soft_ring(batch, atlas, rect, edge());
++}
++/// The search field: a darker hollow, its edge lavender while focused.
++pub fn well(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4], focused: bool) {
++    soft_rect(batch, atlas, rect, hex(0x241748, 225));
++    soft_ring(batch, atlas, rect, if focused { accent() } else { edge() });
++}
++/// The search field's magnifying glass, 8 px square.
++pub fn magnifier(batch: &mut HudBatch, atlas: &HudAtlas, [x, y]: [f32; 2], color: u32) {
++    for line in [
++        [x + 1.0, y, 3.0, 1.0],
++        [x + 1.0, y + 4.0, 3.0, 1.0],
++        [x, y + 1.0, 1.0, 3.0],
++        [x + 4.0, y + 1.0, 1.0, 3.0],
++        [x + 5.0, y + 5.0, 1.0, 1.0],
++        [x + 6.0, y + 6.0, 1.0, 1.0],
++        [x + 7.0, y + 7.0, 1.0, 1.0],
++    ] {
++        fill(batch, atlas, line, color);
++    }
++}
++/// An 8 px icon, a byte a line, its leftmost pixel the highest bit.
++pub fn icon(
++    batch: &mut HudBatch,
++    atlas: &HudAtlas,
++    [x, y]: [f32; 2],
++    lines: &[u8; 8],
++    color: u32,
++) {
++    for (i, line) in lines.iter().enumerate() {
++        let mut from = 0;
++        while from < 8 {
++            if line & (0x80 >> from) == 0 {
++                from += 1;
++                continue;
++            }
++            let mut to = from;
++            while to < 8 && line & (0x80 >> to) != 0 {
++                to += 1;
++            }
++            let run = [x + from as f32, y + i as f32, (to - from) as f32, 1.0];
++            fill(batch, atlas, run, color);
++            from = to;
++        }
++    }
++}
++/// The scroller: a thin lavender thumb on a faint groove.
++pub fn scroller(
++    batch: &mut HudBatch,
++    atlas: &HudAtlas,
++    [x, y, w, h]: [f32; 4],
++    [_, ty, _, th]: [f32; 4],
++) {
++    let x = x + ((w - 3.0) / 2.0).floor();
++    fill(batch, atlas, [x, y, 3.0, h], hex(0xc9a7ff, 34));
++    fill(batch, atlas, [x, ty, 3.0, th], hex(0xc9a7ff, 220));
  }
  /// `text` cut to `width` with an ellipsis, as a long name gives way to its control: the HUD
  /// kit's `fit::ellipsize`.
+ pub use crate::hud_kit::fit::ellipsize as fit;
+-/// Vanilla's 17 px check box ending at `right`, centred in the row at `y`; `lit` when pointed at or focused.
+-pub fn checkbox(
++/// A switch ending at `right`, its top at `y`: a pill with its knob at the right, lavender, while
++/// it is on. `big`: the panel's, with a round knob. `lit`: pointed at or focused.
++pub fn toggle(
+     batch: &mut HudBatch,
+     atlas: &HudAtlas,
+-    right: f32,
+-    y: f32,
++    [right, y]: [f32; 2],
+     on: bool,
+-    (lit, live): (bool, bool),
++    big: bool,
++    (lit, live, alpha): (bool, bool, f32),
+ ) {
+-    let top = y + ((ROW - 17.0) / 2.0).floor();
+-    let orig_rect = [right - 17.0, top, 17.0, 17.0];
+-    let (rect, lit, live, alpha) =
+-        match crate::widgets::resolve_engine_widget(crate::widgets::EngineWidgetInput {
+-            bucket: crate::widgets::WidgetBucket::Checkbox,
+-            rect: orig_rect,
+-            label: None,
+-            explicit_key: None,
+-            active: live,
+-            hovered: lit,
+-            focused: false,
+-            tab_order_group: 0,
+-        }) {
+-            crate::widgets::ResolvedEngineWidget::Skip => return,
+-            crate::widgets::ResolvedEngineWidget::Unchanged => (orig_rect, lit, live, 1.0),
+-            crate::widgets::ResolvedEngineWidget::Draw(props) => {
+-                (props.rect, props.hovered, props.active, props.alpha)
+-            }
+-        };
+-    let sprite = match (on, lit && live) {
+-        (true, true) => "widget/checkbox_selected_highlighted",
+-        (true, false) => "widget/checkbox_selected",
+-        (false, true) => "widget/checkbox_highlighted",
+-        (false, false) => "widget/checkbox",
++    let alpha = if live { alpha } else { alpha * 0.45 };
++    let tint = |color| crate::widgets::scale_abgr_alpha(color, alpha);
++    let (w, h) = if big { (24.0, 12.0) } else { (20.0, 10.0) };
++    let x = right - w;
++    let track = match (on, lit) {
++        (true, true) => open_lit(),
++        (true, false) => open(),
++        (false, true) => hex(0x6b559f, 255),
++        (false, false) => hex(0x4d3d7a, 255),
+     };
+-    let tint = crate::widgets::scale_abgr_alpha(if live { WHITE } else { muted() }, alpha);
+-    ui::nine_slice(
+-        batch, atlas, sprite, rect[0], rect[1], rect[2], rect[3], tint,
+-    );
++    soft_rect(batch, atlas, [x, y, w, h], tint(track));
++    let knob = tint(if on { hex(0xefe6ff, 255) } else { hex(0xa796d2, 255) });
++    let kx = if on { x + w - h + 2.0 } else { x + 2.0 };
++    if big {
++        disc(batch, atlas, [kx, y + 2.0], &DOT, knob);
++    } else {
++        soft_rect(batch, atlas, [kx, y + 2.0, 6.0, 6.0], knob);
++    }
+ }
+-/// Vanilla's button with its label centred; pointed at or focused, its highlighted sprite.
+-pub fn button(
++/// How far left of its value a slider's track is drawn, and the handle's half width.
++pub const HANDLE: f32 = 5.0;
++/// A slider's thin track in `[x, y, w]`, lavender up to its handle at `position` (0..1). `round`:
++/// the panel's, with a round handle.
++pub fn track(
+     batch: &mut HudBatch,
+     atlas: &HudAtlas,
+-    rect: [f32; 4],
+-    label: &Text,
+-    flags: (bool, bool, bool),
++    [x, y, w]: [f32; 3],
++    position: f32,
++    round: bool,
++    (lit, live, alpha): (bool, bool, f32),
+ ) {
+-    button_with_room(batch, atlas, rect, label, flags, 0.0);
++    let alpha = if live { alpha } else { alpha * 0.45 };
++    let tint = |color| crate::widgets::scale_abgr_alpha(color, alpha);
++    let at = x + HANDLE + position.clamp(0.0, 1.0) * (w - 2.0 * HANDLE);
++    fill(batch, atlas, [x, y, w, 3.0], tint(hex(0x5a4a86, 255)));
++    fill(batch, atlas, [x, y, at - x, 3.0], tint(open()));
++    let knob = tint(if lit { WHITE } else { hex(0xd9c6ff, 255) });
++    if round {
++        disc(batch, atlas, [(at - 4.5).round(), y - 3.0], &KNOB, knob);
++    } else {
++        soft_rect(batch, atlas, [(at - 2.5).round(), y - 3.0, 5.0, 9.0], knob);
++    }
+ }
+-/// A button whose label leaves `room` at its left, for an overlay glyph drawn there.
+-pub fn button_with_room(
++/// The small square button at the end of a card, with its arrow.
++pub fn arrow_chip(
+     batch: &mut HudBatch,
+     atlas: &HudAtlas,
+-    rect: [f32; 4],
+-    label: &Text,
+-    (hover, live, focused): (bool, bool, bool),
+-    room: f32,
++    [x, y, w, h]: [f32; 4],
++    (lit, live, alpha): (bool, bool, f32),
+ ) {
+-    match crate::widgets::resolve_engine_widget(crate::widgets::EngineWidgetInput {
+-        bucket: crate::widgets::WidgetBucket::Button,
+-        rect,
+-        label: Some(label),
+-        explicit_key: None,
+-        active: live,
+-        hovered: hover,
+-        focused,
+-        tab_order_group: 0,
+-    }) {
+-        crate::widgets::ResolvedEngineWidget::Skip => {}
+-        crate::widgets::ResolvedEngineWidget::Unchanged => {
+-            button_with_room_resolved(batch, atlas, rect, label, (hover, live), room, None);
+-        }
+-        crate::widgets::ResolvedEngineWidget::Draw(props) => {
+-            button_with_room_resolved(
+-                batch,
+-                atlas,
+-                props.rect,
+-                props.message.as_ref().unwrap_or(label),
+-                (props.hovered, props.active),
+-                room,
+-                Some(&props),
+-            );
+-        }
++    let alpha = if live { alpha } else { alpha * 0.45 };
++    let tint = |color| crate::widgets::scale_abgr_alpha(color, alpha);
++    let face = tint(if lit { open_lit() } else { open() });
++    soft_rect(batch, atlas, [x, y, w, h], face);
++    let (ax, ay) = (x + (w / 2.0).floor() - 2.0, y + (h / 2.0).floor() - 3.0);
++    arrow(batch, atlas, [ax, ay], true, tint(WHITE));
++}
++/// An arrow 4 wide and 7 high, pointing right (`next`) or left.
++pub fn arrow(batch: &mut HudBatch, atlas: &HudAtlas, [x, y]: [f32; 2], next: bool, color: u32) {
++    for i in 0..7 {
++        let out = 3 - (i as i32 - 3).abs();
++        let dx = if next { out } else { 3 - out };
++        fill(batch, atlas, [x + dx as f32, y + i as f32, 1.0, 1.0], color);
+     }
+ }
+-
+-pub(crate) fn button_with_room_resolved(
++/// What a button is for, which says how it is painted.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Tone {
++    /// Done and Apply: lavender.
++    Primary,
++    /// Undo, Reset: a violet sheet.
++    Plain,
++    /// The one picked of a row of buttons.
++    Chosen,
++}
++/// A button with its label centred; pointed at or focused, lighter. A mod's own sprites for it
++/// (`props`) are drawn instead.
++pub(crate) fn button_resolved(
+     batch: &mut HudBatch,
+     atlas: &HudAtlas,
+     rect: [f32; 4],
+     label: &Text,
+     (hover, live): (bool, bool),
+-    room: f32,
++    tone: Tone,
+     props: Option<&crate::widgets::ResolvedWidgetProps>,
+ ) {
+     let (alpha, label_text_color, sprites, override_hl) = match props {
+@@ -272,19 +400,26 @@ pub(crate) fn button_with_room_resolved(
+     if let Some(sprite) = custom {
+         batch.rect_uv(x, y, w, h, sprite, sprite_tint);
+     } else {
+-        let sprite = match (live, highlighted) {
+-            (false, _) => "widget/button_disabled",
+-            (true, true) => "widget/button_highlighted",
+-            (true, false) => "widget/button",
++        let tint = |color| crate::widgets::scale_abgr_alpha(color, alpha);
++        let face = match (tone, highlighted) {
++            (Tone::Primary, true) => open_lit(),
++            (Tone::Primary, false) => open(),
++            (Tone::Chosen, _) => hex(0x553c9c, 240),
++            (Tone::Plain, true) => hover(),
++            (Tone::Plain, false) => hex(0x33225f, 226),
+         };
+-        ui::nine_slice(batch, atlas, sprite, x, y, w, h, sprite_tint);
++        soft_rect(batch, atlas, rect, tint(face));
++        match tone {
++            Tone::Primary => {}
++            Tone::Chosen => soft_ring(batch, atlas, rect, tint(accent())),
++            Tone::Plain => soft_ring(batch, atlas, rect, tint(edge())),
++        }
+     }
+     let color = match label_text_color {
+         Some(argb) => crate::widgets::label_abgr_color(live, Some(argb), alpha),
+         None => crate::widgets::scale_abgr_alpha(if live { WHITE } else { muted() }, alpha),
+     };
+-    let left = x + 2.0 + room;
+-    scrolling_label(batch, atlas, label, [left, w - 4.0 - room], (y, h), color);
++    scrolling_label(batch, atlas, label, [x + 2.0, w - 4.0], (y, h), color);
+ }
+ /// A widget label of `[left, width]` inside the widget's `(top, height)`: centred when it fits,
+ /// else slid (vanilla `AbstractWidget.extractScrollingStringOverContents`) and clipped to the box.
+@@ -307,79 +442,6 @@ fn scrolling_label(
+         color,
+     );
+ }
+-/// What a slider's sprites follow, as `AbstractSliderButton.getSprite` and `getHandleSprite`.
+-#[derive(Clone, Copy, Debug, Default)]
+-pub struct SliderState {
+-    pub hover: bool,
+-    pub focused: bool,
+-    /// `canChangeValue`: the keyboard changes its value (Enter pressed on it).
+-    pub editing: bool,
+-    /// Dragged with the mouse.
+-    pub held: bool,
+-    pub live: bool,
+-}
+-/// Vanilla's slider: track and 8 px handle at `position` (0..1) lit as `AbstractSliderButton`'s, the value over them.
+-pub fn slider(
+-    batch: &mut HudBatch,
+-    atlas: &HudAtlas,
+-    rect: [f32; 4],
+-    value: &Text,
+-    position: f32,
+-    state: SliderState,
+-) {
+-    let (rect, message, hover, live, alpha, label_text_color) =
+-        match crate::widgets::resolve_engine_widget(crate::widgets::EngineWidgetInput {
+-            bucket: crate::widgets::WidgetBucket::Slider,
+-            rect,
+-            label: Some(value),
+-            explicit_key: None,
+-            active: state.live,
+-            hovered: state.hover,
+-            focused: state.focused,
+-            tab_order_group: 0,
+-        }) {
+-            crate::widgets::ResolvedEngineWidget::Skip => return,
+-            crate::widgets::ResolvedEngineWidget::Unchanged => {
+-                (rect, None, state.hover, state.live, 1.0, None)
+-            }
+-            crate::widgets::ResolvedEngineWidget::Draw(props) => (
+-                props.rect,
+-                props.message,
+-                props.hovered,
+-                props.active,
+-                props.alpha,
+-                props.label_text_color,
+-            ),
+-        };
+-    let value = message.as_ref().unwrap_or(value);
+-    let [x, y, w, h] = rect;
+-    let tint = crate::widgets::scale_abgr_alpha(if live { WHITE } else { muted() }, alpha);
+-    let (track, handle) =
+-        ui::slider_sprites_ext(hover, live, state.focused, state.editing, state.held);
+-    ui::nine_slice(batch, atlas, track, x, y, w, h, tint);
+-    let at = x + (position.clamp(0.0, 1.0) * (w - 8.0)).floor();
+-    ui::nine_slice(batch, atlas, handle, at, y, 8.0, h, tint);
+-    let color = match label_text_color {
+-        Some(argb) => crate::widgets::label_abgr_color(live, Some(argb), alpha),
+-        None => crate::widgets::scale_abgr_alpha(if live { WHITE } else { muted() }, alpha),
+-    };
+-    scrolling_label(batch, atlas, value, [x + 2.0, w - 4.0], (y, h), color);
+-}
+-/// A value that a press steps through: a button showing the value, as vanilla's `CycleButton`.
+-pub fn cycler(
+-    batch: &mut HudBatch,
+-    atlas: &HudAtlas,
+-    rect: [f32; 4],
+-    value: &Text,
+-    (hover, live): (bool, bool),
+-) {
+-    button_with_room(batch, atlas, rect, value, (hover, live, false), 0.0);
+-}
+-/// A screen's title, centred at the top.
+-pub fn title(batch: &mut HudBatch, atlas: &HudAtlas, text: &Text) {
+-    let w = batch.width;
+-    ui::centered_text(batch, atlas, text, 0.0, 12.0, w, u32::MAX);
+-}
+ /// The cost's colour in the HUD's encoding: the square beside its name.
+ pub fn cost_color(cost: Cost) -> u32 {
+     hex(cost.rgb(), 255)
+@@ -465,87 +527,6 @@ mod tests {
+     use super::*;
+     use crate::hud::take_gui_sprite_misses;
+ 
+-    /// Every painter draws the vanilla sprite its state names, so none comes out blank (#3715).
+-    #[test]
+-    fn each_widget_draws_vanilla_s_sprite_for_its_state() {
+-        let atlas = widget_atlas();
+-        take_gui_sprite_misses();
+-        let rect = [10.0, 20.0, 100.0, 20.0];
+-        let label = Text::empty();
+-        let draws: [(&str, fn(&mut HudBatch, &HudAtlas)); 9] = [
+-            ("widget/checkbox", |b, a| {
+-                checkbox(b, a, 100.0, 0.0, false, (false, true))
+-            }),
+-            ("widget/checkbox_highlighted", |b, a| {
+-                checkbox(b, a, 100.0, 0.0, false, (true, true))
+-            }),
+-            ("widget/checkbox_selected", |b, a| {
+-                checkbox(b, a, 100.0, 0.0, true, (false, true))
+-            }),
+-            ("widget/checkbox_selected_highlighted", |b, a| {
+-                checkbox(b, a, 100.0, 0.0, true, (true, true))
+-            }),
+-            ("widget/button", |b, a| {
+-                button(
+-                    b,
+-                    a,
+-                    [10.0, 20.0, 100.0, 20.0],
+-                    &Text::empty(),
+-                    (false, true, false),
+-                )
+-            }),
+-            ("widget/button_highlighted", |b, a| {
+-                button(
+-                    b,
+-                    a,
+-                    [10.0, 20.0, 100.0, 20.0],
+-                    &Text::empty(),
+-                    (true, true, false),
+-                )
+-            }),
+-            ("widget/button_disabled", |b, a| {
+-                button(
+-                    b,
+-                    a,
+-                    [10.0, 20.0, 100.0, 20.0],
+-                    &Text::empty(),
+-                    (false, false, false),
+-                )
+-            }),
+-            ("widget/text_field", |b, a| {
+-                well(b, a, [10.0, 20.0, 100.0, 20.0], false)
+-            }),
+-            ("widget/text_field_highlighted", |b, a| {
+-                well(b, a, [10.0, 20.0, 100.0, 20.0], true)
+-            }),
+-        ];
+-        for (id, draw) in draws {
+-            let mut batch = HudBatch::scratch([640, 480]);
+-            draw(&mut batch, &atlas);
+-            assert!(drew_sprite(&batch, &atlas, id), "{id} drawn");
+-        }
+-        let mut batch = HudBatch::scratch([640, 480]);
+-        cycler(&mut batch, &atlas, rect, &label, (false, true));
+-        assert!(
+-            drew_sprite(&batch, &atlas, "widget/button"),
+-            "the cycler's button drawn"
+-        );
+-        // The track and the thumb each on its own rectangle, so swapped sprites fail.
+-        let (track, thumb) = ([0.0, 0.0, 6.0, 200.0], [0.0, 40.0, 6.0, 40.0]);
+-        let mut batch = HudBatch::scratch([640, 480]);
+-        scroller(&mut batch, &atlas, track, thumb);
+-        let at = |id: &str, rect| drew_rect(&batch, atlas.gui_rect(id).unwrap(), Some(rect));
+-        assert!(
+-            at("widget/scroller_background", track),
+-            "the track's sprite on the track"
+-        );
+-        assert!(
+-            at("widget/scroller", thumb),
+-            "the scroller's sprite on the thumb"
+-        );
+-        assert_eq!(take_gui_sprite_misses(), Vec::<String>::new());
+-    }
+-
+     /// A wrong sprite name, as #2522's file paths were, draws the missing texture and is reported.
+     #[test]
+     fn a_wrong_sprite_name_draws_the_missing_texture_and_is_reported() {
+@@ -610,89 +591,4 @@ mod tests {
+         }
+         assert_eq!(take_gui_sprite_misses(), Vec::<String>::new());
+     }
+-
+-    fn atlas() -> HudAtlas {
+-        HudAtlas::build(&sunrise_assets::resource_source::ResourceSource::directory(
+-            (std::path::Path::new("/nonexistent/sunrise-test-assets")).to_owned(),
+-        ))
+-        .unwrap()
+-    }
+-
+-    fn x_span(batch: &HudBatch, plain: &HudBatch) -> (f32, f32) {
+-        let label = |v: &&crate::hud::HudVertex| !plain.vertices.iter().any(|p| p.pos == v.pos);
+-        batch
+-            .vertices
+-            .iter()
+-            .filter(label)
+-            .map(|v| v.pos[0])
+-            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), x| {
+-                (lo.min(x), hi.max(x))
+-            })
+-    }
+-
+-    /// A label wider than its widget slides inside the widget's box instead of being cut by
+-    /// characters; a short one stays centred.
+-    #[test]
+-    fn long_labels_stay_in_the_widget_and_short_ones_centred() {
+-        let atlas = atlas();
+-        let rect = [10.0, 20.0, 100.0, 20.0];
+-        let long = Text::literal("Graphics API: Prefer Vulkan (Experimental)");
+-        assert!(atlas.font.width_text(&long.resolved()) > rect[2]);
+-        let short = Text::literal("Done");
+-        let short_w = atlas.font.width_text(&short.resolved());
+-        let draws: [(&str, fn(&mut HudBatch, &HudAtlas, [f32; 4], &Text)); 3] = [
+-            ("button", |b, a, r, t| {
+-                button(b, a, r, t, (false, true, false))
+-            }),
+-            ("slider", |b, a, r, t| {
+-                slider(
+-                    b,
+-                    a,
+-                    r,
+-                    t,
+-                    0.5,
+-                    SliderState {
+-                        live: true,
+-                        ..Default::default()
+-                    },
+-                )
+-            }),
+-            ("cycler", |b, a, r, t| cycler(b, a, r, t, (false, true))),
+-        ];
+-        for (name, draw) in draws {
+-            let mut plain = HudBatch::scratch([640, 480]);
+-            draw(&mut plain, &atlas, rect, &Text::empty());
+-            let base = plain.vertices.len();
+-            let mut batch = HudBatch::scratch([640, 480]);
+-            draw(&mut batch, &atlas, rect, &long);
+-            assert!(batch.vertices.len() > base, "{name}: long label drawn");
+-            // The widget's own fill, track and handle also draw: only the label's quads count.
+-            let widget: Vec<_> = plain.quad_scissors().map(|(bounds, _)| bounds).collect();
+-            let label = batch
+-                .quad_scissors()
+-                .zip(batch.visible_quads())
+-                .filter(|((bounds, _), _)| !widget.contains(bounds))
+-                .filter_map(|(_, visible)| visible);
+-            for [x0, y0, x1, y1] in label {
+-                assert!(
+-                    rect[0] <= x0
+-                        && x1 <= rect[0] + rect[2]
+-                        && rect[1] <= y0
+-                        && y1 <= rect[1] + rect[3],
+-                    "{name}: {:?} outside the widget",
+-                    [x0, y0, x1, y1]
+-                );
+-            }
+-            // The label's own glyphs (past the widget's fill) start centred.
+-            let mut batch = HudBatch::scratch([640, 480]);
+-            draw(&mut batch, &atlas, rect, &short);
+-            let (lo, hi) = x_span(&batch, &plain);
+-            let middle = (lo + hi) / 2.0;
+-            let want = rect[0] + rect[2] / 2.0;
+-            assert!(
+-                (middle - want).abs() <= short_w / 2.0 + 2.0 && (middle - want).abs() < 3.0,
+-                "{name}: centre {middle}, want {want}"
+-            );
+-        }
+-    }
+ }
+diff --git a/crates/sunrise-client-render/src/graphics_ui.rs b/crates/sunrise-client-render/src/graphics_ui.rs
+index 5087ff53..e6a831e0 100644
+--- a/crates/sunrise-client-render/src/graphics_ui.rs
++++ b/crates/sunrise-client-render/src/graphics_ui.rs
+@@ -1575,6 +1575,33 @@ fn row(setting: Setting, s: &Settings, out: &EffectiveOutput) -> Row<Item> {
+     }
+ }
+ 
++/// Volt: the vanilla options `opts` as rows, described as on this screen's own pages, for Video
++/// Settings (`volt_video_ui`). Those not in the game yet are left out.
++pub(crate) fn vanilla_rows(opts: &[Opt], s: &Settings, out: &EffectiveOutput) -> Vec<Row<Item>> {
++    let known: Vec<Setting> = rows()
++        .into_iter()
++        .flat_map(|(_, groups)| groups)
++        .flat_map(|(_, settings)| settings)
++        .collect();
++    opts.iter()
++        .filter(|opt| opt.available())
++        .map(|&opt| {
++            // Vanilla's own render distance reads as this screen's, which goes farther.
++            let like = match opt {
++                Opt::VanillaRenderDistance => Opt::RenderDistance,
++                _ => opt,
++            };
++            let setting = known.iter().find(|k| k.item == Item::Vanilla(like));
++            let setting = Setting {
++                item: Item::Vanilla(opt),
++                cost: setting.map_or(Cost::None, |k| k.cost),
++                text: setting.map_or("", |k| k.text),
++            };
++            row(setting, s, out)
++        })
++        .collect()
++}
++
+ /// The vanilla rows `options.txt` keeps as it read them, not in `Settings`' own fields.
+ const FILE_KEYS: [&str; 3] = [
+     "exclusiveFullscreen",
+diff --git a/crates/sunrise-client-render/src/hud/atlas_pack.rs b/crates/sunrise-client-render/src/hud/atlas_pack.rs
+index 8cee5ce0..8f9ed9c0 100644
+--- a/crates/sunrise-client-render/src/hud/atlas_pack.rs
++++ b/crates/sunrise-client-render/src/hud/atlas_pack.rs
+@@ -447,6 +447,8 @@ impl HudAtlas {
+         }
+         images.push(("sunrise/white".into(), 4, 4, vec![255; 64]));
+         images.push((MISSING_GLYPH_SPRITE.into(), 5, 8, missing_glyph_rgba()));
++        // Volt: the End skies behind Volt Settings and Video Settings.
++        images.extend(crate::graphics_style::sky_images());
+         for image in crate::mark_sprite::image() {
+             if !images.iter().any(|i| i.0 == image.0) {
+                 images.push(image);
 diff --git a/crates/sunrise-client-render/src/hud/batch.rs b/crates/sunrise-client-render/src/hud/batch.rs
 index 27820127..6ed803ce 100644
 --- a/crates/sunrise-client-render/src/hud/batch.rs
@@ -10083,6 +10766,18 @@ index 4a8c9a45..e33b0c8d 100644
          }
      }
  
+diff --git a/crates/sunrise-client-render/src/lib.rs b/crates/sunrise-client-render/src/lib.rs
+index 113f58eb..96fc3072 100644
+--- a/crates/sunrise-client-render/src/lib.rs
++++ b/crates/sunrise-client-render/src/lib.rs
+@@ -168,6 +168,7 @@ pub mod sprites;
+ pub mod streaming;
+ pub use sunrise_level::structure_block;
+ pub(crate) mod sunrise_ui;
++pub(crate) mod volt_video_ui;
+ pub mod system_stats;
+ pub mod tab_list;
+ pub use sunrise_level::test_block;
 diff --git a/crates/sunrise-client-render/src/menu_blur.rs b/crates/sunrise-client-render/src/menu_blur.rs
 index 1e2d5020..309d93d3 100644
 --- a/crates/sunrise-client-render/src/menu_blur.rs
@@ -10135,10 +10830,19 @@ index 8ffb9b16..660e73b9 100644
      let mut out = String::new();
      fn put(out: &mut String, key: &str, value: &str) {
 diff --git a/crates/sunrise-client-render/src/options_ui.rs b/crates/sunrise-client-render/src/options_ui.rs
-index 6e8b2624..f90eec58 100644
+index 6e8b2624..9021ee3e 100644
 --- a/crates/sunrise-client-render/src/options_ui.rs
 +++ b/crates/sunrise-client-render/src/options_ui.rs
-@@ -2251,6 +2251,12 @@ pub struct OptionsUi {
+@@ -2184,6 +2184,8 @@ pub struct OptionsUi {
+     /// Sunrise Settings, on the settings shell: the graphics screen's pages, the extras and
+     /// the ways to Sunrise's other pages (`sunrise_ui`).
+     sunrise: shell::Shell<crate::sunrise_ui::SunriseScreen>,
++    /// Volt: Video Settings, vanilla's video options on the settings shell.
++    video: shell::Shell<crate::volt_video_ui::VideoScreen>,
+     /// Shaders: the shader packs and the picked one's options, on the settings shell.
+     shader: shell::Shell<crate::shader_ui::ShaderScreen>,
+     /// Pack Options, on the settings shell, and the packs' Polytone config entries by pack id
+@@ -2251,6 +2253,12 @@ pub struct OptionsUi {
      /// game's options on a phone (`offer_catalog`). The menus before the game can't show it.
      catalog_buttons: bool,
      skin: SkinPage,
@@ -10151,7 +10855,15 @@ index 6e8b2624..f90eec58 100644
      /// The page layout's revision: every change to an input the layout reads
      /// (the page, the scroll, the search text, a setting's shown value) bumps
      /// it, so the layout is made again once and not on every draw or click.
-@@ -2354,6 +2360,10 @@ impl Default for OptionsUi {
+@@ -2318,6 +2326,7 @@ impl Default for OptionsUi {
+             center_language: false,
+             output: crate::gfx::EffectiveOutput::NONE,
+             sunrise: Default::default(),
++            video: Default::default(),
+             shader: Default::default(),
+             pack_options: Default::default(),
+             pack_configs: Default::default(),
+@@ -2354,6 +2363,10 @@ impl Default for OptionsUi {
              skin_cloud: Default::default(),
              catalog_buttons: false,
              skin: SkinPage::default(),
@@ -10162,7 +10874,25 @@ index 6e8b2624..f90eec58 100644
              rev: 0,
              layout_cache: None,
              gated: false,
-@@ -4285,8 +4295,13 @@ impl OptionsUi {
+@@ -2775,7 +2788,7 @@ impl OptionsUi {
+     }
+     fn settings_search_active(&self) -> bool {
+         self.settings_search.focused
+-            && matches!(self.page(), Page::Video | Page::Controls | Page::KeyBinds)
++            && matches!(self.page(), Page::Controls | Page::KeyBinds)
+     }
+     /// Rebuild the resource-pack editor from the committed selection. The shared
+     /// fields belong to Create World's editor while it is showing data packs.
+@@ -3002,7 +3015,7 @@ impl OptionsUi {
+         self.focus = None;
+         self.focus_from_keyboard = false;
+         self.can_change_value = false;
+-        if matches!(page, Page::Video | Page::Controls | Page::KeyBinds) {
++        if matches!(page, Page::Controls | Page::KeyBinds) {
+             self.settings_search.set_value("");
+             self.settings_search.focused = false;
+         }
+@@ -4285,8 +4298,13 @@ impl OptionsUi {
          {
              let v = ui::slider_value(wd.x, wd.w, x);
              self.slider_value = Some((opt, v as f32, Instant::now()));
@@ -10178,7 +10908,16 @@ index 6e8b2624..f90eec58 100644
              return (true, events);
          }
          (false, events)
-@@ -5119,6 +5134,10 @@ impl OptionsUi {
+@@ -4426,7 +4444,7 @@ impl OptionsUi {
+         if !right && self.painting() && self.painter.press(x, y, false) {
+             return (events, true);
+         }
+-        if matches!(self.page(), Page::Video | Page::Controls | Page::KeyBinds) {
++        if matches!(self.page(), Page::Controls | Page::KeyBinds) {
+             let search = &mut self.settings_search;
+             let msg = (!search.message.is_empty()).then(|| Text::literal(&search.message));
+             search.focused =
+@@ -5119,6 +5137,10 @@ impl OptionsUi {
          cursor: (f32, f32),
          amount: f32,
      ) {
@@ -10189,7 +10928,7 @@ index 6e8b2624..f90eec58 100644
          if self.resource_error.is_some() {
              return;
          }
-@@ -10426,13 +10445,11 @@ mod tests {
+@@ -10426,13 +10448,11 @@ mod tests {
                  })
                  .collect()
          };
@@ -10208,45 +10947,26 @@ index 6e8b2624..f90eec58 100644
          // Settings'.
          assert!(main.contains(&Page::Video) && !main.contains(&Page::Graphics));
 diff --git a/crates/sunrise-client-render/src/options_ui/draw.rs b/crates/sunrise-client-render/src/options_ui/draw.rs
-index b589ea3c..c1393fbf 100644
+index b589ea3c..3460339d 100644
 --- a/crates/sunrise-client-render/src/options_ui/draw.rs
 +++ b/crates/sunrise-client-render/src/options_ui/draw.rs
-@@ -46,7 +46,12 @@ impl OptionsUi {
-         let (w, h) = (batch.width, batch.height);
-         let page = self.page();
-         if self.resource_error.is_some() {
--            ui::menu_background(batch, atlas, 0.0, 0.0, w, h, self.in_world);
-+            crate::graphics_style::fill(
-+                batch,
-+                atlas,
-+                [0.0, 0.0, w, h],
-+                crate::graphics_style::void(),
-+            );
-             self.frame_draw = Some(FrameDraw::Error);
-             return;
-         }
-@@ -67,7 +72,7 @@ impl OptionsUi {
-             self.size = (w, h);
-             FrameDraw::Shell(page)
-         } else if matches!(page, Page::Mods | Page::Packs) {
--            ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
-+            crate::graphics_style::fill(batch, atlas, [0.0, 0.0, w, h], crate::graphics_style::void());
-             match page {
-                 Page::Mods => FrameDraw::Mods,
-                 Page::Packs => FrameDraw::Packs,
-@@ -77,9 +82,10 @@ impl OptionsUi {
-             let layout = self.built_layout(s, w, h);
-             let (_, top, bottom, _) = layout.parts();
-             self.size = (w, h);
--            ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
-+            crate::graphics_style::fill(batch, atlas, [0.0, 0.0, w, h], crate::graphics_style::void());
-             if bottom > top {
--                ui::list_background(batch, atlas, top, bottom, in_world);
-+                // The list sits on a sheet of glass; the rows keep vanilla's layout over it.
-+                crate::graphics_style::panel(batch, atlas, [0.0, top, w, bottom - top], in_world);
+@@ -25,6 +25,7 @@ impl OptionsUi {
+                 page if Self::sunrise_tab(page).is_some() => &mut self.sunrise,
+                 page if Self::shader_page(page).is_some() => &mut self.shader,
+                 Page::PackOptions => &mut self.pack_options,
++                Page::Video => &mut self.video,
+                 _ => unreachable!("prepared shell page"),
+             };
+             hosted.discard_draw();
+@@ -566,7 +567,7 @@ impl OptionsUi {
+                 self.language_search = search;
              }
-             FrameDraw::Standard(layout)
-         };
+         }
+-        if matches!(self.page(), Page::Video | Page::Controls | Page::KeyBinds) {
++        if matches!(self.page(), Page::Controls | Page::KeyBinds) {
+             let mut search = self.settings_search.clone();
+             if self.focus == Some(FocusId::Search) {
+                 search.focused = true;
 diff --git a/crates/sunrise-client-render/src/options_ui/layout.rs b/crates/sunrise-client-render/src/options_ui/layout.rs
 index 01aba4b2..ecff806d 100644
 --- a/crates/sunrise-client-render/src/options_ui/layout.rs
@@ -10276,7 +10996,7 @@ index 01aba4b2..ecff806d 100644
                      .concat();
                      &plain
 diff --git a/crates/sunrise-client-render/src/options_ui/shell_pages.rs b/crates/sunrise-client-render/src/options_ui/shell_pages.rs
-index ec1f8b09..2f7d1aff 100644
+index ec1f8b09..1cff3c4c 100644
 --- a/crates/sunrise-client-render/src/options_ui/shell_pages.rs
 +++ b/crates/sunrise-client-render/src/options_ui/shell_pages.rs
 @@ -4,6 +4,10 @@ use super::{Event, OptionsUi, Page};
@@ -10290,6 +11010,36 @@ index ec1f8b09..2f7d1aff 100644
      /// The open page's screen on the settings shell. This, with `shell_mut`, is all a screen
      /// needs here: drawing, clicks, the wheel, keys and typing all go through them, so no input
      /// path can miss one.
+@@ -12,11 +16,13 @@ impl OptionsUi {
+             page if Self::sunrise_tab(page).is_some() => Some(&self.sunrise),
+             page if Self::shader_page(page).is_some() => Some(&self.shader),
+             Page::PackOptions => Some(&self.pack_options),
++            Page::Video => Some(&self.video),
+             _ => None,
+         }
+     }
+     pub(super) fn shell_mut(&mut self) -> Option<&mut dyn shell::Hosted> {
+         self.sunrise.screen.graphics.output = self.output;
++        self.video.screen.graphics.output = self.output;
+         if Self::sunrise_tab(self.page()).is_some() {
+             self.sunrise_packs();
+         }
+@@ -24,6 +30,7 @@ impl OptionsUi {
+             page if Self::sunrise_tab(page).is_some() => Some(&mut self.sunrise),
+             page if Self::shader_page(page).is_some() => Some(&mut self.shader),
+             Page::PackOptions => Some(&mut self.pack_options),
++            Page::Video => Some(&mut self.video),
+             _ => None,
+         }
+     }
+@@ -74,6 +81,7 @@ impl OptionsUi {
+     /// a fullscreen resolution needs): before each input that can press one.
+     pub(super) fn shell_framebuffers(&mut self) {
+         self.sunrise.screen.graphics.framebuffer = self.framebuffer;
++        self.video.screen.graphics.framebuffer = self.framebuffer;
+     }
+     /// The binding the screen waits on: a page's key row, or a key's.
+     pub(super) fn waiting(&self) -> Option<shell::Capture> {
 diff --git a/crates/sunrise-client-render/src/options_ui/starling.rs b/crates/sunrise-client-render/src/options_ui/starling.rs
 index 9b9586a6..51d46be2 100644
 --- a/crates/sunrise-client-render/src/options_ui/starling.rs
@@ -11515,6 +12265,38 @@ index 9e3ea9fb..f866048e 100644
  }
  
  /// The profile `key`'s choice in [`PROFILES`], if it made one.
+diff --git a/crates/sunrise-client-render/src/packs.rs b/crates/sunrise-client-render/src/packs.rs
+index 306b93f8..724a42ed 100644
+--- a/crates/sunrise-client-render/src/packs.rs
++++ b/crates/sunrise-client-render/src/packs.rs
+@@ -2310,7 +2310,7 @@ mod tests {
+     /// missing texture, as vanilla does, while the sprites it left alone still draw.
+     #[test]
+     fn a_gui_sprite_a_pack_filters_out_draws_the_missing_texture() {
+-        use crate::graphics_style::{checkbox, drew_rect, drew_sprite, write_widget_resources};
++        use crate::graphics_style::{WHITE, drew_rect, drew_sprite, write_widget_resources};
+         use crate::resource_source::ResourceSource;
+         let base = tempfile::tempdir().unwrap();
+         write_widget_resources(base.path());
+@@ -2322,7 +2322,7 @@ mod tests {
+         let atlas = crate::hud::HudAtlas::build(&source).unwrap();
+         crate::hud::take_gui_sprite_misses();
+         let mut off = crate::hud::HudBatch::scratch([640, 480]);
+-        checkbox(&mut off, &atlas, 100.0, 0.0, false, (false, true));
++        crate::ui::nine_slice(&mut off, &atlas, "widget/checkbox", 0.0, 0.0, 17.0, 17.0, WHITE);
+         assert_eq!(crate::hud::take_gui_sprite_misses(), ["widget/checkbox"]);
+         let missing = &atlas.sprites[crate::hud::MISSING_SPRITE];
+         assert!(
+@@ -2330,7 +2330,8 @@ mod tests {
+             "the missing texture in its place"
+         );
+         let mut on = crate::hud::HudBatch::scratch([640, 480]);
+-        checkbox(&mut on, &atlas, 100.0, 0.0, true, (false, true));
++        let id = "widget/checkbox_selected";
++        crate::ui::nine_slice(&mut on, &atlas, id, 0.0, 0.0, 17.0, 17.0, WHITE);
+         assert!(drew_sprite(&on, &atlas, "widget/checkbox_selected"));
+     }
+ }
 diff --git a/crates/sunrise-client-render/src/screen_effects.rs b/crates/sunrise-client-render/src/screen_effects.rs
 index 030d9371..e6c14108 100644
 --- a/crates/sunrise-client-render/src/screen_effects.rs
@@ -11622,10 +12404,10 @@ index b4a075da..0821eed7 100644
              for (file, e) in sunrise_hooks::settings::engine::save_own(
                  dir,
 diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise-client-render/src/settings_shell.rs
-index a7fa05f5..e14c2577 100644
+index a7fa05f5..73fe75bf 100644
 --- a/crates/sunrise-client-render/src/settings_shell.rs
 +++ b/crates/sunrise-client-render/src/settings_shell.rs
-@@ -21,11 +21,11 @@ use crate::{
+@@ -21,21 +21,39 @@ use crate::{
  };
  use std::rc::Rc;
  
@@ -11634,38 +12416,105 @@ index a7fa05f5..e14c2577 100644
 -/// plate with the open page's name and its list, and the strip under it that
 -/// describes the hovered setting. `list_x`, `list_w`, `top` and `bottom` are
 -/// the list's view.
-+/// The screen's parts in GUI pixels: one wide plate over the game. Its head
-+/// row carries the mark, the search field and Undo and Done at its right; the
-+/// page tabs cross it under that; the open page's rows fill it; and the strip
-+/// at its foot describes the hovered setting. `list_x`, `list_w`, `top` and
-+/// `bottom` are the list's view.
++/// How a screen shows its settings.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum Look {
++    /// Two columns of cards on the sky, each with its description, under a row of tabs with icons:
++    /// Volt Settings and the screens it opens.
++    Cards,
++    /// One wide panel of ruled rows under a segmented bar of tabs: Video Settings.
++    Panel,
++}
++
++/// The screen's parts in GUI pixels: the screen's name, the search field, Undo and Done across the
++/// top; the pages' tabs under them; the open page's settings under those; and at the foot the
++/// strip that describes the setting pointed at, the quick switches at its right. `list_x`,
++/// `list_w`, `top` and `bottom` are the list's view.
  #[derive(Clone, Copy, Debug)]
  pub(crate) struct Columns {
-     pub(crate) side_x: f32,
-@@ -36,6 +36,14 @@ pub(crate) struct Columns {
+-    pub(crate) side_x: f32,
+-    pub(crate) side_y: f32,
++    look: Look,
++    /// The panel under the list ([`Look::Panel`] draws it), its scroller inside its right edge.
+     pub(crate) plate: [f32; 4],
+     pub(crate) dock: [f32; 4],
+     pub(crate) list_x: f32,
      pub(crate) list_w: f32,
      pub(crate) top: f32,
      pub(crate) bottom: f32,
-+    /// The rail down the left: the mark, the page tabs and the foot's actions.
-+    pub(crate) rail: [f32; 4],
-+    /// The plate's head: the open page's name at its left, the quick switches at its right.
++    /// The top bar.
 +    pub(crate) head: [f32; 4],
-+    /// The page tabs' column inside the rail.
++    /// The page tabs' row.
 +    tabs: [f32; 4],
-+    /// How many page tabs the column holds.
-+    tabs_count: usize,
++    /// Each place in it, `[x, w]`, and how many there are.
++    places: [[f32; 2]; MOST_TABS],
++    places_count: usize,
++    /// The row of one-press choices over the panel (`Screen::chips`), where the screen has one.
++    chips: Option<[f32; 4]>,
      /// The lines the strip has for a description (`with_note_lines`).
      note_lines: usize,
  }
-@@ -55,33 +63,51 @@ const COST_LINE_SLACK: f32 = 32.0;
+@@ -43,46 +61,152 @@ pub(crate) struct Columns {
+ const NOTE_LINES: usize = 2;
+ /// The height of a line of description.
+ const NOTE_LINE_H: f32 = 10.0;
+-/// The strip's text from its left edge, and its first line (the name) from its top.
+-const DOCK_INSET: f32 = 12.0;
+-const DOCK_NAME_Y: f32 = 8.0;
++/// The strip's first line (the name) and its description, from its top.
++const DOCK_NAME_Y: f32 = 2.0;
++const DOCK_NOTE_Y: f32 = 13.0;
+ /// A cost's square before the name: its side, how far down it sits, and the name after it.
+ const COST_SQUARE: f32 = 4.0;
+-const COST_SQUARE_Y: f32 = 10.0;
++const COST_SQUARE_Y: f32 = 4.0;
+ const COST_NAME_X: f32 = 8.0;
+-/// What the strip keeps clear at its right of a name with its cost.
+-const COST_LINE_SLACK: f32 = 32.0;
  /// A taller strip leaves the list at least this high.
- const MIN_LIST_H: f32 = 60.0;
- /// From one place in the page list to the next.
+-const MIN_LIST_H: f32 = 60.0;
+-/// From one place in the page list to the next.
 -const PAGE_STEP: f32 = 18.0;
-+const PAGE_STEP: f32 = 20.0;
- /// Between the foot's buttons, over and beside one another, and over them.
+-/// Between the foot's buttons, over and beside one another, and over them.
++const MIN_LIST_H: f32 = 100.0;
++/// Between two buttons of the top bar, and their width.
  const FOOT_GAP: f32 = 4.0;
++const FOOT_W: f32 = 46.0;
++/// The most tabs in view at once.
++const MOST_TABS: usize = 16;
++/// Between two tabs, a tab's room round its icon and name, and its icon's with the gap after it.
++const TAB_GAP: f32 = 2.0;
++const TAB_PAD: f32 = 12.0;
++const TAB_ICON: f32 = 11.0;
++/// The arrows at the ends of a row of tabs that scrolls, and the narrowest tab between them.
++const TAB_ARROW: f32 = 12.0;
++const TAB_LEAST: f32 = 66.0;
++/// A list narrower than this keeps its cards in one column.
++const TWO_COLUMNS: f32 = 330.0;
++/// The box of a stepped value on the panel, an arrow at each end, and how much of it steps back.
++const STEPPER_W: f32 = 112.0;
++const STEPPER_BACK: f32 = 26.0;
++/// A quick switch's size, and the gap between two.
++const PILL: [f32; 2] = [42.0, 15.0];
++const PILL_GAP: f32 = 4.0;
++
++/// How wide vanilla's font draws `text`, near enough to place a tab: the tabs are laid out where no
++/// font is at hand, and drawn cut to fit.
++fn text_width(text: &str) -> f32 {
++    text.chars()
++        .map(|c| match c {
++            'i' | '!' | ',' | '.' | ':' | ';' | '|' | '\'' => 2.0,
++            'l' | '`' => 3.0,
++            ' ' | 'I' | 't' | '[' | ']' | '"' | '(' | ')' => 4.0,
++            'f' | 'k' | '<' | '>' => 5.0,
++            c if (c as u32) < 0x2e80 => 6.0,
++            _ => 9.0,
++        })
++        .sum()
++}
++
  impl Columns {
++    #[cfg(test)]
      pub(crate) fn of(w: f32, h: f32) -> Self {
 -        let side_w = style::CONTROL_W;
 -        let gap = if w >= 560.0 { 16.0 } else { 8.0 };
@@ -11677,64 +12526,121 @@ index a7fa05f5..e14c2577 100644
 -        let dock = [px, h - 8.0 - style::DOCK_H, pw, style::DOCK_H];
 -        let plate = [px, side_y, pw, dock[1] - 4.0 - side_y];
 -        let list_x = px + 8.0;
-+        // A rail down the left holds the mark, the page tabs and the foot's actions; the plate
-+        // beside it holds the open page: its head (the page's name and the quick switches), the
-+        // rows under a hairline, and the strip that describes a row at its foot.
-+        let margin = if w >= 560.0 { 12.0 } else { 4.0 };
-+        let top = if h >= style::TITLED { 10.0 } else { 4.0 };
-+        let bottom = (h - 6.0).max(top + 60.0);
-+        let rail_w = (w * 0.26).clamp(84.0, 112.0).floor();
-+        let rail = [margin, top, rail_w, bottom - top];
-+        let px = margin + rail_w + 6.0;
-+        let pw = (w - margin - px).max(120.0).floor();
-+        let dock = [px, bottom - style::DOCK_H, pw, style::DOCK_H];
-+        let plate = [px, top, pw, (dock[1] - 6.0 - top).max(80.0)];
-+        let head = [plate[0] + 8.0, plate[1] + 5.0, (plate[2] - 16.0).max(60.0), 34.0];
-+        let tabs = [
-+            rail[0] + 5.0,
-+            rail[1] + 44.0,
-+            (rail[2] - 10.0).max(40.0),
-+            (rail[3] - 44.0 - 7.0 - style::BUTTON_H - 8.0).max(PAGE_STEP),
-+        ];
++        Self::laid_out((w, h), Look::Cards, false)
++    }
++    /// The parts of a `w` by `h` screen. `chips`: with the row of one-press choices.
++    pub(crate) fn laid_out((w, h): (f32, f32), look: Look, chips: bool) -> Self {
++        let margin = if w >= 560.0 { 12.0 } else { 6.0 };
++        let roomy = h >= 300.0;
++        let gap = if roomy { 9.0 } else { 5.0 };
++        let wide = w - 2.0 * margin;
++        let head = [margin, if roomy { 9.0 } else { 6.0 }, wide, style::BUTTON_H];
++        let dock = [margin, h - 4.0 - style::DOCK_H, wide, style::DOCK_H];
++        // The settings keep the middle of a wide screen, so the sky shows on both sides.
++        let across = if w >= 560.0 {
++            (w * 0.76).clamp(wide.min(430.0), 620.0)
++        } else {
++            wide
++        }
++        .floor();
++        let left = ((w - across) / 2.0).floor();
++        let mut y = head[1] + head[3] + gap;
++        let tabs = match look {
++            Look::Cards => [margin, y, wide, style::TAB_H],
++            Look::Panel => [left, y, across, style::TAB_H],
++        };
++        y += style::TAB_H + gap;
++        let chips = chips.then(|| {
++            let row = [left, y, across, style::CONTROL_H];
++            y += style::CONTROL_H + gap;
++            row
++        });
++        // What the panel keeps round its rows.
++        let rim = match look {
++            Look::Cards => 0.0,
++            Look::Panel => 3.0,
++        };
++        let bar = style::SCROLLER_W + 3.0;
++        let bottom = (dock[1] - 4.0).max(y + 40.0);
          Self {
 -            side_x,
 -            side_y,
-+            side_x: rail[0] + 7.0,
-+            side_y: rail[1] + 7.0,
-             plate,
+-            plate,
++            look,
++            plate: [left, y, across, bottom - y],
              dock,
 -            list_x,
 -            list_w: pw - 16.0 - style::SCROLLER_W - 2.0,
 -            top: side_y + 30.0,
-+            list_x: plate[0] + 8.0,
-+            list_w: (plate[2] - 16.0 - style::SCROLLER_W - 2.0).max(40.0),
-+            top: head[1] + head[3] + 6.0,
-             bottom: plate[1] + plate[3] - 6.0,
-+            rail,
+-            bottom: plate[1] + plate[3] - 6.0,
++            list_x: left + rim,
++            list_w: (across - 2.0 * rim - bar).max(40.0),
++            top: y + rim,
++            bottom: bottom - rim,
 +            head,
 +            tabs,
-+            tabs_count: 1,
++            places: [[tabs[0], tabs[2]]; MOST_TABS],
++            places_count: 1,
++            chips,
              note_lines: NOTE_LINES,
          }
      }
-+    /// The page tabs share the strip's width between `count` pages.
-+    pub(crate) fn with_tabs(mut self, count: usize) -> Self {
-+        self.tabs_count = count.max(1);
+-    /// The strip grown up over the plate for `wanted` lines of description, as far as the list
++    /// The tabs in a row, each named with whether it has an icon: as wide as their names, in the
++    /// middle, while they fit; the panel's share its bar. Past that the row scrolls, an arrow at
++    /// each end.
++    pub(crate) fn with_tabs(mut self, names: &[(String, bool)]) -> Self {
++        let [x, _, w, _] = self.tabs;
++        let count = names.len();
++        if count == 0 {
++            return self;
++        }
++        let natural: Vec<f32> = names
++            .iter()
++            .map(|(name, icon)| {
++                text_width(name) + TAB_PAD + if *icon { TAB_ICON } else { 0.0 }
++            })
++            .collect();
++        let gaps = TAB_GAP * (count - 1) as f32;
++        let needed = natural.iter().sum::<f32>() + gaps;
++        if self.look == Look::Panel && count <= MOST_TABS && w / count as f32 >= 40.0 {
++            let each = (w / count as f32).floor();
++            for i in 0..count {
++                let last = i + 1 == count;
++                let from = x + i as f32 * each;
++                self.places[i] = [from, if last { x + w - from } else { each }];
++            }
++            self.places_count = count;
++        } else if count <= MOST_TABS && needed <= w {
++            let spare = ((w - needed) / count as f32).min(8.0).floor();
++            let total = needed + spare * count as f32;
++            let mut at = (x + (w - total) / 2.0).floor();
++            for (place, width) in self.places.iter_mut().zip(&natural) {
++                *place = [at, width + spare];
++                at += width + spare + TAB_GAP;
++            }
++            self.places_count = count;
++        } else {
++            let inner = w - 2.0 * TAB_ARROW;
++            let room = ((inner / TAB_LEAST).floor().max(1.0) as usize).min(MOST_TABS);
++            let each = (inner / room as f32).floor();
++            for i in 0..room {
++                self.places[i] = [x + TAB_ARROW + i as f32 * each, each - TAB_GAP];
++            }
++            self.places_count = room;
++        }
 +        self
 +    }
-     /// The strip grown up over the plate for `wanted` lines of description, as far as the list
++    /// The strip grown up over the list for `wanted` lines of description, as far as the list
      /// keeps its height.
      pub(crate) fn with_note_lines(mut self, wanted: usize) -> Self {
-@@ -92,17 +118,14 @@ impl Columns {
-         self.dock[3] += extra;
-         self.plate[3] -= extra;
-         self.bottom -= extra;
-+        self.rail[3] -= extra;
+         let spare = ((self.bottom - self.top - MIN_LIST_H) / NOTE_LINE_H).max(0.0) as usize;
+@@ -95,14 +219,11 @@ impl Columns {
          self.note_lines = NOTE_LINES + grown;
          self
      }
 -    /// The search field, under the mark.
-+    /// The search field, under the page's name in the plate's head.
++    /// The search field, left of Done.
      pub(crate) fn search(&self) -> [f32; 4] {
 -        [
 -            self.side_x,
@@ -11742,18 +12648,22 @@ index a7fa05f5..e14c2577 100644
 -            style::CONTROL_W,
 -            style::SEARCH_H,
 -        ]
-+        let w = (self.head[2] * 0.45).clamp(64.0, 150.0).floor();
-+        [self.head[0] + 2.0, self.head[1] + 18.0, w, style::SEARCH_H]
++        let w = (self.head[2] * 0.2).clamp(64.0, 128.0).floor();
++        let [x, y, ..] = self.button(0);
++        [x - FOOT_GAP - w, y, w, style::SEARCH_H]
      }
      /// The search field's clear button, at its right end.
      pub(crate) fn clear(&self) -> [f32; 4] {
-@@ -116,30 +139,38 @@ impl Columns {
+@@ -114,146 +235,234 @@ impl Columns {
+         self.bottom - self.top >= 40.0
+     }
      pub(crate) fn bar_x(&self) -> f32 {
-         self.plate[0] + self.plate[2] - 8.0 - style::SCROLLER_W
+-        self.plate[0] + self.plate[2] - 8.0 - style::SCROLLER_W
++        self.list_x + self.list_w + 2.0
      }
 -    /// The `i`th place in the page list, under the search field: a page, or a line naming the
 -    /// pages under it.
-+    /// The `i`th page tab down the rail: one row each, a step apart.
++    /// The `i`th place in the row of tabs; past the last, one with no width.
      pub(crate) fn page(&self, i: usize) -> [f32; 4] {
 -        [
 -            self.side_x,
@@ -11761,25 +12671,30 @@ index a7fa05f5..e14c2577 100644
 -            style::CONTROL_W,
 -            16.0,
 -        ]
-+        let [x, y, w, _] = self.tabs;
-+        [x, y + i as f32 * PAGE_STEP, w, PAGE_STEP - 1.0]
++        let [_, y, _, h] = self.tabs;
++        match self.places[..self.places_count].get(i) {
++            Some([x, w]) => [*x, y, *w, h],
++            None => {
++                let [x, w] = self.places[self.places_count - 1];
++                [x + w, y, 0.0, h]
++            }
++        }
      }
 -    /// How many places the page list has room for, from its first down to above Undo.
-+    /// How many page tabs the rail has room for, above the foot's actions.
++    /// How many places the row of tabs has.
      pub(crate) fn page_room(&self) -> usize {
 -        let room = self.button(1)[1] - FOOT_GAP - self.page(0)[1];
 -        (room / PAGE_STEP).floor().max(0.0) as usize
-+        // The rail's own height decides the room now that the tabs run down it; `tabs_count` is
-+        // still what the screens hand over when they build the layout.
-+        let _ = self.tabs_count;
-+        (self.tabs[3] / PAGE_STEP).floor().max(1.0) as usize
++        self.places_count
++    }
++    /// The arrow at the row's left end, or (`next`) its right, of a row that scrolls.
++    fn tab_arrow(&self, next: bool) -> [f32; 4] {
++        let [x, y, w, h] = self.tabs;
++        let x = if next { x + w - TAB_ARROW } else { x };
++        [x, y, TAB_ARROW, h]
      }
 -    /// Done (`0`), and Undo over it (`1`): under the page list, level with the strip.
-+    /// The head's bottom edge, where its hairline parts it from the rows.
-+    pub(crate) fn tabs_bottom(&self) -> f32 {
-+        self.head[1] + self.head[3]
-+    }
-+    /// Done (`0`) and Undo (`1`) at the rail's foot, side by side.
++    /// Done (`0`) at the top bar's right end, and the buttons left of the search field.
      pub(crate) fn button(&self, i: usize) -> [f32; 4] {
 -        let foot = self.dock[1] + self.dock[3] - style::BUTTON_H;
 -        let y = if i == 0 {
@@ -11788,122 +12703,379 @@ index a7fa05f5..e14c2577 100644
 -            foot - FOOT_GAP - style::BUTTON_H
 -        };
 -        [self.side_x, y, style::CONTROL_W, style::BUTTON_H]
-+        let w = ((self.rail[2] - 14.0 - FOOT_GAP) / 2.0).max(24.0).floor();
-+        let x = self.rail[0] + 7.0;
-+        let y = self.rail[1] + self.rail[3] - 7.0 - style::BUTTON_H;
-+        let x = if i == 0 { x + w + FOOT_GAP } else { x };
-+        [x, y, w, style::BUTTON_H]
++        let [x, y, w, h] = self.head;
++        if i == 0 {
++            return [x + w - FOOT_W, y, FOOT_W, h];
++        }
++        let [sx, ..] = self.search();
++        [sx - i as f32 * (FOOT_GAP + FOOT_W), y, FOOT_W, h]
 +    }
-+    /// The `i`th quick switch at the head's right end: the on-screen controls (`GUI`), the mouse
++    /// The `i`th of `count` one-press choices.
++    fn chip(&self, i: usize, count: usize) -> Option<[f32; 4]> {
++        let [x, y, w, h] = self.chips?;
++        let gap = 7.0;
++        let n = count.max(1) as f32;
++        let each = ((w - gap * (n - 1.0)) / n).min(84.0).floor();
++        let left = x + ((w - each * n - gap * (n - 1.0)) / 2.0).floor();
++        Some([left + i as f32 * (each + gap), y, each, h])
++    }
++    /// The `i`th quick switch at the strip's right end: the on-screen controls (`GUI`), the mouse
 +    /// and priority (`PRI`).
 +    pub(crate) fn pill(&self, i: usize) -> [f32; 4] {
-+        let gap = 3.0;
-+        let w = (((self.head[2] * 0.42).clamp(84.0, 132.0).floor() - gap * 2.0) / 3.0).max(20.0);
-+        let total = w * 3.0 + gap * 2.0;
-+        let x = self.head[0] + self.head[2] - total;
-+        [x + i as f32 * (w + gap), self.head[1] + 2.0, w.floor(), 14.0]
++        let [w, h] = PILL;
++        let [x, y, dw, dh] = self.dock;
++        let left = x + dw - 3.0 * w - 2.0 * PILL_GAP;
++        [left + i as f32 * (w + PILL_GAP), y + dh - h - 2.0, w, h]
++    }
++    /// The strip's width for text, left of the quick switches.
++    fn note_width(&self) -> f32 {
++        (self.pill(0)[0] - self.dock[0] - 10.0).max(60.0)
++    }
++    /// A slider's track in the row at `cell`: `[x, width]`.
++    pub(crate) fn track(&self, [x, _, w, _]: [f32; 4]) -> [f32; 2] {
++        match self.look {
++            Look::Cards => {
++                let tw = (w * 0.4).clamp(50.0, style::CONTROL_W).floor();
++                [x + w - style::INSET - tw, tw]
++            }
++            Look::Panel => [x + (w * 0.34).floor(), (w * 0.42).floor()],
++        }
      }
-     /// A row's control column: its button, tick box or slider.
-     pub(crate) fn track(&self) -> (f32, f32) {
-@@ -233,18 +264,36 @@ impl<P: Copy, S: Copy> Lines<P, S> {
- 
- /// The world or the menu's background, as vanilla's screens draw it.
- pub(crate) fn backdrop(batch: &mut HudBatch, atlas: &HudAtlas, in_world: bool) {
-+    // Liquid Glass on Black: nothing is drawn or captured behind the screen. The interface is the
-+    // glass, so the canvas is a flat, pitch-black void.
-+    let _ = in_world;
-     let (w, h) = (batch.width, batch.height);
--    ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
-+    style::fill(batch, atlas, [0.0, 0.0, w, h], style::void());
+-    /// A row's control column: its button, tick box or slider.
+-    pub(crate) fn track(&self) -> (f32, f32) {
+-        let x = self.list_x + self.list_w - style::INSET - style::CONTROL_W;
+-        (x, style::CONTROL_W)
++    /// The slider under the pointer at `x` in the row at `cell`: on its track, or just past an end.
++    fn on_track(&self, cell: [f32; 4], x: f32) -> bool {
++        let [tx, tw] = self.track(cell);
++        x >= tx - 6.0 && x <= tx + tw + 6.0
+     }
+     /// A slider's value for the pointer at `x`: the handle's middle follows it.
+-    pub(crate) fn slider_at(&self, x: f32) -> f64 {
+-        let (tx, tw) = self.track();
+-        ((f64::from(x) - f64::from(tx) - 5.0) / (f64::from(tw) - 10.0)).clamp(0.0, 1.0)
++    pub(crate) fn slider_at(&self, cell: [f32; 4], x: f32) -> f64 {
++        let [tx, tw] = self.track(cell);
++        let run = f64::from(tw - 2.0 * style::HANDLE);
++        (f64::from(x - tx - style::HANDLE) / run).clamp(0.0, 1.0)
++    }
++    /// The box of a stepped value in the panel's row at `cell`.
++    fn stepper(&self, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
++        let bw = STEPPER_W.min(w * 0.5);
++        [x + w - style::INSET - bw, y, bw, h]
+     }
+-    /// A row's whole width at `y`.
+-    pub(crate) fn row(&self, y: f32) -> [f32; 4] {
+-        [self.list_x, y, self.list_w, style::ROW]
++    /// Whether a press at `x` on a stepped value steps it back: the panel's left arrow.
++    fn steps_back(&self, cell: [f32; 4], x: f32) -> bool {
++        let [bx, ..] = self.stepper(cell);
++        self.look == Look::Panel && x >= bx - 8.0 && x < bx + STEPPER_BACK
++    }
++    /// Where a line of the list is on screen, scrolled by `scroll`.
++    pub(crate) fn cell<P, S>(&self, line: &Line<P, S>, scroll: f32) -> [f32; 4] {
++        [line.x, self.top + line.y - scroll, line.w, line.h]
+     }
  }
  
- /// The mark and the screen's name over the search field.
- pub(crate) fn mark(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, title: &str) {
+-/// A line of the list at `y` in its content: a page's name (only while
+-/// searching, which shows every page), a group's name with the height of the
+-/// panel its rows sit on, or a setting.
++/// A line of the list, `y` in its content: a page's name (only while searching, which shows every
++/// page), a group's name, or a setting, which may be one of two side by side.
+ #[derive(Clone, Copy)]
+ pub(crate) struct Line<P, S> {
++    pub(crate) x: f32,
+     pub(crate) y: f32,
++    pub(crate) w: f32,
++    pub(crate) h: f32,
+     pub(crate) page: P,
+-    pub(crate) group: Option<(&'static str, f32)>,
++    pub(crate) group: Option<&'static str>,
+     pub(crate) setting: Option<S>,
+ }
+-impl<P, S> Line<P, S> {
+-    pub(crate) fn h(&self) -> f32 {
+-        match (&self.setting, self.group) {
+-            (Some(_), _) => style::ROW,
+-            // An untitled group (`Lines::group` with no name) takes no room over its rows.
+-            (None, Some(("", _))) => 0.0,
+-            (None, Some(_)) => style::GROUP_ROW,
+-            (None, None) => style::PAGE_ROW,
+-        }
+-    }
+-}
+ 
+ /// Lays lines out from the top.
+ pub(crate) struct Lines<P, S> {
+     lines: Vec<Line<P, S>>,
++    look: Look,
++    x: f32,
++    w: f32,
+     y: f32,
+ }
+ impl<P: Copy, S: Copy> Lines<P, S> {
+-    pub(crate) fn new() -> Self {
++    pub(crate) fn new(cols: &Columns) -> Self {
+         Self {
+             lines: Vec::new(),
++            look: cols.look,
++            x: cols.list_x,
++            w: cols.list_w,
+             y: 0.0,
+         }
+     }
++    /// A line right across at `y`, which goes down past it.
++    fn across(&mut self, page: P, group: Option<&'static str>, setting: Option<S>, h: f32) {
++        self.lines.push(Line {
++            x: self.x,
++            y: self.y,
++            w: self.w,
++            h,
++            page,
++            group,
++            setting,
++        });
++        self.y += h;
++    }
+     /// A page's name over its matches, while searching.
+     pub(crate) fn page(&mut self, page: P) {
+         if !self.lines.is_empty() {
+             self.y += style::PAGE_GAP;
+         }
+-        self.lines.push(Line {
+-            y: self.y,
+-            page,
+-            group: None,
+-            setting: None,
+-        });
+-        self.y += style::PAGE_ROW;
++        self.across(page, None, None, style::PAGE_ROW);
+     }
+-    /// A named group of rows; an empty name draws none, and takes no room over the rows.
+-    pub(crate) fn group(&mut self, page: P, name: &'static str, rows: Vec<S>) {
+-        let line = Line {
+-            y: self.y,
+-            page,
+-            group: Some((name, rows.len() as f32 * style::ROW)),
+-            setting: None,
+-        };
+-        self.y += line.h();
+-        self.lines.push(line);
+-        for setting in rows {
++    /// A named group of rows, each with whether it is a line to read, which takes the whole width;
++    /// an empty name draws none, and takes no room over the rows.
++    pub(crate) fn group(&mut self, page: P, name: &'static str, rows: Vec<(S, bool)>) {
++        if !name.is_empty() {
++            self.across(page, Some(name), None, style::GROUP_ROW);
++        }
++        if self.look == Look::Panel {
++            for (setting, _) in rows {
++                self.across(page, None, Some(setting), style::ROW);
++            }
++            self.y += style::GROUP_GAP;
++            return;
++        }
++        let two = self.w >= TWO_COLUMNS;
++        let half = ((self.w - style::CARD_GAP) / 2.0).floor();
++        // A card waits at the left for the one beside it.
++        let mut beside = false;
++        for (setting, note) in rows {
++            if note || !two {
++                if beside {
++                    self.y += style::CARD_H + style::CARD_GAP;
++                    beside = false;
++                }
++                let h = if note { style::NOTE_ROW } else { style::CARD_H };
++                self.across(page, None, Some(setting), h);
++                self.y += style::CARD_GAP;
++                continue;
++            }
+             self.lines.push(Line {
++                x: if beside {
++                    self.x + self.w - half
++                } else {
++                    self.x
++                },
+                 y: self.y,
++                w: half,
++                h: style::CARD_H,
+                 page,
+                 group: None,
+                 setting: Some(setting),
+             });
+-            self.y += style::ROW;
++            if beside {
++                self.y += style::CARD_H + style::CARD_GAP;
++            }
++            beside = !beside;
++        }
++        if beside {
++            self.y += style::CARD_H + style::CARD_GAP;
+         }
+         self.y += style::GROUP_GAP;
+     }
+     /// The lines and the content's height.
+     pub(crate) fn finish(self) -> (Vec<Line<P, S>>, f32) {
+-        (self.lines, (self.y - style::GROUP_GAP).max(0.0))
++        let content = self.lines.iter().map(|l| l.y + l.h).fold(0.0, f32::max);
++        (self.lines, content)
+     }
+ }
+ 
+-/// The world or the menu's background, as vanilla's screens draw it.
+-pub(crate) fn backdrop(batch: &mut HudBatch, atlas: &HudAtlas, in_world: bool) {
+-    let (w, h) = (batch.width, batch.height);
+-    ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
+-}
+-
+-/// The mark and the screen's name over the search field.
+-pub(crate) fn mark(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, title: &str) {
 -    let (x, y) = (cols.side_x, cols.side_y);
 -    style::fill(batch, atlas, [x, y + 2.0, 6.0, 6.0], style::accent());
 -    let sunrise = Text::literal("Sunrise");
 -    batch.text_styled(atlas, &sunrise, x + 10.0, y, style::WHITE, true);
 -    let title = Text::literal(title);
 -    batch.text_styled(atlas, &title, x, y + 10.0, style::muted(), true);
-+    let (x, y) = (cols.rail[0] + 7.0, cols.rail[1] + 7.0);
-+    let w = (cols.rail[2] - 14.0).max(40.0);
-+    // The mark: the accent's tile with the wordmark on it, then the screen's own name under it.
-+    style::fill(batch, atlas, [x, y, 14.0, 14.0], style::accent());
-+    let volt = Text::literal("V+");
-+    batch.text_styled(
-+        atlas,
-+        &volt,
-+        x + 2.0,
-+        y + 3.0,
-+        rgba(4, 24, 26, 255),
-+        true,
-+    );
-+    let title = style::fit(atlas, title, w);
-+    batch.text_styled(atlas, &Text::literal(title), x, y + 18.0, style::WHITE, true);
-+    style::fill(
-+        batch,
-+        atlas,
-+        [x, y + 30.0, w, 1.0],
-+        style::head_rule(),
-+    );
++/// The screen's name at the top left: large on Video Settings, where it has the room.
++pub(crate) fn mark(
++    batch: &mut HudBatch,
++    atlas: &HudAtlas,
++    cols: &Columns,
++    title: &str,
++    room: f32,
++) {
++    let [x, y, _, h] = cols.head;
++    let wide = atlas.font.width(title);
++    if cols.look == Look::Panel && wide * 2.0 <= room {
++        let title = Text::literal(title);
++        let at = y + ((h - 16.0) / 2.0).floor();
++        ui::text_scaled(batch, atlas, &title, x, at, 2.0, style::WHITE);
++        return;
++    }
++    let title = Text::literal(style::fit(atlas, title, room));
++    let at = y + ((h - 8.0) / 2.0).floor();
++    batch.text_styled(atlas, &title, x, at, style::WHITE, true);
  }
  
- /// A page in the page list: the open page on a plate with the accent's bar beside it, the
-@@ -304,6 +353,7 @@ pub(crate) fn page_tab(
+-/// A page in the page list: the open page on a plate with the accent's bar beside it, the
+-/// others bare text. `has`: something to show under it.
++/// A page's tab: its icon and name, on a lavender pill while it is the open page. The panel's are
++/// segments of one bar. `has`: something to show under it.
+ pub(crate) fn page_tab(
+     batch: &mut HudBatch,
+     atlas: &HudAtlas,
+     rect: [f32; 4],
+     name: &str,
++    icon: Option<&'static [u8; 8]>,
+     (has, open, focused): (bool, bool, bool),
+     cursor: (f32, f32),
+ ) {
+@@ -303,41 +512,34 @@ pub(crate) fn page_tab(
+     if has {
          crate::widgets::target_as(rect, crate::widgets::Kind::Tab(open));
      }
++    let tint = |color| crate::widgets::scale_abgr_alpha(color, alpha);
      if open {
-+        // The open tab is a chip with the accent's bar under it, as the design's tab strip has.
-         style::fill(
-             batch,
-             atlas,
-@@ -329,7 +379,8 @@ pub(crate) fn page_tab(
-         ),
+-        style::fill(
+-            batch,
+-            atlas,
+-            rect,
+-            crate::widgets::scale_abgr_alpha(style::open(), alpha),
+-        );
+-        style::fill(
+-            batch,
+-            atlas,
+-            [px, py, 2.0, ph],
+-            crate::widgets::scale_abgr_alpha(style::accent(), alpha),
+-        );
++        style::soft_rect(batch, atlas, rect, tint(style::open()));
++    } else if hover {
++        style::soft_rect(batch, atlas, rect, tint(style::hover()));
+     }
+     let color = match label_text_color {
+         Some(argb) => crate::widgets::label_abgr_color(has, Some(argb), alpha),
+-        None => crate::widgets::scale_abgr_alpha(
+-            match (open || hover, has) {
+-                (true, _) => style::WHITE,
+-                (false, true) => style::soft(),
+-                (false, false) => style::muted(),
+-            },
+-            alpha,
+-        ),
++        None => tint(match (open || hover, has) {
++            (true, _) => style::WHITE,
++            (false, true) => style::soft(),
++            (false, false) => style::muted(),
++        }),
      };
++    let icon_w = if icon.is_some() { TAB_ICON } else { 0.0 };
++    let fitted = style::fit(atlas, effective_name, (pw - icon_w - 4.0).max(8.0));
++    let drawn_w = icon_w + atlas.font.width(&fitted);
++    let left = px + ((pw - drawn_w) / 2.0).floor().max(2.0);
++    if let Some(icon) = icon {
++        let color = if open { color } else { tint(style::accent()) };
++        let at = [left, py + ((ph - 8.0) / 2.0).floor()];
++        style::icon(batch, atlas, at, icon, color);
++    }
      let ty = py + ((ph - 8.0) / 2.0).floor();
 -    let shown = Text::literal(style::fit(atlas, effective_name, pw - 12.0));
-+    let fitted = style::fit(atlas, effective_name, pw - 14.0);
+-    batch.text_styled(atlas, &shown, px + 8.0, ty, color, true);
 +    let shown = Text::literal(fitted);
-     batch.text_styled(atlas, &shown, px + 8.0, ty, color, true);
++    batch.text_styled(atlas, &shown, left + icon_w, ty, color, true);
      if focused {
-         style::ring(
-@@ -389,19 +440,93 @@ pub(crate) fn search_field(
+-        style::ring(
+-            batch,
+-            atlas,
+-            rect,
+-            crate::widgets::scale_abgr_alpha(style::WHITE, alpha),
+-        );
++        style::soft_ring(batch, atlas, rect, tint(style::WHITE));
      }
+ }
+ 
+@@ -355,7 +557,9 @@ pub(crate) fn search_field(
+     search.focused = focused;
+     let [x, y, _, h] = rect;
+     let clear = cols.clear();
+-    (search.x, search.y) = (x + 5.0, y + ((h - 8.0) / 2.0).floor());
++    let glass = [x + 5.0, y + ((h - 8.0) / 2.0).floor()];
++    style::magnifier(batch, atlas, glass, style::soft());
++    (search.x, search.y) = (x + 17.0, y + ((h - 8.0) / 2.0).floor());
+     search.width = clear[0] - search.x;
+     search.text_color = style::WHITE;
+     // The clear button isn't the field's: a click at the field's end must not press it.
+@@ -367,7 +571,8 @@ pub(crate) fn search_field(
+     }
+     if search.value.is_empty() && !focused {
+         let hint = Text::literal(search.message.clone());
+-        batch.text_styled(atlas, &hint, x + 5.0, search.y, style::muted(), true);
++        let hint = Text::literal(style::fit(atlas, &hint.plain(), rect[2] - 22.0));
++        batch.text_styled(atlas, &hint, search.x, search.y, style::muted(), true);
+     }
+     if !search.value.is_empty() {
+         let hover = ui::hovered(cursor, clear[0], clear[1], clear[2], clear[3]);
+@@ -384,26 +589,55 @@ pub(crate) fn search_field(
+             color,
+         );
+     }
+-    if focused {
+-        style::ring(batch, atlas, frame, style::WHITE);
+-    }
  }
  
 -/// The open page's name (or the search's) and rule, over its already-painted plate.
-+/// The open page's name (or the search's) in the plate's head, and the hairline under it that
-+/// parts the head from the rows.
- pub(crate) fn plate(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, heading: &str) {
+-pub(crate) fn plate(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, heading: &str) {
 -    let [px, py, pw, _] = cols.plate;
 -    let heading = Text::literal(style::fit(atlas, heading, pw - 24.0));
 -    batch.text_styled(atlas, &heading, px + 12.0, py + 10.0, style::WHITE, true);
-+    let [px, _, pw, _] = cols.plate;
-+    let room = (cols.head[2] * 0.52 - 8.0).max(40.0);
-+    let shown = style::fit(atlas, heading, room);
-+    batch.text_styled(
-+        atlas,
-+        &Text::literal(shown),
-+        cols.head[0] + 2.0,
-+        cols.head[1] + 2.0,
-+        style::WHITE,
-+        true,
-+    );
-     style::fill(
-         batch,
-         atlas,
+-    style::fill(
+-        batch,
+-        atlas,
 -        [px + 8.0, py + 24.0, pw - 16.0, 1.0],
-+        [px + 8.0, cols.tabs_bottom(), pw - 16.0, 1.0],
-         style::head_rule(),
-     );
- }
- 
-+/// A colour in the HUD's own order, `0xAABBGGRR`, for the switches' faces and rims.
-+const fn rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
-+    ((a as u32) << 24) | ((b as u32) << 16) | ((g as u32) << 8) | (r as u32)
-+}
-+
-+/// The three quick switches in the plate's head, right-aligned: `GUI` takes the on-screen
+-        style::head_rule(),
+-    );
++/// The three quick switches at the strip's right end: `GUI` takes the on-screen
 +/// controls off the screen and back, `MOUSE` the virtual pointer, `PRI` priority mode.
 +pub(crate) fn pills(
 +    batch: &mut HudBatch,
@@ -11918,38 +13090,23 @@ index a7fa05f5..e14c2577 100644
 +        let [x, y, w, h] = rect;
 +        let hover = ui::hovered(cursor, x, y, w, h);
 +        let lit = on[i];
-+        let face = if lit {
-+            rgba(111, 243, 214, 34)
-+        } else if hover {
-+            rgba(255, 255, 255, 28)
-+        } else {
-+            rgba(255, 255, 255, 14)
++        let face = match (lit, hover) {
++            (_, true) => style::hover(),
++            (true, false) => style::card(),
++            (false, false) => style::sheet(),
 +        };
-+        style::fill(batch, atlas, rect, face);
-+        style::ring(
++        style::soft_rect(batch, atlas, rect, face);
++        style::soft_ring(
 +            batch,
 +            atlas,
 +            rect,
-+            if lit {
-+                rgba(111, 243, 214, 170)
-+            } else if hover {
-+                rgba(255, 255, 255, 90)
-+            } else {
-+                rgba(255, 255, 255, 40)
-+            },
++            if lit { style::accent() } else { style::edge() },
 +        );
 +        // A dot says at a glance whether the switch is on, and the word what it switches.
-+        style::fill(
-+            batch,
-+            atlas,
-+            [x + 5.0, y + h / 2.0 - 2.0, 4.0, 4.0],
-+            if lit {
-+                style::accent()
-+            } else {
-+                rgba(255, 255, 255, 70)
-+            },
-+        );
-+        let text = style::fit(atlas, label, w - 16.0);
++        let dot = [x + 5.0, y + ((h - 4.0) / 2.0).floor(), 4.0, 4.0];
++        let color = if lit { style::accent() } else { style::muted() };
++        style::fill(batch, atlas, dot, color);
++        let text = style::fit(atlas, label, w - 14.0);
 +        batch.text_styled(
 +            atlas,
 +            &Text::literal(text),
@@ -11961,72 +13118,768 @@ index a7fa05f5..e14c2577 100644
 +        crate::widgets::record(label, rect, true);
 +        crate::widgets::widget_cursor(hover, true);
 +    }
-+}
-+
- /// The list, clipped to its view: each group's panel, then its names and rows on it. `row`
- /// draws a setting at its `y`; `page_name` names a page, in the player's language.
+ }
+ 
+-/// The list, clipped to its view: each group's panel, then its names and rows on it. `row`
+-/// draws a setting at its `y`; `page_name` names a page, in the player's language.
++/// The list, clipped to its view: its names, then each setting in its place. `row` draws a setting
++/// at its rectangle; `page_name` names a page, in the player's language.
  pub(crate) fn list<P: Copy, S: Copy>(
-@@ -417,11 +542,8 @@ pub(crate) fn list<P: Copy, S: Copy>(
+     batch: &mut HudBatch,
+     atlas: &HudAtlas,
+@@ -411,35 +645,25 @@ pub(crate) fn list<P: Copy, S: Copy>(
+     lines: &[Line<P, S>],
+     scroll: f32,
+     page_name: impl Fn(P) -> String,
+-    mut row: impl FnMut(&mut HudBatch, S, f32),
++    mut row: impl FnMut(&mut HudBatch, S, [f32; 4]),
+ ) {
+     let start = batch.vertices.len();
      let mark = crate::widgets::targets_mark();
-     let row_y = |line: &Line<P, S>| cols.top + line.y - scroll;
-     let shows = |y: f32, h: f32| y + h > cols.top && y < cols.bottom;
+-    let row_y = |line: &Line<P, S>| cols.top + line.y - scroll;
+-    let shows = |y: f32, h: f32| y + h > cols.top && y < cols.bottom;
 -    // A group's first row, which has no rule over it.
 -    let mut first = false;
      for line in lines {
-         let y = row_y(line);
+-        let y = row_y(line);
 -        let after_name = std::mem::replace(&mut first, line.group.is_some());
-         if !shows(y, line.h()) {
+-        if !shows(y, line.h()) {
++        let cell @ [x, y, _, h] = cols.cell(line, scroll);
++        if y + h <= cols.top || y >= cols.bottom {
              continue;
          }
-@@ -435,10 +557,16 @@ pub(crate) fn list<P: Copy, S: Copy>(
-             batch.text_styled(atlas, &name, cols.list_x + 2.0, y + dy, color, true);
+         let Some(setting) = line.setting else {
+             let (name, color, dy) = match line.group {
+-                Some(("", _)) => continue,
+-                Some((name, _)) => (lang::get(name), style::muted(), 3.0),
+-                None => (page_name(line.page), style::accent(), 4.0),
++                Some(name) => (lang::get(name), style::accent(), 2.0),
++                None => (page_name(line.page), style::value(), 4.0),
+             };
+             let name = Text::literal(name);
+-            batch.text_styled(atlas, &name, cols.list_x + 2.0, y + dy, color, true);
++            batch.text_styled(atlas, &name, x + 3.0, y + dy, color, true);
              continue;
          };
 -        if !after_name {
 -            let rule = [cols.list_x + 8.0, y, cols.list_w - 16.0, 1.0];
 -            style::fill(batch, atlas, rule, style::row_rule());
 -        }
-+        // An inspector's list on the glass, whichever drawer paints it: one hairline under each
-+        // row, and nothing boxed round it, so the settings read as one ruled sheet rather than a
-+        // stack of cards.
-+        let [rx, ry, rw, rh] = cols.row(y);
-+        style::fill(
-+            batch,
-+            atlas,
-+            [rx + 2.0, ry + rh - 1.0, rw - 4.0, 1.0],
-+            style::row_rule(),
-+        );
-         row(batch, setting, y);
+-        row(batch, setting, y);
++        row(batch, setting, cell);
      }
      if lines.is_empty() {
-@@ -545,7 +673,7 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
-     ];
-     let active = live && (hover || focused || held);
-     if active {
--        let lit = [rect[0] + 2.0, y + 1.0, rect[2] - 4.0, style::ROW - 2.0];
-+        let lit = [rect[0] + 2.0, y + 3.0, rect[2] - 4.0, rect[3] - 6.0];
-         style::fill(batch, atlas, lit, style::hover());
+         let none = Text::literal(lang::get("No settings match."));
+@@ -498,14 +722,30 @@ pub(crate) fn slider_step(pos: f64, steps: Option<u32>, width: f32, forward: boo
      }
+ }
+ 
++/// What a row's setting is worked with.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub(crate) enum Control {
++    /// Nothing but the press: it opens or does something.
++    Press,
++    /// A value to read.
++    Read,
++    Switch(bool),
++    Slider(f32),
++    /// A value a press steps on.
++    Choice,
++    /// A binding, and whether it waits for its key.
++    Key(bool),
++}
++
+ /// A setting's row as the screen reads it.
+ pub(crate) struct RowView<'a> {
+     /// The whole caption ("Render Distance: 12 chunks"), for the narrator.
+     pub(crate) label: &'a str,
+     pub(crate) name: &'a str,
+     pub(crate) value: Option<&'a str>,
+-    pub(crate) switch: Option<bool>,
+-    pub(crate) slider: Option<f32>,
++    /// What it does, on its card.
++    pub(crate) about: &'a str,
++    pub(crate) control: Control,
+     /// Can be used now.
+     pub(crate) live: bool,
+     pub(crate) hover: bool,
+@@ -514,323 +754,213 @@ pub(crate) struct RowView<'a> {
+     pub(crate) held: bool,
+     /// Its slider's value changes from the keyboard (Enter pressed on it, `can_change_value`).
+     pub(crate) editing: bool,
+-    /// A key binding, drawn as a button rather than a value between arrows: whether it waits for
+-    /// its key.
+-    pub(crate) key: Option<bool>,
+ }
+ 
+-/// A setting's row at `y`, its name on the left and its control on the right.
+-pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32, view: &RowView) {
++/// A setting at `cell`: a card with its name and value over what it does, or a ruled row of the
++/// panel, its name at the left and its control at the right.
++pub(crate) fn row(
++    batch: &mut HudBatch,
++    atlas: &HudAtlas,
++    cols: &Columns,
++    cell: [f32; 4],
++    view: &RowView,
++) {
++    use crate::widgets::{EngineWidgetInput, ResolvedEngineWidget, WidgetBucket};
+     let &RowView {
+         label,
+         name,
+         value,
+-        switch,
+-        slider,
++        about,
++        control,
+         live,
+         hover,
+         focused,
+         held,
+         editing,
+-        key,
+     } = view;
+-    let rect = cols.row(y);
+-    let (tx, tw) = cols.track();
+-    let right = tx + tw;
+-    let control = [
+-        tx,
+-        y + (style::ROW - style::CONTROL_H) / 2.0,
+-        tw,
+-        style::CONTROL_H,
+-    ];
+-    let active = live && (hover || focused || held);
+-    if active {
+-        let lit = [rect[0] + 2.0, y + 1.0, rect[2] - 4.0, style::ROW - 2.0];
+-        style::fill(batch, atlas, lit, style::hover());
+-    }
      // AbstractSliderButton.handleCursor: a dragged slider resizes, buttons point.
-@@ -676,7 +804,7 @@ pub(crate) fn row(batch: &mut HudBatch, atlas: &HudAtlas, cols: &Columns, y: f32
-         style::ring(
-             batch,
-             atlas,
+-    if slider.is_some() {
++    if matches!(control, Control::Slider(_)) {
+         crate::widgets::slider_cursor(hover, live, held);
+     } else {
+         crate::widgets::widget_cursor(hover, live);
+     }
++    let [tx, tw] = cols.track(cell);
+     // The control socket's widget tree, the narrator and a controller's focus.
+-    let kind = match slider {
+-        Some(value) => crate::widgets::Kind::Slider {
++    let kind = match control {
++        Control::Slider(value) => crate::widgets::Kind::Slider {
+             value,
+-            track: [tx + 5.0, tw - 10.0],
++            track: [tx + style::HANDLE, tw - 2.0 * style::HANDLE],
+         },
+-        None => crate::widgets::Kind::Button,
++        _ => crate::widgets::Kind::Button,
+     };
+-    crate::widgets::record_as(label, rect, live, kind);
++    crate::widgets::record_as(label, cell, live, kind);
+     crate::widgets::narratable(|| {
+-        match (switch, slider) {
+-            (Some(on), _) => crate::widgets::Narratable::checkbox(name.to_owned(), on, rect, live),
+-            (_, Some(_)) => crate::widgets::Narratable::slider(label.to_owned(), rect, live),
+-            _ => crate::widgets::Narratable::button(label.to_owned(), rect, live),
++        match control {
++            Control::Switch(on) => {
++                crate::widgets::Narratable::checkbox(name.to_owned(), on, cell, live)
++            }
++            Control::Slider(_) => crate::widgets::Narratable::slider(label.to_owned(), cell, live),
++            _ => crate::widgets::Narratable::button(label.to_owned(), cell, live),
+         }
+         .hovered(hover)
+         .focused(focused)
+     });
+     if live {
+-        crate::widgets::target_as(rect, kind);
+-    }
+-    let color = if live { style::WHITE } else { style::muted() };
+-    let soft = if live { style::soft() } else { style::muted() };
+-    let ty = y + ((style::ROW - 8.0) / 2.0).floor();
+-    let lit = live && (hover || held || focused);
+-    let left = rect[0] + style::INSET;
+-    // An action (Calibrate...) is a button across the row, as vanilla's lists have them.
+-    if switch.is_none() && slider.is_none() && value.is_none() {
+-        let wide = [left, control[1], right - left, style::CONTROL_H];
+-        style::button(batch, atlas, wide, &Text::literal(name), (lit, live, false));
++        crate::widgets::target_as(cell, kind);
++    }
++    // A mod may hide the control, or change its text, colour and place (`row_widget_spec` names
++    // the same control for a press).
++    let value = value.unwrap_or_default();
++    let (bucket, said) = match control {
++        Control::Read => (WidgetBucket::Button, Some(Text::literal(label))),
++        Control::Press => (WidgetBucket::Button, Some(Text::literal(name))),
++        Control::Switch(_) => (WidgetBucket::Checkbox, None),
++        Control::Slider(_) => (WidgetBucket::Slider, Some(Text::literal(value))),
++        Control::Choice | Control::Key(_) => (WidgetBucket::Button, Some(Text::literal(value))),
++    };
++    let resolved = crate::widgets::resolve_engine_widget(EngineWidgetInput {
++        bucket,
++        rect: cell,
++        label: said.as_ref(),
++        explicit_key: None,
++        active: live,
++        hovered: hover,
++        focused,
++        tab_order_group: 0,
++    });
++    let (cell, message, live, hover, alpha, argb) = match resolved {
++        ResolvedEngineWidget::Skip => return,
++        ResolvedEngineWidget::Unchanged => (cell, None, live, hover, 1.0, None),
++        ResolvedEngineWidget::Draw(props) => (
++            props.rect,
++            props.message.as_ref().map(Text::plain),
++            props.active,
++            props.hovered,
++            props.alpha,
++            props.label_text_color,
++        ),
++    };
++    let (name, value) = match (&message, control) {
++        (Some(text), Control::Read | Control::Press) => (text.as_str(), value),
++        (Some(text), _) => (name, text.as_str()),
++        (None, _) => (name, value),
++    };
++    let tint = |color| crate::widgets::scale_abgr_alpha(color, alpha);
++    let [x, y, w, h] = cell;
++    let [tx, tw] = cols.track(cell);
++    let (left, right) = (x + style::INSET, x + w - style::INSET);
++    let lit = live && (hover || focused || held);
++    let paint = (lit, live, alpha);
++    let ink = |color| match argb {
++        Some(argb) => crate::widgets::label_abgr_color(live, Some(argb), alpha),
++        None => tint(if live { color } else { style::muted() }),
++    };
++    let write = |batch: &mut HudBatch, text: &str, x: f32, y: f32, color: u32| {
++        batch.text_styled(atlas, &Text::literal(text), x, y, color, true);
++    };
++    // A value gives way to its name on a narrow card.
++    let value = style::fit(atlas, value, (w * 0.55).floor());
++    let vw = atlas.font.width(&value);
++    let card = cols.look == Look::Cards;
++    if card {
++        let face = if lit { style::hover() } else { style::card() };
++        style::soft_rect(batch, atlas, cell, tint(face));
+     } else {
+-        let value = value.unwrap_or_default();
+-        let vw = atlas.font.width(value);
+-        // Where the control starts, and the value's text for a slider at rest.
+-        let start = match (switch, slider) {
+-            (Some(_), _) => right - style::CONTROL_H,
+-            (None, Some(_)) if active => tx,
+-            (None, Some(_)) => right - vw,
+-            (None, None) => right - vw - 18.0,
+-        };
+-        match (switch, slider) {
+-            (Some(on), _) => style::checkbox(batch, atlas, right, y, on, (lit, live)),
+-            // A slider shows its track, the value on it, while it is pointed at, focused or held.
+-            (None, Some(position)) => {
+-                let value = Text::literal(value);
+-                if active {
+-                    let states = style::SliderState {
+-                        hover,
+-                        focused,
+-                        editing,
+-                        held,
+-                        live,
+-                    };
+-                    style::slider(batch, atlas, control, &value, position, states);
+-                } else {
+-                    match crate::widgets::resolve_engine_widget(crate::widgets::EngineWidgetInput {
+-                        bucket: crate::widgets::WidgetBucket::Slider,
+-                        rect: control,
+-                        label: Some(&value),
+-                        explicit_key: None,
+-                        active: live,
+-                        hovered: hover,
+-                        focused,
+-                        tab_order_group: 0,
+-                    }) {
+-                        crate::widgets::ResolvedEngineWidget::Skip => {}
+-                        crate::widgets::ResolvedEngineWidget::Unchanged => {
+-                            batch.text_styled(atlas, &value, start, ty, soft, true);
+-                        }
+-                        crate::widgets::ResolvedEngineWidget::Draw(props) => {
+-                            let shown_val = props.message.as_ref().unwrap_or(&value);
+-                            let val_w = atlas.font.width_text(shown_val);
+-                            let vx = props.rect[0] + props.rect[2] - val_w;
+-                            let vy = props.rect[1] + ((props.rect[3] - 8.0) / 2.0).floor();
+-                            let val_color = match props.label_text_color {
+-                                Some(argb) => crate::widgets::label_abgr_color(
+-                                    props.active,
+-                                    Some(argb),
+-                                    props.alpha,
+-                                ),
+-                                None => crate::widgets::scale_abgr_alpha(
+-                                    if props.active {
+-                                        style::soft()
+-                                    } else {
+-                                        style::muted()
+-                                    },
+-                                    props.alpha,
+-                                ),
+-                            };
+-                            batch.text_styled(atlas, shown_val, vx, vy, val_color, true);
+-                        }
+-                    }
+-                }
+-            }
+-            (None, None) if key.is_some() => {
+-                let value = Text::literal(value);
+-                let value = match key {
+-                    Some(true) => value.with_color(crate::text::YELLOW),
+-                    _ => value,
+-                };
+-                let chip = [start, y + 3.0, vw + 18.0, 14.0];
+-                style::button(batch, atlas, chip, &value, (lit, live, false));
+-            }
+-            (None, None) => {
+-                let value = Text::literal(value);
+-                style::cycler(
+-                    batch,
+-                    atlas,
+-                    [start, y + 3.0, vw + 18.0, 14.0],
+-                    &value,
+-                    (lit, live),
+-                );
+-            }
++        if lit {
++            let inner = [x + 1.0, y + 1.0, w - 2.0, h - 3.0];
++            style::soft_rect(batch, atlas, inner, tint(style::hover()));
++        }
++        let rule = [x + 4.0, y + h - 1.0, w - 8.0, 1.0];
++        style::fill(batch, atlas, rule, tint(style::row_rule()));
++    }
++    // A card with nothing to say under its name has the name in its middle.
++    let bare = about.is_empty() && !matches!(control, Control::Slider(_));
++    let ty = match (card, bare) {
++        (true, false) => y + 7.0,
++        _ => y + ((h - 8.0) / 2.0).floor(),
++    };
++    // Where the control begins: the name ends before it.
++    let end = match control {
++        Control::Switch(on) => {
++            let (top, wide) = if card { (ty - 1.0, 20.0) } else { (ty - 2.0, 24.0) };
++            style::toggle(batch, atlas, [right, top], on, !card, paint);
++            right - wide
++        }
++        Control::Slider(position) => {
++            let at = if card { y + 22.0 } else { y + ((h - 4.0) / 2.0).floor() };
++            let paint = (held || editing, live, alpha);
++            style::track(batch, atlas, [tx, at, tw], position, !card, paint);
++            write(batch, &value, right - vw, ty, ink(style::value()));
++            if card { right - vw } else { tx }
++        }
++        Control::Choice if card => {
++            let chip = [right - 12.0, ty - 2.0, 12.0, 12.0];
++            style::arrow_chip(batch, atlas, chip, paint);
++            write(batch, &value, right - 17.0 - vw, ty, ink(style::value()));
++            right - 17.0 - vw
++        }
++        Control::Choice => {
++            let [bx, _, bw, _] = cols.stepper(cell);
++            let color = tint(if live { style::accent() } else { style::muted() });
++            let ay = y + ((h - 8.0) / 2.0).floor();
++            style::arrow(batch, atlas, [bx, ay], false, color);
++            style::arrow(batch, atlas, [bx + bw - 4.0, ay], true, color);
++            let value = style::fit(atlas, &value, bw - 16.0);
++            let vw = atlas.font.width(&value);
++            let at = bx + ((bw - vw) / 2.0).floor();
++            write(batch, &value, at, ty, ink(style::value()));
++            bx
++        }
++        Control::Key(waiting) => {
++            let chip = [right - vw - 12.0, ty - 3.0, vw + 12.0, 14.0];
++            let edge = if waiting { style::accent() } else { style::edge() };
++            style::soft_rect(batch, atlas, chip, tint(style::sheet()));
++            style::soft_ring(batch, atlas, chip, tint(edge));
++            write(batch, &value, chip[0] + 6.0, ty, ink(style::value()));
++            chip[0]
++        }
++        Control::Press => {
++            let chip = [right - 12.0, y + ((h - 12.0) / 2.0).floor(), 12.0, 12.0];
++            style::arrow_chip(batch, atlas, chip, paint);
++            chip[0]
++        }
++        Control::Read => {
++            write(batch, &value, right - vw, ty, ink(style::value()));
++            right - vw
+         }
+-        // The name, cut short before the control where a translation runs long.
+-        let shown = Text::literal(style::fit(atlas, name, start - 6.0 - left));
+-        batch.text_styled(atlas, &shown, left, ty, color, true);
++    };
++    // The name, cut short before the control where a translation runs long.
++    let shown = style::fit(atlas, name, (end - 6.0 - left).max(12.0));
++    write(batch, &shown, left, ty, ink(style::WHITE));
++    if card && !about.is_empty() {
++        let until = match control {
++            Control::Slider(_) => tx - 6.0,
++            Control::Press => end - 6.0,
++            _ => right,
++        };
++        let shown = style::fit(atlas, about, (until - left).max(12.0));
++        let color = tint(if live { style::soft() } else { style::muted() });
++        write(batch, &shown, left, y + 19.0, color);
+     }
+     if focused {
+-        style::ring(
+-            batch,
+-            atlas,
 -            [rect[0] + 1.0, y, rect[2] - 2.0, style::ROW],
-+            [rect[0] + 1.0, y + 2.0, rect[2] - 2.0, style::ROW - 4.0],
-             style::WHITE,
+-            style::WHITE,
+-        );
++        style::soft_ring(batch, atlas, cell, tint(style::WHITE));
+     }
+ }
+ 
+-/// A binding's reset button, at the end of its row at `y`.
+-fn reset_rect(cols: &Columns, y: f32) -> [f32; 4] {
+-    let right = cols.list_x + cols.list_w - RESET_INSET;
+-    [right - RESET_W, y + RESET_INSET, RESET_W, style::CONTROL_H]
++/// A binding's reset button, at the end of its row at `cell`.
++fn reset_rect([x, y, w, h]: [f32; 4]) -> [f32; 4] {
++    [x + w - RESET_W, y + h - style::CONTROL_H, RESET_W, style::CONTROL_H]
+ }
+ 
+ /// What a row takes the focus and a press on: all of it but a binding's reset.
+-fn row_rect<R>(row: &Row<R>, cols: &Columns, y: f32) -> [f32; 4] {
++fn row_rect<R>(row: &Row<R>, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
+     let resets = row.binding().is_some_and(|b| b.reset.shown());
+-    short_of_reset(cols, y, resets)
+-}
+-/// The row at `y`, short of its reset button where it has one.
+-fn short_of_reset(cols: &Columns, y: f32, resets: bool) -> [f32; 4] {
+-    let [x, y, w, h] = cols.row(y);
+     let w = if resets { w - RESET_W - RESET_GAP } else { w };
+     [x, y, w, h]
+ }
+ 
+-/// A row's lit background while it is pointed at or focused.
+-fn lit(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, _]: [f32; 4]) {
+-    style::fill(
+-        batch,
+-        atlas,
+-        [x + 2.0, y + 1.0, w - 4.0, style::ROW - 2.0],
+-        style::hover(),
+-    );
+-}
+-
+-/// A value to read ([`Value::Read`]) at `y`: its name, and the value at the right, cut short to
+-/// fit; greyed, and no controller target, when it isn't `live`. `(label, name, value)`;
+-/// `(hover, focused, live)`.
+-fn read_row(
+-    batch: &mut HudBatch,
+-    atlas: &HudAtlas,
+-    cols: &Columns,
+-    y: f32,
+-    (label, name, value): (&str, &str, &str),
+-    (hover, focused, live): (bool, bool, bool),
+-) {
+-    let orig_rect = cols.row(y);
+-    let label_text = Text::literal(label);
+-    let (rect, message, live, hover, alpha, label_text_color, tab_order_group, tooltip_hint) =
+-        match crate::widgets::resolve_engine_widget(crate::widgets::EngineWidgetInput {
+-            bucket: crate::widgets::WidgetBucket::Button,
+-            rect: orig_rect,
+-            label: Some(&label_text),
+-            explicit_key: None,
+-            active: live,
+-            hovered: hover,
+-            focused,
+-            tab_order_group: 0,
+-        }) {
+-            crate::widgets::ResolvedEngineWidget::Skip => return,
+-            crate::widgets::ResolvedEngineWidget::Unchanged => {
+-                (orig_rect, None, live, hover, 1.0, None, 0, None)
+-            }
+-            crate::widgets::ResolvedEngineWidget::Draw(props) => (
+-                props.rect,
+-                props.message,
+-                props.active,
+-                props.hovered,
+-                props.alpha,
+-                props.label_text_color,
+-                props.tab_order_group,
+-                props.tooltip_narration,
+-            ),
+-        };
+-    let override_plain = message.as_ref().map(Text::plain);
+-    let record_label = override_plain.as_deref().unwrap_or(label);
+-    let draw_name = override_plain.as_deref().unwrap_or(name);
+-    crate::widgets::record(record_label, rect, live);
+-    crate::widgets::narratable(|| {
+-        let mut n = crate::widgets::Narratable::button(record_label.to_owned(), rect, live)
+-            .hovered(hover)
+-            .focused(focused)
+-            .order(tab_order_group);
+-        if let Some(hint) = tooltip_hint.clone() {
+-            n = n.hint(hint);
+-        }
+-        n
+-    });
+-    if live {
+-        crate::widgets::target(rect);
+-    }
+-    if live && (hover || focused) {
+-        lit(batch, atlas, rect);
+-    }
+-    let ty = rect[1] + ((rect[3] - 8.0) / 2.0).floor();
+-    let left = rect[0] + style::INSET;
+-    let name_w = atlas.font.width(draw_name);
+-    let shown = Text::literal(draw_name.to_owned());
+-    let (color, soft) = match label_text_color {
+-        Some(argb) => {
+-            let c = crate::widgets::label_abgr_color(live, Some(argb), alpha);
+-            (c, c)
+-        }
+-        None => {
+-            let (c, s) = if live {
+-                (style::WHITE, style::soft())
+-            } else {
+-                (style::muted(), style::muted())
+-            };
+-            (
+-                crate::widgets::scale_abgr_alpha(c, alpha),
+-                crate::widgets::scale_abgr_alpha(s, alpha),
+-            )
+-        }
+-    };
+-    batch.text_styled(atlas, &shown, left, ty, color, true);
+-    let room = rect[2] - 2.0 * style::INSET - name_w - 8.0;
+-    let value = style::fit(atlas, value, room);
+-    let vx = rect[0] + rect[2] - style::INSET - atlas.font.width(&value);
+-    batch.text_styled(atlas, &Text::literal(value), vx, ty, soft, true);
+-    if focused {
+-        style::ring(
+-            batch,
+-            atlas,
+-            [rect[0] + 1.0, rect[1], rect[2] - 2.0, rect[3]],
+-            crate::widgets::scale_abgr_alpha(style::WHITE, alpha),
+-        );
+-    }
+-}
+-
+-/// Lines a screen shows under its page list (`Screen::side`), from the place of the `below`th page.
+-fn side_lines(
+-    batch: &mut HudBatch,
+-    atlas: &HudAtlas,
+-    cols: &Columns,
+-    below: usize,
+-    lines: &[String],
+-) {
+-    let [x, y, w, _] = cols.page(below);
+-    for (i, line) in lines.iter().enumerate() {
+-        let rect = [
+-            x + SIDE_INSET,
+-            y + SIDE_INSET + i as f32 * SIDE_LINE_H,
+-            w - 2.0 * SIDE_INSET,
+-            8.0,
+-        ];
+-        crate::widgets::record(line, rect, false);
+-        let shown = Text::literal(style::fit(atlas, line, rect[2]));
+-        batch.text_styled(atlas, &shown, rect[0], rect[1], style::muted(), true);
+-    }
+-}
+-/// A line under the page list: its inset, and its height.
+-const SIDE_INSET: f32 = 2.0;
+-const SIDE_LINE_H: f32 = 10.0;
+-/// A line naming a section of the page list, from the top of its place.
+-const HEADING_Y: f32 = 6.0;
++/// A line naming a section of the page list, from its place's left edge.
++const HEADING_INSET: f32 = 2.0;
+ /// What the narrator and the widget tree call the collapsed row's arrows: vanilla's words.
+ const PREVIOUS_PAGE: &str = "spectatorMenu.previous_page";
+ const NEXT_PAGE: &str = "spectatorMenu.next_page";
+@@ -845,7 +975,7 @@ pub(crate) enum Part {
+     Next,
+ }
+ 
+-/// A page list that scrolls: the first page in view, how many pages it lists, and how many
++/// A row of tabs that scrolls: the first page in view, how many pages it lists, and how many
+ /// fit, one a place.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub(crate) struct PageWindow {
+@@ -864,11 +994,14 @@ impl PageWindow {
+             self.first
+         }
+     }
+-    /// The track of its scroller, at the column's right edge beside the places in view.
+-    fn track(self, cols: &Columns) -> [f32; 4] {
+-        let [x, y, w, _] = cols.page(0);
+-        let h = self.room as f32 * PAGE_STEP - (PAGE_STEP - cols.page(0)[3]);
+-        [x + w - style::SCROLLER_W, y, style::SCROLLER_W, h]
++    /// The first page in view a turn on (`next`) or back: all but one page is new.
++    fn turned(self, next: bool) -> usize {
++        let step = (self.room - 1).max(1);
++        if next {
++            (self.first + step).min(self.count - self.room)
++        } else {
++            self.first.saturating_sub(step)
++        }
+     }
+ }
+ 
+@@ -883,7 +1016,7 @@ pub(crate) struct PageList<P> {
+     strip: Option<(tabs::Strip, P)>,
+     /// The page it lights.
+     lit: Option<P>,
+-    /// How many places it takes down the column.
++    /// How many places it takes along the row.
+     used: usize,
+     /// A list of pages with no section lines that doesn't fit scrolls instead (`PageWindow`):
+     /// `places` then holds only the pages in view.
+@@ -968,9 +1101,10 @@ fn strip_place(
+     }
+ }
+ 
+-/// A line naming the section of the page list under it, at the place `rect`.
+-fn heading(batch: &mut HudBatch, atlas: &HudAtlas, text: &str, [x, y, w, _]: [f32; 4]) {
+-    let rect = [x + SIDE_INSET, y + HEADING_Y, w - 2.0 * SIDE_INSET, 8.0];
++/// A line naming the section of the page list after it, at the place `rect`.
++fn heading(batch: &mut HudBatch, atlas: &HudAtlas, text: &str, [x, y, w, h]: [f32; 4]) {
++    let top = y + ((h - 8.0) / 2.0).floor();
++    let rect = [x + HEADING_INSET, top, w - 2.0 * HEADING_INSET, 8.0];
+     crate::widgets::record(text, rect, false);
+     let shown = Text::literal(style::fit(atlas, text, rect[2]));
+     batch.text_styled(atlas, &shown, rect[0], rect[1], style::muted(), true);
+@@ -1019,8 +1153,8 @@ pub(crate) fn dock_note(
+     text: String,
+     color: u32,
+ ) {
+-    let [x, y, w, _] = cols.dock;
+-    let lines = atlas.font.split(&Text::literal(text), w - 24.0);
++    let [x, y, ..] = cols.dock;
++    let lines = atlas.font.split(&Text::literal(text), cols.note_width());
+     let cut = lines.len() > cols.note_lines;
+     for (i, line) in lines.iter().take(cols.note_lines).enumerate() {
+         let marked =
+@@ -1028,24 +1162,24 @@ pub(crate) fn dock_note(
+         batch.text_styled(
+             atlas,
+             marked.as_ref().unwrap_or(line),
+-            x + 12.0,
+-            y + 20.0 + i as f32 * NOTE_LINE_H,
++            x,
++            y + DOCK_NOTE_Y + i as f32 * NOTE_LINE_H,
+             color,
+             true,
          );
      }
-@@ -705,7 +833,7 @@ fn lit(batch: &mut HudBatch, atlas: &HudAtlas, [x, y, w, _]: [f32; 4]) {
-     style::fill(
+ }
+ 
+-/// Done, Undo or Apply at the foot of the page list, registered for a controller. Its label
+-/// leaves `room` at its left for an overlay glyph when requested.
++/// Done, Undo or Apply in the top bar, or a one-press choice under the tabs, registered for a
++/// controller.
+ pub(crate) fn foot_button(
+     batch: &mut HudBatch,
+     atlas: &HudAtlas,
+     rect: [f32; 4],
+     label: &Text,
+     cursor: (f32, f32),
+-    (focused, primary): (bool, bool),
+-    room: f32,
++    focused: bool,
++    tone: style::Tone,
+ ) {
+     let [x, y, w, h] = rect;
+     let orig_hovered = ui::hovered(cursor, x, y, w, h);
+@@ -1056,7 +1190,7 @@ pub(crate) fn foot_button(
+         explicit_key: None,
+         active: true,
+         hovered: orig_hovered,
+-        focused: primary || focused,
++        focused: tone == style::Tone::Primary || focused,
+         tab_order_group: 0,
+     }) {
+         crate::widgets::ResolvedEngineWidget::Skip => return,
+@@ -1091,27 +1225,30 @@ pub(crate) fn foot_button(
+     if active {
+         crate::widgets::target(draw_rect);
+     }
+-    style::button_with_room_resolved(
++    style::button_resolved(
          batch,
          atlas,
--        [x + 2.0, y + 1.0, w - 4.0, style::ROW - 2.0],
-+        [x + 2.0, y + 3.0, w - 4.0, style::ROW - 6.0],
-         style::hover(),
+         draw_rect,
+         draw_label,
+         (hover, active),
+-        room,
++        tone,
+         props.as_ref(),
      );
++    if focused {
++        style::soft_ring(batch, atlas, draw_rect, style::WHITE);
++    }
  }
-@@ -1594,6 +1722,8 @@ pub(crate) trait Hosted {
+ 
+-/// Of the rows (their target, `y` and whether they can take the focus), those the keys reach.
+-/// Tab reaches all. The arrows (`near`) only reach the rows in view and the next live one past
+-/// either edge, which scrolls in, over any greyed ones: a row farther out sits under the tabs or
+-/// the buttons and would take the step from them.
++/// Of the rows (their target, where they are and whether they can take the focus), those the keys
++/// reach. Tab reaches all. The arrows (`near`) only reach the rows in view and the next live one
++/// past either edge, which scrolls in, over any greyed ones: a row farther out sits under the
++/// tabs or the strip and would take the step from them.
+ pub(crate) fn reach<T>(
+-    rows: &[(T, f32, bool)],
++    rows: &[(T, [f32; 4], bool)],
+     cols: &Columns,
+     near: bool,
+ ) -> std::ops::Range<usize> {
+-    let in_view = |y: f32| y + style::ROW > cols.top && y < cols.bottom;
++    let in_view = |[_, y, _, h]: [f32; 4]| y + h > cols.top && y < cols.bottom;
+     match rows.iter().position(|r| in_view(r.1)) {
+         Some(first) if near => {
+             let last = rows.iter().rposition(|r| in_view(r.1)).unwrap_or(first);
+@@ -1153,7 +1290,7 @@ pub(crate) fn arrow_step<T: Copy>(
+         None => {
+             let mut rows = controls.iter().enumerate().filter(|(_, (t, _))| is_row(*t));
+             let pick = if key == K::ArrowUp {
+-                rows.rfind(|(_, (_, [_, y, ..]))| *y + style::ROW <= cols.bottom)
++                rows.rfind(|(_, (_, [_, y, _, h]))| *y + *h <= cols.bottom)
+             } else {
+                 rows.find(|(_, (_, [_, y, ..]))| *y >= cols.top)
+             };
+@@ -1288,8 +1425,6 @@ const SHARED: &str = "This button also does: %s";
+ /// A binding's reset button at the row's end, and the gap left before it.
+ const RESET_W: f32 = 36.0;
+ const RESET_GAP: f32 = 4.0;
+-/// The reset button's inset from the list's right edge.
+-const RESET_INSET: f32 = 2.0;
+ 
+ /// A row as a screen describes it, built afresh from the settings each time it is read.
+ #[derive(Clone, Debug)]
+@@ -1511,8 +1646,24 @@ pub(crate) trait Screen {
+     fn reset(&mut self, _s: &mut Settings, _row: Self::Row) -> Vec<Output> {
+         Vec::new()
+     }
+-    /// Lines under the page list: whose settings these are, say.
+-    fn side(&self) -> Vec<String> {
++    /// How the screen shows its settings.
++    fn look(&self) -> Look {
++        Look::Cards
++    }
++    /// The picture behind the screen, by its name in the HUD atlas.
++    fn sky(&self) -> &'static str {
++        style::VOLT_SKY
++    }
++    /// The icon on a page's tab.
++    fn icon(&self, _page: Self::Page) -> Option<&'static [u8; 8]> {
++        None
++    }
++    /// One-press choices under the tabs (a preset), each with whether it is the one picked now.
++    fn chips(&self, _s: &Settings) -> Vec<(String, bool)> {
++        Vec::new()
++    }
++    /// The `i`th of `chips` was pressed.
++    fn chip(&mut self, _s: &mut Settings, _i: usize) -> Vec<Output> {
+         Vec::new()
+     }
+     /// Whether the screen has Undo, which puts back what it changed (`undo`) since it opened.
+@@ -1594,6 +1745,8 @@ pub(crate) trait Hosted {
      /// Starling: whether a finger at `at` is on a slider's row: it takes the slider only when it
      /// moves clearly sideways, and scrolls the list otherwise (touch.rs, `prefer_slider`).
      fn slider_at(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32)) -> bool;
@@ -12035,7 +13888,25 @@ index a7fa05f5..e14c2577 100644
      /// `waiting`: the binding the host waits on.
      fn discard_draw(&mut self);
      fn draw_background(
-@@ -1757,6 +1887,11 @@ pub(crate) struct Shell<S: Screen> {
+@@ -1711,6 +1864,8 @@ pub(crate) enum Target<P, R> {
+     /// A binding row's reset button.
+     Reset(R),
+     Page(P),
++    /// One of the one-press choices under the tabs.
++    Chip(usize),
+     Search,
+     Undo,
+     Apply,
+@@ -1736,6 +1891,8 @@ struct View<P, R> {
+     /// The list; a line's setting is an index into `rows`.
+     lines: Vec<Line<P, usize>>,
+     content: f32,
++    /// The one-press choices under the tabs.
++    chips: Vec<(String, bool)>,
+ }
+ 
+ /// What a [`View`] was built for: when any of it changes, the rows are built again.
+@@ -1757,6 +1914,11 @@ pub(crate) struct Shell<S: Screen> {
      pub(crate) screen: S,
      scroll: ui::Scroll,
      dragging: Option<S::Row>,
@@ -12047,7 +13918,7 @@ index a7fa05f5..e14c2577 100644
      focus: Option<Target<S::Page, S::Row>>,
      /// The focus came from this screen's keys, so it shows. A click only leaves it for the next
      /// key to go on from: a controller presses with a click and moves its own focus, which would
-@@ -1797,6 +1932,9 @@ pub(crate) struct Shell<S: Screen> {
+@@ -1797,6 +1959,9 @@ pub(crate) struct Shell<S: Screen> {
      page_drag: f32,
      /// The open page is to be scrolled into the page list's view at the next draw.
      reveal_page: bool,
@@ -12057,7 +13928,7 @@ index a7fa05f5..e14c2577 100644
  }
  impl<S: Screen + Default> Default for Shell<S> {
      fn default() -> Self {
-@@ -1808,6 +1946,8 @@ impl<S: Screen + Default> Default for Shell<S> {
+@@ -1808,6 +1973,8 @@ impl<S: Screen + Default> Default for Shell<S> {
              screen: S::default(),
              scroll: ui::Scroll::default(),
              dragging: None,
@@ -12066,7 +13937,7 @@ index a7fa05f5..e14c2577 100644
              focus: None,
              keyed: false,
              can_change_value: false,
-@@ -1829,6 +1969,7 @@ impl<S: Screen + Default> Default for Shell<S> {
+@@ -1829,6 +1996,7 @@ impl<S: Screen + Default> Default for Shell<S> {
              page_first: 0,
              page_drag: 0.0,
              reveal_page: true,
@@ -12074,7 +13945,7 @@ index a7fa05f5..e14c2577 100644
          }
      }
  }
-@@ -1871,6 +2012,9 @@ impl<S: Screen> Shell<S> {
+@@ -1871,6 +2039,9 @@ impl<S: Screen> Shell<S> {
              && !view.pages.iter().any(|p| p.id == page)
          {
              self.page = None;
@@ -12084,7 +13955,7 @@ index a7fa05f5..e14c2577 100644
              self.path.clear();
          }
          view
-@@ -1921,6 +2065,9 @@ impl<S: Screen> Shell<S> {
+@@ -1921,6 +2092,9 @@ impl<S: Screen> Shell<S> {
      pub(crate) fn show(&mut self, page: S::Page) {
          self.reveal_page = true;
          self.page = Some(page);
@@ -12094,7 +13965,7 @@ index a7fa05f5..e14c2577 100644
          self.path.clear();
      }
      #[cfg(test)]
-@@ -1948,6 +2095,9 @@ impl<S: Screen> Shell<S> {
+@@ -1948,6 +2122,9 @@ impl<S: Screen> Shell<S> {
              self.path.push(from);
          }
          self.page = Some(page);
@@ -12104,18 +13975,264 @@ index a7fa05f5..e14c2577 100644
          self.scroll.amount = 0.0;
          self.search.set_value("");
          self.picked = None;
-@@ -1970,7 +2120,9 @@ impl<S: Screen> Shell<S> {
+@@ -1959,7 +2136,7 @@ impl<S: Screen> Shell<S> {
+     /// The screen's rows: the open page's or, while searching, every page's whose name or
+     /// description has the search in it, under their pages' names. The row being changed stays
+     /// whatever it reads now.
+-    fn build(&self, s: &Settings, (w, h): (f32, f32)) -> View<S::Page, S::Row> {
++    fn build(&self, s: &Settings, size: (f32, f32)) -> View<S::Page, S::Row> {
+         let query = self.query();
+         let sheets = self.screen.sheets(s);
+         let open = self
+@@ -1970,10 +2147,20 @@ impl<S: Screen> Shell<S> {
              || self.screen.note_lines(),
              |page| self.screen.note_lines_on(page),
          );
 -        let cols = Columns::of(w, h).with_note_lines(note_lines);
-+        let cols = Columns::of(w, h)
-+            .with_tabs(sheets.len())
++        let chips = self.screen.chips(s);
++        // The places along the tabs' row, in the order `page_list` fills them.
++        let mut tab_names = Vec::new();
++        for sheet in sheets.iter().filter(|sheet| sheet.listed) {
++            tab_names.extend(sheet.heading.iter().map(|text| (text.clone(), false)));
++            let icon = self.screen.icon(sheet.id).is_some();
++            tab_names.push((sheet.name.clone(), icon));
++        }
++        let cols = Columns::laid_out(size, self.screen.look(), !chips.is_empty())
++            .with_tabs(&tab_names)
 +            .with_note_lines(note_lines);
          let mut pages = Vec::new();
          let mut rows = Vec::new();
-         let mut lines = Lines::new();
-@@ -2270,6 +2422,9 @@ impl<S: Screen> Shell<S> {
+-        let mut lines = Lines::new();
++        let mut lines = Lines::new(&cols);
+         for sheet in sheets {
+             pages.push(PageOf {
+                 id: sheet.id,
+@@ -1995,7 +2182,7 @@ impl<S: Screen> Shell<S> {
+                         || row.name.to_lowercase().contains(&query)
+                         || row.about.to_lowercase().contains(&query)
+                     {
+-                        indices.push(rows.len());
++                        indices.push((rows.len(), row.value == Value::Note));
+                         rows.push(row);
+                     }
+                 }
+@@ -2015,6 +2202,7 @@ impl<S: Screen> Shell<S> {
+             rows,
+             lines,
+             content,
++            chips,
+         }
+     }
+     /// Whether the page list's `page` has anything to show.
+@@ -2035,7 +2223,7 @@ impl<S: Screen> Shell<S> {
+         }
+         self.path.iter().rev().copied().find(|&page| listed(page))
+     }
+-    /// The page list laid out: its pages one under another while they fit, each section under
++    /// The page list laid out: its pages side by side while they fit, each section under
+     /// its line. Past that, a list with no section lines scrolls (`PageWindow`: the pages in view
+     /// only), and in one with them the last section collapses into one row, `‹ Name ›` with a pip
+     /// per page, rather than leaving some out. Without the atlas, the font that lays the row out,
+@@ -2060,13 +2248,11 @@ impl<S: Screen> Shell<S> {
+             ..PageList::default()
+         };
+         if let Some(window) = self.page_window(view) {
+-            // Each page in view, one a place, narrowed for the scroller beside them.
++            // Each page in view, one a place.
+             let first = window.first;
+             let shown = listed.iter().enumerate().skip(first).take(window.room);
+             for (i, page) in shown {
+-                let [x, y, w, h] = cols.page(i - first);
+-                let rect = [x, y, w - style::SCROLLER_W - 2.0, h];
+-                list.places.push((page.id, rect, Part::Tab));
++                list.places.push((page.id, cols.page(i - first), Part::Tab));
+             }
+             list.used = window.room;
+             list.window = Some(window);
+@@ -2090,7 +2276,10 @@ impl<S: Screen> Shell<S> {
+         let pages: Vec<S::Page> = listed[section..].iter().map(|p| p.id).collect();
+         let names: Vec<String> = listed[section..].iter().map(|p| p.name.clone()).collect();
+         let shown = pages.iter().position(|&p| Some(p) == list.lit).unwrap_or(0);
+-        let row = cols.page(list.used);
++        // What is left of the row, though no wider than a long name needs.
++        let [x, y, w, h] = cols.page(list.used.min(cols.page_room() - 1));
++        let [tx, _, tw, _] = cols.tabs;
++        let row = [x, y, (tx + tw - x).clamp(w, 180.0_f32.max(w)), h];
+         list.used += 1;
+         let mut strip = tabs::collapsed(atlas, &names, shown, row);
+         // While searching, the arrows skip the pages with no matches.
+@@ -2144,14 +2333,14 @@ impl<S: Screen> Shell<S> {
+         }
+     }
+     /// The page a key steps to from `page`, at the edge of a page list that scrolls, in list
+-    /// order: Down (or Tab) from the last page in view, Up (or Shift Tab) from the first, to the
++    /// order: Right (or Tab) from the last page in view, Left (or Shift Tab) from the first, to the
+     /// next one out of view with something to show. Pages out of view have no place on the
+     /// screen, so the spatial steps never land on one.
+     fn page_past_edge(
+         &self,
+         view: &View<S::Page, S::Row>,
+         page: S::Page,
+-        down: bool,
++        on: bool,
+     ) -> Option<S::Page> {
+         let window = self.page_window(view)?;
+         let listed: Vec<S::Page> = view
+@@ -2161,7 +2350,7 @@ impl<S: Screen> Shell<S> {
+             .map(|p| p.id)
+             .collect();
+         let i = listed.iter().position(|&p| p == page)?;
+-        let at_edge = if down {
++        let at_edge = if on {
+             i + 1 == window.first + window.room
+         } else {
+             i == window.first
+@@ -2171,7 +2360,7 @@ impl<S: Screen> Shell<S> {
+         }
+         let mut j = i;
+         loop {
+-            j = if down { j + 1 } else { j.checked_sub(1)? };
++            j = if on { j + 1 } else { j.checked_sub(1)? };
+             let page = *listed.get(j)?;
+             if self.has(page, view) {
+                 return Some(page);
+@@ -2182,6 +2371,38 @@ impl<S: Screen> Shell<S> {
+     fn places(&self, view: &View<S::Page, S::Row>) -> PageList<S::Page> {
+         (self.drawn.clone()).unwrap_or_else(|| self.page_list(view, None))
+     }
++    /// What the tabs sit on: the panel's bar with a rule between two segments, or a glowing line
++    /// under the tabs, brightest under the open page's.
++    fn draw_tab_row(
++        &self,
++        batch: &mut HudBatch,
++        atlas: &HudAtlas,
++        cols: &Columns,
++        list: &PageList<S::Page>,
++    ) {
++        if list.places.is_empty() {
++            return;
++        }
++        if cols.look == Look::Panel {
++            style::panel(batch, atlas, cols.tabs, false);
++            for (_, [x, y, _, h], _) in list.places.iter().skip(1) {
++                let rule = [*x, y + 1.0, 1.0, h - 2.0];
++                style::fill(batch, atlas, rule, style::edge());
++            }
++            return;
++        }
++        let [first, y, _, h] = cols.page(0);
++        let [last, _, w, _] = cols.page(cols.page_room() - 1);
++        let line = [first, y + h, last + w - first, 1.0];
++        style::fill(batch, atlas, line, style::edge());
++        if let Some((_, [x, _, w, _], _)) = list.places.iter().find(|p| list.lit == Some(p.0)) {
++            style::fill(batch, atlas, [*x, y + h, *w, 1.0], style::accent());
++            let glow = (*x, y + h + 1.0, *w, 5.0);
++            let from = crate::widgets::scale_abgr_alpha(style::accent(), 0.4);
++            let to = crate::widgets::scale_abgr_alpha(style::accent(), 0.0);
++            batch.fill_gradient(atlas, glow, from, to);
++        }
++    }
+     /// The page list: each section's line, the collapsed row and each place to pick a page.
+     fn draw_pages(
+         &self,
+@@ -2191,23 +2412,24 @@ impl<S: Screen> Shell<S> {
+         list: &PageList<S::Page>,
+         cursor: (f32, f32),
+     ) {
++        self.draw_tab_row(batch, atlas, &view.cols, list);
+         for (text, rect) in &list.headings {
+             heading(batch, atlas, text, *rect);
+         }
+         if let Some(window) = list.window {
+-            let track @ [x, top, w, h] = window.track(&view.cols);
+-            let content = window.count as f32 * PAGE_STEP;
+-            let scroll = window.first as f32 * PAGE_STEP;
+-            if let Some((y, bar)) = ui::scrollbar_thumb(top, top + h, content, scroll) {
+-                style::scroller(batch, atlas, track, [x, y, w, bar]);
++            // An arrow at each end, lit while there are more pages past it.
++            let more = [window.first > 0, window.first + window.room < window.count];
++            for (next, more) in [false, true].into_iter().zip(more) {
++                let [x, y, w, h] = view.cols.tab_arrow(next);
++                let at = [x + ((w - 4.0) / 2.0).floor(), y + ((h - 7.0) / 2.0).floor()];
++                let color = if more { style::accent() } else { style::edge() };
++                style::arrow(batch, atlas, at, next, color);
+             }
+         }
+         if let Some((strip, shown)) = &list.strip {
+             // The row's page is open: lit as the list's open page is.
+             if list.lit == Some(*shown) {
+-                let row @ [x, y, _, h] = strip.area;
+-                style::fill(batch, atlas, row, style::open());
+-                style::fill(batch, atlas, [x, y, 2.0, h], style::accent());
++                style::soft_rect(batch, atlas, strip.area, style::open());
+             }
+             tabs::draw(batch, atlas, strip);
+         }
+@@ -2229,7 +2451,10 @@ impl<S: Screen> Shell<S> {
+                 Part::Tab | Part::Shown => name_of(page).unwrap_or_default(),
+             };
+             match (part, &list.strip) {
+-                (Part::Tab, _) => page_tab(batch, atlas, rect, &name, flags, cursor),
++                (Part::Tab, _) => {
++                    let icon = self.screen.icon(page);
++                    page_tab(batch, atlas, rect, &name, icon, flags, cursor);
++                }
+                 // The shown page's ring goes round the whole row, as a listed page's does.
+                 (Part::Shown, Some((strip, _))) => {
+                     strip_place(batch, atlas, (rect, strip.area), &name, flags, cursor)
+@@ -2238,20 +2463,37 @@ impl<S: Screen> Shell<S> {
+             }
+         }
+     }
+-    /// The foot's buttons: Undo while there is something to undo and Apply while changes wait for
+-    /// it, side by side over Done.
++    /// The top bar's buttons: left of the search field Undo, while there is something to undo, and
++    /// Apply, while changes wait for it; and Done at the end.
+     fn foot(&self, cols: &Columns) -> Vec<(Target<S::Page, S::Row>, [f32; 4])> {
+         let shown = [(self.changed, Target::Undo), (self.pending, Target::Apply)];
+         let over: Vec<_> = shown.into_iter().filter(|s| s.0).map(|s| s.1).collect();
+-        let [x, y, w, h] = cols.button(1);
+-        let n = over.len().max(1) as f32;
+-        let each = ((w - FOOT_GAP * (n - 1.0)) / n).floor();
++        let count = over.len();
+         let mut foot: Vec<_> = (over.into_iter().enumerate())
+-            .map(|(i, t)| (t, [x + i as f32 * (each + FOOT_GAP), y, each, h]))
++            .map(|(i, target)| (target, cols.button(count - i)))
+             .collect();
+         foot.push((Target::Done, cols.button(0)));
+         foot
+     }
++    /// The one-press choices, each with where it is, its text and whether it is picked.
++    fn chips<'a>(
++        view: &'a View<S::Page, S::Row>,
++    ) -> impl Iterator<Item = (usize, [f32; 4], &'a str, bool)> + use<'a, S> {
++        let count = view.chips.len();
++        view.chips
++            .iter()
++            .enumerate()
++            .filter_map(move |(i, (text, on))| {
++                Some((i, view.cols.chip(i, count)?, text.as_str(), *on))
++            })
++    }
++    /// Press the `i`th one-press choice.
++    fn press_chip(&mut self, s: &mut Settings, i: usize) -> Vec<Output> {
++        let mut outputs = vec![CLICK];
++        outputs.extend(self.screen.chip(s, i));
++        self.did(&outputs);
++        outputs
++    }
+     /// The page the plate shows: the open one or, while searching, the one picked, else the
+     /// topmost line's.
+     fn current(&self, view: &View<S::Page, S::Row>) -> Option<S::Page> {
+@@ -2263,13 +2505,16 @@ impl<S: Screen> Shell<S> {
+             return open.or(view.pages.first().map(|p| p.id));
+         }
+         self.picked.or_else(|| {
+-            let line = view.lines.iter().find(|l| l.y + l.h() > self.scroll.amount);
++            let line = view.lines.iter().find(|l| l.y + l.h > self.scroll.amount);
+             line.map(|l| l.page)
+         })
+     }
      /// Pick `page`: the plate shows it alone or, while searching, scrolls to its matches.
      fn pick(&mut self, page: S::Page, view: &View<S::Page, S::Row>) {
          self.page = Some(page);
@@ -12125,7 +14242,41 @@ index a7fa05f5..e14c2577 100644
          self.path.clear();
          self.scroll.amount = 0.0;
          if self.query().is_empty() {
-@@ -2337,6 +2492,8 @@ impl<S: Screen> Shell<S> {
+@@ -2286,26 +2531,22 @@ impl<S: Screen> Shell<S> {
+     fn placed<'a>(
+         &self,
+         view: &'a View<S::Page, S::Row>,
+-    ) -> impl Iterator<Item = (&'a Row<S::Row>, f32)> + use<'a, S> {
+-        let (top, scroll) = (view.cols.top, self.scroll.amount);
++    ) -> impl Iterator<Item = (&'a Row<S::Row>, [f32; 4])> + use<'a, S> {
++        let scroll = self.scroll.amount;
+         let lines = view.lines.iter();
+-        lines.filter_map(move |l| Some((&view.rows[l.setting?], top + l.y - scroll)))
++        lines.filter_map(move |l| Some((&view.rows[l.setting?], view.cols.cell(l, scroll))))
+     }
+     /// The row under the pointer, inside the list's view, and where it is.
+     fn row_at<'a>(
+         &self,
+         view: &'a View<S::Page, S::Row>,
+-        (x, y): (f32, f32),
+-    ) -> Option<(&'a Row<S::Row>, f32)> {
+-        let cols = &view.cols;
+-        if y < cols.top || y >= cols.bottom {
++        at: (f32, f32),
++    ) -> Option<(&'a Row<S::Row>, [f32; 4])> {
++        if at.1 < view.cols.top || at.1 >= view.cols.bottom {
+             return None;
+         }
+         let mut placed = self.placed(view);
+-        placed.find(|&(_, ry)| {
+-            let [rx, ry, rw, rh] = cols.row(ry);
+-            ui::hovered((x, y), rx, ry, rw, rh)
+-        })
++        placed.find(|&(_, [x, y, w, h])| ui::hovered(at, x, y, w, h))
+     }
+ 
+     /// Press `row`, or (`stepped`) Left or Right on it: `track` is where on its slider's track
+@@ -2337,6 +2578,8 @@ impl<S: Screen> Shell<S> {
                  };
                  if !crate::widgets::is_programmatic_widget_press() {
                      self.dragging = Some(row.id);
@@ -12134,7 +14285,65 @@ index a7fa05f5..e14c2577 100644
                  }
                  self.screen.slide(s, row.id, position);
                  self.did(&[DRAGGED]);
-@@ -2551,6 +2708,10 @@ impl<S: Screen> Shell<S> {
+@@ -2450,22 +2693,29 @@ impl<S: Screen> Shell<S> {
+                 out.push((Target::Page(page), resolved_rect, group));
+             }
+         }
+-        let rows: Vec<(&Row<S::Row>, f32, bool)> = self
++        for (i, rect, text, _) in Self::chips(view) {
++            let label = Text::literal(text);
++            let button = crate::widgets::WidgetBucket::Button;
++            if let Some((rect, group)) = resolve(button, Some(&label), rect, true, true) {
++                out.push((Target::Chip(i), rect, group));
++            }
++        }
++        let rows: Vec<(&Row<S::Row>, [f32; 4], bool)> = self
+             .placed(view)
+-            .map(|(row, y)| (row, y, row.live))
++            .map(|(row, cell)| (row, cell, row.live))
+             .collect();
+-        for &(row, y, live) in &rows[reach(&rows, cols, near)] {
++        for &(row, cell, live) in &rows[reach(&rows, cols, near)] {
+             if !live {
+                 continue;
+             }
+             let Some((bucket, label_text)) = self.row_widget_spec(row) else {
+                 continue;
+             };
+-            let visible = y + style::ROW > cols.top && y < cols.bottom;
++            let visible = cell[1] + cell[3] > cols.top && cell[1] < cols.bottom;
+             if let Some((resolved_rect, group)) = resolve(
+                 bucket,
+                 label_text.as_ref(),
+-                row_rect(row, cols, y),
++                row_rect(row, cell),
+                 live,
+                 visible,
+             ) {
+@@ -2477,7 +2727,7 @@ impl<S: Screen> Shell<S> {
+                 if let Some((resolved_rect, group)) = resolve(
+                     crate::widgets::WidgetBucket::Button,
+                     Some(&reset_label),
+-                    reset_rect(cols, y),
++                    reset_rect(cell),
+                     true,
+                     visible,
+                 ) {
+@@ -2525,10 +2775,10 @@ impl<S: Screen> Shell<S> {
+         }
+         let cols = &view.cols;
+         let mut placed = self.placed(view);
+-        let first = placed.find(|&(row, y)| {
+-            row.live && row.value != Value::Note && y >= cols.top && y + style::ROW <= cols.bottom
++        let first = placed.find(|&(row, [_, y, _, h])| {
++            row.live && row.value != Value::Note && y >= cols.top && y + h <= cols.bottom
+         });
+-        first.map(|(row, y)| (Target::Row(row.id), cols.row(y)))
++        first.map(|(row, cell)| (Target::Row(row.id), cell))
+     }
+     /// Focus `target`, scrolling its row into the list's view.
+     fn focus_on(
+@@ -2551,6 +2801,10 @@ impl<S: Screen> Shell<S> {
      /// A binding row's reset: the binding goes back to its default and, as the reset goes away
      /// with it, the focus to its row.
      fn reset(&mut self, s: &mut Settings, row: S::Row) -> Vec<Output> {
@@ -12145,35 +14354,149 @@ index a7fa05f5..e14c2577 100644
          let mut outputs = vec![CLICK];
          outputs.extend(self.screen.reset(s, row));
          self.did(&outputs);
-@@ -2610,7 +2771,7 @@ impl<S: Screen> Shell<S> {
+@@ -2583,34 +2837,27 @@ impl<S: Screen> Shell<S> {
+         let focused = self.shows_focus(Target::Row(row));
+         (self.dragging == Some(row), focused && self.can_change_value)
+     }
+-    /// A row of the list at `y`; `pointer`: the cursor, while it is over the list.
++    /// A row of the list at `cell`; `pointer`: the cursor, while it is over the list.
+     fn draw_row(
+         &self,
+         batch: &mut HudBatch,
+         atlas: &HudAtlas,
+         cols: &Columns,
+         row: &Row<S::Row>,
+-        y: f32,
++        cell: [f32; 4],
+         pointer: Option<(f32, f32)>,
+     ) {
+         if row.value == Value::Note {
+-            let rect = cols.row(y);
+-            crate::widgets::record(&row.name, rect, false);
+-            crate::widgets::narratable(|| crate::widgets::Narratable::text(row.name.clone(), rect));
+-            let ty = y + ((style::ROW - 8.0) / 2.0).floor();
+-            let name = Text::literal(style::fit(atlas, &row.name, rect[2] - 2.0 * style::INSET));
+-            batch.text_styled(
+-                atlas,
+-                &name,
+-                rect[0] + style::INSET,
+-                ty,
+-                style::muted(),
+-                true,
+-            );
++            let [x, y, w, h] = cell;
++            crate::widgets::record(&row.name, cell, false);
++            crate::widgets::narratable(|| crate::widgets::Narratable::text(row.name.clone(), cell));
++            let ty = y + ((h - 8.0) / 2.0).floor();
++            let name = Text::literal(style::fit(atlas, &row.name, w - 2.0 * style::INSET));
++            batch.text_styled(atlas, &name, x + style::INSET, ty, style::soft(), true);
              return;
          }
          let over = |[x, y, w, h]: [f32; 4]| pointer.is_some_and(|at| ui::hovered(at, x, y, w, h));
 -        let hover = over(row_rect(row, cols, y));
-+        let hover = !self.dragging.is_some_and(|d| d != row.id) && over(row_rect(row, cols, y));
++        let hover = !self.dragging.is_some_and(|d| d != row.id) && over(row_rect(row, cell));
          let waits = self.waits(row);
          let value = row
              .value_text()
-@@ -2634,7 +2795,14 @@ impl<S: Screen> Shell<S> {
-                 _ => None,
-             },
-             slider: match row.value {
+@@ -2618,39 +2865,39 @@ impl<S: Screen> Shell<S> {
+         let label = row.label(value.as_deref());
+         let focused = self.shows_focus(Target::Row(row.id));
+         let hint = self.strip_text(row);
+-        if let Value::Read(value) = &row.value {
+-            let view = (label.as_str(), row.name.as_str(), value.as_str());
+-            read_row(batch, atlas, cols, y, view, (hover, focused, row.live));
+-            crate::widgets::last_narratable(|n| n.hint = Some(hint.clone()));
+-            return;
+-        }
+         let (held, editing) = self.slider_marks(row.id);
++        let control = match row.value {
++            Value::Switch(on) => Control::Switch(on),
++            Value::Slider { position, .. } => {
++                let held = self.drag_pos.filter(|_| self.dragging == Some(row.id));
++                Control::Slider(held.unwrap_or(position as f32))
++            }
++            Value::Choice(_) => Control::Choice,
++            Value::Binding(_) => Control::Key(waits),
++            Value::Read(_) => Control::Read,
++            Value::Press | Value::Note => Control::Press,
++        };
++        // Why it can't be used now outranks what it does.
++        let why = row.why.as_deref().filter(|_| !row.live);
+         let view = RowView {
+             label: &label,
+             name: &row.name,
+             value: value.as_deref(),
+-            switch: match row.value {
+-                Value::Switch(on) => Some(on),
+-                _ => None,
+-            },
+-            slider: match row.value {
 -                Value::Slider { position, .. } => Some(position as f32),
-+                Value::Slider { position, .. } => {
-+                    let pos = if self.dragging == Some(row.id) {
-+                        self.drag_pos.unwrap_or(position as f32)
-+                    } else {
-+                        position as f32
-+                    };
-+                    Some(pos)
-+                }
-                 _ => None,
-             },
+-                _ => None,
+-            },
++            about: why.unwrap_or(&row.about),
++            control,
              live: row.live,
-@@ -2712,9 +2880,9 @@ impl<S: Screen> Shell<S> {
+             hover,
+             focused,
+             held,
+             editing,
+-            key: row.binding().map(|_| waits),
+         };
+-        self::row(batch, atlas, cols, y, &view);
++        self::row(batch, atlas, cols, cell, &view);
+         if row.live && matches!(row.value, Value::Choice(_)) {
+-            crate::widgets::steps_value(cols.row(y));
++            crate::widgets::steps_value(cell);
+         }
+         crate::widgets::last_narratable(|n| n.hint = Some(hint.clone()));
+     }
+-    /// The strip under the plate: the hovered or focused row's name and what it does; with none,
++    /// The strip at the screen's foot: the hovered or focused row's name and what it does; with none,
+     /// what the open page holds.
+     fn draw_dock(
+         &self,
+@@ -2661,8 +2908,8 @@ impl<S: Screen> Shell<S> {
+         current: Option<S::Page>,
+     ) {
+         let cols = &view.cols;
+-        let [x, y, w, _] = cols.dock;
+-        let left = x + DOCK_INSET;
++        let [left, y, ..] = cols.dock;
++        let w = cols.note_width();
+         let top = y + DOCK_NAME_Y;
+         let row = described.map(|i| &view.rows[i]);
+         let why = row.and_then(|row| row.why.as_deref().filter(|_| !row.live));
+@@ -2680,7 +2927,7 @@ impl<S: Screen> Shell<S> {
+             // Its cost in its colour, after a square of it.
+             Some(cost) => {
+                 let line = format!("{name} · {}", lang::get(cost.label()));
+-                let line = style::fit(atlas, &line, w - COST_LINE_SLACK);
++                let line = style::fit(atlas, &line, w - COST_NAME_X);
+                 let line = Text::literal(line).with_color(cost.rgb());
+                 let square = [left, y + COST_SQUARE_Y, COST_SQUARE, COST_SQUARE];
+                 style::fill(batch, atlas, square, style::cost_color(cost));
+@@ -2688,8 +2935,8 @@ impl<S: Screen> Shell<S> {
+                 batch.text_styled(atlas, &line, after, top, style::WHITE, true);
+             }
+             None => {
+-                let name = Text::literal(name.to_owned());
+-                batch.text_styled(atlas, &name, left, top, style::WHITE, true);
++                let name = Text::literal(style::fit(atlas, name, w));
++                batch.text_styled(atlas, &name, left, top, style::accent(), true);
+             }
+         }
+         // Labelled for the widget tree: what the strip says is what a test or an agent reads.
+@@ -2711,10 +2958,14 @@ impl<S: Screen> Shell<S> {
+     ) -> PageList<S::Page> {
          let cols = view.cols;
          let current = self.current(view);
-         self::mark(batch, atlas, &cols, &lang::get(self.screen.title()));
+-        self::mark(batch, atlas, &cols, &lang::get(self.screen.title()));
++        // The name keeps clear of the leftmost button.
++        let foot = self.foot(&cols);
++        let leftmost = foot.iter().map(|f| f.1[0]).fold(cols.search()[0], f32::min);
++        let room = (leftmost - cols.head[0] - 8.0).max(20.0);
++        self::mark(batch, atlas, &cols, &lang::get(self.screen.title()), room);
 +        self::pills(batch, atlas, &cols, self.quick, cursor);
          let pages = self.page_list(view, Some(atlas));
          self.draw_pages(batch, atlas, view, &pages, cursor);
@@ -12181,7 +14504,39 @@ index a7fa05f5..e14c2577 100644
          let focused = self.focus == Some(Target::Search);
          search_field(search, batch, atlas, &cols, cursor, focused);
          let name_of = |page| {
-@@ -2750,7 +2918,10 @@ impl<S: Screen> Shell<S> {
+@@ -2723,13 +2974,12 @@ impl<S: Screen> Shell<S> {
+                 .find(|p| p.id == page)
+                 .map(|p| p.name.clone())
+         };
+-        let query = search.value.trim();
+-        let heading = if query.is_empty() {
+-            current.and_then(name_of).unwrap_or_default()
+-        } else {
+-            lang::get("Results for \"%s\"").replace("%s", query)
+-        };
+-        self::plate(batch, atlas, &cols, &heading);
++        for (i, rect, text, on) in Self::chips(view) {
++            let focused = self.shows_focus(Target::Chip(i));
++            let tone = if on { style::Tone::Chosen } else { style::Tone::Plain };
++            let label = Text::literal(text);
++            foot_button(batch, atlas, rect, &label, cursor, focused, tone);
++        }
+         let over_list = cursor.1 >= cols.top && cursor.1 < cols.bottom;
+         let mut described = None;
+         let mut waiting = None;
+@@ -2740,9 +2990,9 @@ impl<S: Screen> Shell<S> {
+             &view.lines,
+             self.scroll.amount,
+             |page| name_of(page).unwrap_or_default(),
+-            |batch, i, y| {
++            |batch, i, cell| {
+                 let row = &view.rows[i];
+-                let [rx, ry, rw, rh] = cols.row(y);
++                let [rx, ry, rw, rh] = cell;
+                 let hover = over_list && ui::hovered(cursor, rx, ry, rw, rh);
+                 let focused = self.shows_focus(Target::Row(row.id))
+                     || self.shows_focus(Target::Reset(row.id));
+@@ -2750,38 +3000,31 @@ impl<S: Screen> Shell<S> {
                  if self.waits(row) {
                      waiting = Some(i);
                  }
@@ -12192,44 +14547,87 @@ index a7fa05f5..e14c2577 100644
 +                {
                      described = Some(i);
                  }
-                 self.draw_row(batch, atlas, &cols, row, y, over_list.then_some(cursor));
-@@ -2801,8 +2972,15 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+-                self.draw_row(batch, atlas, &cols, row, y, over_list.then_some(cursor));
++                self.draw_row(batch, atlas, &cols, row, cell, over_list.then_some(cursor));
+             },
+         );
+         scroller(batch, atlas, &cols, view.content, self.scroll.amount);
+-        if let Some(window) = pages.window {
+-            let [bar_x, top, bar_w, h] = window.track(&cols);
+-            let scroll = window.first as f32 * PAGE_STEP;
+-            let max = window.count.saturating_sub(window.room) as f32 * PAGE_STEP;
+-            crate::widgets::scroll_area(
+-                [cols.side_x, top, bar_x + bar_w - cols.side_x, h],
+-                scroll,
+-                max,
+-            );
+-        }
+         if let Some((_, row)) = self.first_row(view) {
+             crate::widgets::focus_link(cols.search(), true, row);
+         }
+         self.draw_dock(batch, atlas, view, waiting.or(described), current);
+-        // Undo and Apply, over Done, only once there is something for them to do. A controller's
+-        // X presses Apply where there is one, else Undo.
+-        for (target, rect) in self.foot(&cols) {
+-            let (label, primary) = match target {
+-                Target::Undo => (UNDO, false),
+-                Target::Apply => (APPLY, true),
+-                _ => (DONE, true),
++        // Undo and Apply only once there is something for them to do. A controller's X presses
++        // Apply where there is one, else Undo.
++        for (target, rect) in foot {
++            let (label, tone) = match target {
++                Target::Undo => (UNDO, style::Tone::Plain),
++                Target::Apply => (APPLY, style::Tone::Primary),
++                _ => (DONE, style::Tone::Primary),
+             };
+             let label = Text::literal(lang::get(label));
+-            let flags = (self.shows_focus(target), primary);
+-            foot_button(batch, atlas, rect, &label, cursor, flags, 0.0);
++            let focused = self.shows_focus(target);
++            foot_button(batch, atlas, rect, &label, cursor, focused, tone);
+         }
+         pages
+     }
+@@ -2801,8 +3044,12 @@ impl<S: Screen + Default> Hosted for Shell<S> {
      }
      fn slider_at(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32)) -> bool {
          let view = self.view(s, size);
 -        self.row_at(&view, at)
 -            .is_some_and(|(row, _)| matches!(row.value, Value::Slider { .. }))
-+        let (tx, tw) = view.cols.track();
-+        at.0 >= tx
-+            && at.0 <= tx + tw
-+            && self.row_at(&view, at).is_some_and(|(row, _)| {
-+                row.live && matches!(row.value, Value::Slider { .. })
-+            })
++        self.row_at(&view, at).is_some_and(|(row, cell)| {
++            row.live && matches!(row.value, Value::Slider { .. }) && view.cols.on_track(cell, at.0)
++        })
 +    }
 +    fn dragging(&self) -> bool {
 +        self.dragging.is_some()
      }
      fn discard_draw(&mut self) {
          self.frame_draw = None;
-@@ -2847,7 +3025,13 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+@@ -2847,9 +3094,15 @@ impl<S: Screen + Default> Hosted for Shell<S> {
                  .map(|(_, rect)| (row, rect));
          }
          let cols = view.cols;
+-        backdrop(batch, atlas, in_world);
+-        style::panel(batch, atlas, cols.plate, in_world);
+-        style::panel(batch, atlas, cols.dock, in_world);
 +        self.quick = [
 +            !s.touch.gui_hidden,
 +            s.touch.virtual_mouse_enabled,
 +            s.touch.disable_game_animations,
 +        ];
-         backdrop(batch, atlas, in_world);
-+        style::panel(batch, atlas, cols.rail, in_world);
-         style::panel(batch, atlas, cols.plate, in_world);
-         style::panel(batch, atlas, cols.dock, in_world);
++        style::sky(batch, atlas, self.screen.sky());
++        if cols.look == Look::Panel {
++            style::panel(batch, atlas, cols.plate, in_world);
++        }
          self.frame_draw = Some(view);
-@@ -2905,6 +3089,19 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+     }
+     fn draw_contents(&mut self, batch: &mut HudBatch, atlas: &HudAtlas, cursor: (f32, f32)) {
+@@ -2905,6 +3158,19 @@ impl<S: Screen + Default> Hosted for Shell<S> {
          if right {
              return (Vec::new(), false);
          }
-+        // The head's quick switches: they act at once, and nothing under them is pressed.
++        // The quick switches: they act at once, and nothing under them is pressed.
 +        for i in 0..3 {
 +            if at(cols.pill(i)) {
 +                match i {
@@ -12245,14 +14643,93 @@ index a7fa05f5..e14c2577 100644
          // Starling: the thumb is 6 wide, too thin for a touch pointer to land on; a press beside
          // it, from the list's end to the plate's edge, holds it too instead of missing it or
          // falling on the row next to it.
-@@ -3096,9 +3293,33 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+@@ -2974,6 +3240,30 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+             };
+             return (outputs, true);
+         }
++        // The arrows of a row of tabs that scrolls turn it.
++        if let Some(window) = self.page_window(&view) {
++            for next in [false, true] {
++                if at(cols.tab_arrow(next)) {
++                    self.page_first = window.turned(next);
++                    self.drawn = None;
++                    return (vec![CLICK], true);
++                }
++            }
++        }
++        let chips: Vec<_> = Self::chips(&view).map(|(i, rect, text, _)| (i, rect, text)).collect();
++        for (i, rect, text) in chips {
++            if at(rect)
++                && crate::widgets::matches_selected_engine_widget(
++                    crate::widgets::WidgetBucket::Button,
++                    Some(&Text::literal(text)),
++                    None,
++                    0,
++                )
++            {
++                self.focus = Some(Target::Chip(i));
++                return (self.press_chip(s, i), true);
++            }
++        }
+         for (page, rect, _) in self.places(&view).places {
+             let name = view
+                 .pages
+@@ -3017,8 +3307,14 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+         }
+         let reset_label = Text::literal(lang::get("controls.reset"));
+         let reset_key_str = crate::widgets::stable_key_from_text(&reset_label);
+-        for (row, row_y) in self.placed(&view) {
+-            if row_y + style::ROW <= cols.top || row_y >= cols.bottom {
++        for (_, _, text, _) in Self::chips(&view) {
++            let key_str = crate::widgets::stable_key_from_text(&Text::literal(text));
++            *counts
++                .entry((key_str, crate::widgets::WidgetBucket::Button))
++                .or_insert(0) += 1;
++        }
++        for (row, cell) in self.placed(&view) {
++            if cell[1] + cell[3] <= cols.top || cell[1] >= cols.bottom {
+                 continue;
+             }
+             let Some((bucket, label_text)) = self.row_widget_spec(row) else {
+@@ -3044,11 +3340,11 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+             } else {
+                 None
+             };
+-            if !row.live || !at(cols.row(row_y)) {
++            if !row.live || !at(cell) {
+                 continue;
+             }
+             if row.binding().is_some_and(|b| b.reset == Reset::Changed)
+-                && at(reset_rect(&cols, row_y))
++                && at(reset_rect(cell))
+             {
+                 if let Some(occ) = reset_occ
+                     && crate::widgets::matches_selected_engine_widget(
+@@ -3073,8 +3369,10 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+             }
+             self.focus = Some(Target::Row(row.id));
+             // A press on the track sets the value there; on the name, only focuses.
+-            let track = (x >= cols.track().0).then(|| cols.slider_at(x));
+-            return (self.activate(s, row, shift, track, false), true);
++            let track = cols.on_track(cell, x).then(|| cols.slider_at(cell, x));
++            // The panel's left arrow steps a value back, as a Shift press does.
++            let back = shift || (matches!(row.value, Value::Choice(_)) && cols.steps_back(cell, x));
++            return (self.activate(s, row, back, track, false), true);
+         }
+         (Vec::new(), false)
+     }
+@@ -3096,9 +3394,37 @@ impl<S: Screen + Default> Hosted for Shell<S> {
              return (true, Vec::new());
          }
          if let Some(row) = self.dragging {
 -            self.screen.slide(s, row, cols.slider_at(x));
 -            self.did(&[DRAGGED]);
 -            return (true, vec![DRAGGED]);
-+            let pos = cols.slider_at(x);
++            let place = self.placed(&view).find(|(r, _)| r.id == row);
++            let Some((_, cell)) = place else {
++                return (true, Vec::new());
++            };
++            let pos = cols.slider_at(cell, x);
 +            let prev_pos = self.drag_last_pos;
 +            self.drag_pos = Some(pos as f32);
 +            let steps = view
@@ -12282,7 +14759,7 @@ index a7fa05f5..e14c2577 100644
          }
          (false, Vec::new())
      }
-@@ -3121,7 +3342,10 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+@@ -3121,7 +3447,10 @@ impl<S: Screen + Default> Hosted for Shell<S> {
      fn release_with_outcome(&mut self) -> (Option<Vec<Output>>, bool) {
          let scrolled = self.scroll.held();
          self.scroll.release();
@@ -12293,7 +14770,7 @@ index a7fa05f5..e14c2577 100644
              (Some(self.screen.slider_released()), true)
          } else {
              (None, scrolled)
-@@ -3129,6 +3353,8 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+@@ -3129,18 +3458,19 @@ impl<S: Screen + Default> Hosted for Shell<S> {
      }
      fn cancel_drag(&mut self) {
          self.dragging = None;
@@ -12302,7 +14779,47 @@ index a7fa05f5..e14c2577 100644
          self.scroll.release();
      }
      fn reveal(&mut self, s: &Settings, size: (f32, f32), [x, y, w, h]: [f32; 4]) -> Option<f32> {
-@@ -3261,6 +3487,9 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+         let view = self.view(s, size);
+         let cols = &view.cols;
+         let middle = (x + w / 2.0, y + h / 2.0);
+-        let (_, row_y) = self.placed(&view).find(|&(_, ry)| {
+-            let [rx, ry, rw, rh] = cols.row(ry);
+-            ui::hovered(middle, rx, ry, rw, rh)
+-        })?;
++        let (_, cell) = self
++            .placed(&view)
++            .find(|&(_, [rx, ry, rw, rh])| ui::hovered(middle, rx, ry, rw, rh))?;
+         let before = self.scroll.amount;
+-        scroll_into_view(&mut self.scroll, cols.row(row_y), cols, view.content);
++        scroll_into_view(&mut self.scroll, cell, cols, view.content);
+         let moved = before - self.scroll.amount;
+         (moved != 0.0).then(|| {
+             self.picked = None;
+@@ -3166,8 +3496,7 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+         let view = self.view(s, size);
+         let cols = &view.cols;
+         if let Some(window) = self.page_window(&view) {
+-            let [x, y, w, _] = cols.page(0);
+-            let h = window.room as f32 * PAGE_STEP;
++            let [x, y, w, h] = cols.tabs;
+             if amount != 0.0 && ui::hovered(at, x, y, w, h) {
+                 let first = if amount > 0.0 {
+                     window.first.saturating_sub(1)
+@@ -3224,10 +3553,9 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+     fn finger_scroll(&mut self, s: &Settings, size: (f32, f32), at: (f32, f32), amount: f32) {
+         let view = self.view(s, size);
+         if let Some(window) = self.page_window(&view) {
+-            let [x, y, w, _] = view.cols.page(0);
+-            if ui::hovered(at, x, y, w, window.room as f32 * PAGE_STEP) {
+-                // A wheel step is a page (`SCROLL_RATE` = `PAGE_STEP`): the part of one the finger
+-                // has moved waits for the rest.
++            let [x, y, w, h] = view.cols.tabs;
++            if ui::hovered(at, x, y, w, h) {
++                // A wheel step is a page: the part of one the finger has moved waits for the rest.
+                 self.page_drag += amount;
+                 let steps = self.page_drag.trunc();
+                 self.page_drag -= steps;
+@@ -3261,6 +3589,9 @@ impl<S: Screen + Default> Hosted for Shell<S> {
              // Back out of a page a link opened, then out of the screen.
              if let Some(from) = self.path.pop() {
                  self.page = Some(from);
@@ -12312,6 +14829,73 @@ index a7fa05f5..e14c2577 100644
                  self.scroll.amount = 0.0;
                  self.focus = None;
                  return Vec::new();
+@@ -3317,14 +3648,14 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+             return Vec::new();
+         }
+         // At the edge of a page list that scrolls, the keys go on to the page out of view.
+-        let down = match key {
++        let on = match key {
+             K::Tab => Some(!shift),
+-            K::ArrowDown => Some(true),
+-            K::ArrowUp => Some(false),
++            K::ArrowRight => Some(true),
++            K::ArrowLeft => Some(false),
+             _ => None,
+         };
+-        if let (Some(Target::Page(page)), Some(down)) = (self.focus, down)
+-            && let Some(next) = self.page_past_edge(&view, page, down)
++        if let (Some(Target::Page(page)), Some(on)) = (self.focus, on)
++            && let Some(next) = self.page_past_edge(&view, page, on)
+         {
+             self.keyed = true;
+             self.focus = Some(Target::Page(next));
+@@ -3372,7 +3703,9 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+                 position, steps, ..
+             } = row.value
+         {
+-            let width = view.cols.track().1 + 8.0;
++            // The track as wide as on screen: `slider_step` takes the handle's 8 off it.
++            let widest = view.lines.iter().map(|l| l.w).fold(0.0, f32::max);
++            let width = view.cols.track([0.0, 0.0, widest, 0.0])[1] - 2.0 * style::HANDLE + 8.0;
+             let next = slider_step(position, steps, width, key == K::ArrowRight);
+             self.screen.slide(s, row.id, next);
+             self.did(&[DRAGGED]);
+@@ -3428,6 +3761,7 @@ impl<S: Screen + Default> Hosted for Shell<S> {
+                 Some(row) => self.activate(s, row, shift, None, false),
+                 None => Vec::new(),
+             },
++            Some(Target::Chip(i)) => self.press_chip(s, i),
+             Some(Target::Reset(row)) => self.reset(s, row),
+             Some(Target::Undo) => {
+                 // Undo goes away with the change it undid: Done has the focus.
+@@ -3481,14 +3815,12 @@ impl<S: Screen> Shell<S> {
+         let view = self.view(s, size);
+         let place = |shell: &Self, view| {
+             let mut placed = shell.placed(view);
+-            placed.find(|(r, _)| r.id == row).map(|(_, y)| y).unwrap()
++            placed.find(|(r, _)| r.id == row).map(|(_, cell)| cell).unwrap()
+         };
+-        let rect = view.cols.row(place(self, &view));
++        let rect = place(self, &view);
+         scroll_into_view(&mut self.scroll, rect, &view.cols, view.content);
+-        (
+-            view.cols.list_x + 4.0,
+-            place(self, &view) + style::ROW / 2.0,
+-        )
++        let [x, y, _, h] = place(self, &view);
++        (x + 4.0, y + h / 2.0)
+     }
+     pub(crate) fn scroll_amount(&self) -> f32 {
+         self.scroll.amount
+@@ -3549,7 +3881,7 @@ impl<S: Screen> Shell<S> {
+         let view = self.view(s, size);
+         let cols = view.cols;
+         let mut placed = self.placed(&view);
+-        placed.any(|(r, y)| r.id == row && y >= cols.top && y + style::ROW <= cols.bottom)
++        placed.any(|(r, [_, y, _, h])| r.id == row && y >= cols.top && y + h <= cols.bottom)
+     }
+     /// Whether Tab reaches `row` now.
+     pub(crate) fn tab_reaches(&mut self, s: &Settings, size: (f32, f32), row: S::Row) -> bool {
 diff --git a/crates/sunrise-client-render/src/shader_ui.rs b/crates/sunrise-client-render/src/shader_ui.rs
 index f1267cd3..c9f8103b 100644
 --- a/crates/sunrise-client-render/src/shader_ui.rs
@@ -12350,6 +14934,62 @@ index 4220227a..ba6b6dad 100644
  }
  
  /// What a pack costs, set only with a pack on: the resolution it runs at, the frame limit and
+diff --git a/crates/sunrise-client-render/src/sunrise_ui.rs b/crates/sunrise-client-render/src/sunrise_ui.rs
+index b9775b86..15814f91 100644
+--- a/crates/sunrise-client-render/src/sunrise_ui.rs
++++ b/crates/sunrise-client-render/src/sunrise_ui.rs
+@@ -193,6 +193,32 @@ fn open_row(page: Page, name: String) -> Row<SunriseRow> {
+     Row::new(SunriseRow::Open(page), name, Value::Press).about(about)
+ }
+ 
++/// Volt: the names of three pages, short enough for all the tabs to stand in one row, by the
++/// longer ones the language table has. A language that translates them keeps its own.
++const SHORT: [(&str, &str); 3] = [
++    ("Performance", "Speed"),
++    ("Resource Pack Options", "Packs"),
++    ("Gameplay", "Game"),
++];
++
++/// Volt: a tab's icon, 8 px square, a byte a line.
++fn tab_icon(tab: Tab) -> &'static [u8; 8] {
++    use graphics_ui::Page as G;
++    match tab {
++        Tab::Graphics(G::General) => &[0x18, 0x7e, 0x66, 0xc3, 0xc3, 0x66, 0x7e, 0x18],
++        Tab::Graphics(G::Display) => &[0xff, 0x81, 0x81, 0x81, 0xff, 0x18, 0x18, 0x7e],
++        Tab::Graphics(G::Quality) => &[0x18, 0x18, 0x7e, 0xff, 0x7e, 0x3c, 0x66, 0x42],
++        Tab::Graphics(G::Performance) => &[0x0c, 0x18, 0x30, 0x7e, 0x0c, 0x18, 0x30, 0x60],
++        Tab::Graphics(G::Shaders) => &[0x99, 0x42, 0x3c, 0xbd, 0xbd, 0x3c, 0x42, 0x99],
++        Tab::PackOptions => &[0x7e, 0xff, 0x99, 0x99, 0x81, 0x81, 0xff, 0x7e],
++        Tab::Graphics(G::Advanced) => &[0x40, 0xff, 0x40, 0x04, 0xff, 0x04, 0x20, 0xff],
++        Tab::Graphics(G::Hdr) => &[0x3c, 0x66, 0xc7, 0x87, 0x87, 0xc7, 0x66, 0x3c],
++        Tab::Gameplay => &[0x00, 0x7e, 0xff, 0xbd, 0xff, 0xe7, 0xc3, 0x00],
++        Tab::Tools => &[0x7c, 0x7e, 0x7c, 0x10, 0x10, 0x10, 0x10, 0x10],
++        Tab::Extras => &[0x18, 0x18, 0x18, 0xff, 0xff, 0x18, 0x18, 0x18],
++    }
++}
++
+ /// A page of the screen, with its groups; one group shows no name over it.
+ fn sheet(
+     tab: Tab,
+@@ -203,6 +229,8 @@ fn sheet(
+     if let [only] = groups.as_mut_slice() {
+         only.name = "";
+     }
++    let short = SHORT.iter().find(|(long, _)| *long == name);
++    let name = short.map_or(name, |(_, short)| (*short).to_owned());
+     Sheet::new(tab, name, about, groups)
+ }
+ 
+@@ -212,6 +240,9 @@ impl Screen for SunriseScreen {
+     fn title(&self) -> &'static str {
+         TITLE
+     }
++    fn icon(&self, tab: Tab) -> Option<&'static [u8; 8]> {
++        Some(tab_icon(tab))
++    }
+     /// Gameplay's descriptions run long, as the Extras page's did, and the packs' on Shaders as
+     /// the pack list's did.
+     fn note_lines_on(&self, tab: Tab) -> usize {
 diff --git a/crates/sunrise-client-render/src/system_stats.rs b/crates/sunrise-client-render/src/system_stats.rs
 index e9620467..267a9b5c 100644
 --- a/crates/sunrise-client-render/src/system_stats.rs
@@ -12424,6 +15064,212 @@ index 4c5da162..2e8eb3ac 100644
          y,
          8.0,
          h,
+diff --git a/crates/sunrise-client-render/src/volt_video_ui.rs b/crates/sunrise-client-render/src/volt_video_ui.rs
+new file mode 100644
+index 00000000..981b290c
+--- /dev/null
++++ b/crates/sunrise-client-render/src/volt_video_ui.rs
+@@ -0,0 +1,200 @@
++//! Volt's Video Settings: vanilla's own video options on the settings shell (`settings_shell`), as
++//! one wide panel under a segmented bar of tabs, with the graphics presets a press away. The rows,
++//! what they do and what Undo puts back are the graphics screen's (`graphics_ui`).
++use crate::{
++    graphics_style as style,
++    graphics_ui::{self, GraphicsScreen, Item},
++    lang,
++    options_ui::{Event, Opt, apply_preset},
++    settings::Settings,
++    settings_shell::{Group, Look, Output, Row, Screen, Sheet},
++};
++
++/// The presets, in order, as `options.txt` names them; the last applies nothing.
++const PRESETS: [&str; 4] = ["fast", "fancy", "fabulous", "custom"];
++
++/// A page of the screen, in the order of its tabs.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Tab {
++    Display,
++    Graphics,
++    World,
++    Effects,
++    Performance,
++}
++impl Tab {
++    const ALL: [Tab; 5] = [
++        Tab::Display,
++        Tab::Graphics,
++        Tab::World,
++        Tab::Effects,
++        Tab::Performance,
++    ];
++    fn name(self) -> &'static str {
++        match self {
++            Tab::Display => "Display",
++            Tab::Graphics => "Graphics",
++            Tab::World => "World",
++            Tab::Effects => "Effects",
++            Tab::Performance => "Performance",
++        }
++    }
++    fn about(self) -> &'static str {
++        match self {
++            Tab::Display => "The screen, the frame rate and the HUD.",
++            Tab::Graphics => "How far you see and how the world is drawn.",
++            Tab::World => "Biomes, clouds, weather and distant mobs.",
++            Tab::Effects => "Particles, shadows and blur.",
++            Tab::Performance => "Chunk building, textures and power use.",
++        }
++    }
++    /// The options on the page: together the tabs hold each of vanilla's video options once.
++    fn options(self) -> &'static [Opt] {
++        match self {
++            // A phone's app always fills its screen, and Volt Settings picks its graphics API.
++            Tab::Display if cfg!(target_os = "android") => &[
++                Opt::GuiScale,
++                Opt::MaxFps,
++                Opt::Vsync,
++                Opt::AttackIndicator,
++                Opt::Autosave,
++            ],
++            Tab::Display => &[
++                Opt::GuiScale,
++                Opt::MaxFps,
++                Opt::Vsync,
++                Opt::Fullscreen,
++                Opt::ExclusiveFullscreen,
++                Opt::ExclusiveMode,
++                Opt::GraphicsBackend,
++                Opt::AttackIndicator,
++                Opt::Autosave,
++            ],
++            Tab::Graphics => &[
++                Opt::VanillaRenderDistance,
++                Opt::SimulationDistance,
++                Opt::Gamma,
++                Opt::Clouds,
++                Opt::EntityShadows,
++                Opt::SmoothLighting,
++                Opt::CutoutLeaves,
++                Opt::ImprovedTransparency,
++                Opt::TextureFiltering,
++                Opt::MaxAnisotropy,
++            ],
++            Tab::World => &[
++                Opt::BiomeBlend,
++                Opt::CloudRange,
++                Opt::WeatherRadius,
++                Opt::EntityDistance,
++                Opt::ChunkFade,
++            ],
++            Tab::Effects => &[Opt::Particles, Opt::MenuBlur, Opt::Vignette],
++            Tab::Performance => &[Opt::ChunkBuilder, Opt::Mipmaps, Opt::InactivityFps],
++        }
++    }
++}
++
++/// The screen, over the graphics screen that works its rows.
++#[derive(Default)]
++pub struct VideoScreen {
++    pub(crate) graphics: GraphicsScreen,
++}
++
++impl Screen for VideoScreen {
++    type Page = Tab;
++    type Row = Item;
++    fn title(&self) -> &'static str {
++        "options.videoTitle"
++    }
++    fn look(&self) -> Look {
++        Look::Panel
++    }
++    fn sky(&self) -> &'static str {
++        style::VIDEO_SKY
++    }
++    fn stamp(&self, s: &Settings) -> u64 {
++        self.graphics.stamp(s)
++    }
++    fn sheets(&self, s: &Settings) -> Vec<Sheet<Tab, Item>> {
++        // VideoSettingsScreen.addTitle: a changed graphics API needs a restart.
++        let restart = s.sunrise.api != s.startup_api;
++        let sheet = |tab: Tab| {
++            let rows: Vec<Row<Item>> =
++                graphics_ui::vanilla_rows(tab.options(), s, &self.graphics.output);
++            let about = if restart {
++                lang::get("options.restartRequired")
++            } else {
++                lang::get(tab.about())
++            };
++            let group = Group { name: "", rows };
++            Sheet::new(tab, lang::get(tab.name()), about, vec![group])
++        };
++        Tab::ALL.into_iter().map(sheet).collect()
++    }
++    fn chips(&self, s: &Settings) -> Vec<(String, bool)> {
++        let known = PRESETS.contains(&s.graphics_preset.as_str());
++        let now = if known { s.graphics_preset.as_str() } else { "fancy" };
++        PRESETS
++            .into_iter()
++            .map(|preset| {
++                let name = lang::get(&format!("options.graphics.{preset}"));
++                (name, preset == now)
++            })
++            .collect()
++    }
++    fn chip(&mut self, s: &mut Settings, i: usize) -> Vec<Output> {
++        let Some(preset) = PRESETS.get(i) else {
++            return Vec::new();
++        };
++        s.graphics_preset = (*preset).to_owned();
++        apply_preset(s);
++        vec![Output::Event(Event::Changed)]
++    }
++    fn press(&mut self, s: &mut Settings, item: Item, back: bool) -> Vec<Output> {
++        self.graphics.press(s, item, back)
++    }
++    fn slide(&mut self, s: &mut Settings, item: Item, position: f64) {
++        self.graphics.slide(s, item, position);
++    }
++    fn wheel_step(&mut self, s: &mut Settings, item: Item, back: bool) -> Option<Vec<Output>> {
++        self.graphics.wheel_step(s, item, back)
++    }
++    fn undoes(&self) -> bool {
++        true
++    }
++    fn undo(&mut self, s: &mut Settings, before: &Settings) -> Vec<Output> {
++        self.graphics.undo(s, before)
++    }
++    fn changes(&self, outputs: &[Output]) -> bool {
++        self.graphics.changes(outputs)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn each_video_option_is_on_one_tab() {
++        let mut seen: Vec<Opt> = Vec::new();
++        for opt in Tab::ALL.into_iter().flat_map(|tab| tab.options()) {
++            assert!(!seen.contains(opt), "{opt:?} is listed twice");
++            seen.push(*opt);
++        }
++    }
++
++    #[test]
++    fn a_preset_chip_applies_its_options_and_undo_puts_them_back() {
++        let mut s = Settings::default();
++        let before = s.clone();
++        let mut screen = VideoScreen::default();
++        screen.chip(&mut s, 0);
++        assert_eq!(s.graphics_preset, "fast");
++        assert_eq!(s.render_distance, 8);
++        assert!(screen.chips(&s)[0].1);
++        screen.undo(&mut s, &before);
++        assert_eq!(s.graphics_preset, before.graphics_preset);
++        assert_eq!(s.render_distance, before.render_distance);
++    }
++}
 diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
 index 6fa4c016..c6438f86 100644
 --- a/crates/sunrise-client/assets/sunrise/lang/en_us.json

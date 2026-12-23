@@ -1,0 +1,81 @@
+name: Temporary engine check
+on:
+  push:
+    branches: [arena/cc234975-volt-plus]
+    paths: ['.github/workflows/tmp-engine-check.yml', '.github/tmp/**']
+permissions:
+  contents: write
+concurrency:
+  group: tmp-engine-check
+  cancel-in-progress: true
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RUSTC_BOOTSTRAP: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.local/check-target
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with: { persist-credentials: false }
+      - run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --no-self-update
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: c
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-engine-${{ github.sha }}
+          restore-keys: tmp-engine-
+      - name: Check
+        run: |
+          python3 - <<'PY'
+          import sys; sys.path.insert(0,'tools')
+          import volt_engine_ui as v
+          from pathlib import Path
+          print(v.prepare_source(Path('.local/src').resolve()))
+          PY
+          src=$(echo .local/src/starling-*/); echo "SRC=$PWD/$src" >> "$GITHUB_ENV"
+          cd $src; cp $GITHUB_WORKSPACE/.github/tmp/volt_shots.rs crates/sunrise-client-render/examples/
+          sed -i 's/pub(crate) const NONE: Self/pub const NONE: Self/' crates/sunrise-client-render/src/gfx/output.rs
+          ok=0
+          cargo +1.99.1 build --locked -p sunrise-client-render --example volt_shots --message-format=json > $RUNNER_TEMP/m.json || ok=1
+          python3 $GITHUB_WORKSPACE/.github/tmp/annotate.py $RUNNER_TEMP/m.json error
+          python3 $GITHUB_WORKSPACE/.github/tmp/annotate.py $RUNNER_TEMP/m.json warning | grep -v 'title=count' | sed 's/^::error/::warning/' || true
+          exit $ok
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-engine-${{ github.sha }}
+      - name: Draw
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, zipfile
+          get=lambda u: urllib.request.urlopen(u, timeout=120).read()
+          m=json.loads(get('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'))
+          v=next(x for x in m['versions'] if x['id']=='26.3')
+          open('/tmp/c.jar','wb').write(get(json.loads(get(v['url']))['downloads']['client']['url']))
+          z=zipfile.ZipFile('/tmp/c.jar'); z.extractall('/tmp/res',[n for n in z.namelist() if n.startswith('assets/')])
+          PY
+          mkdir -p /tmp/shots; cd $SRC
+          $CARGO_TARGET_DIR/debug/examples/volt_shots /tmp/res /tmp/shots > /tmp/out.txt 2>&1 || true
+          python3 - <<'PY'
+          import base64, glob, json, os, subprocess
+          lines=[]
+          for f in sorted(glob.glob('/tmp/shots/*.png')):
+              body=json.dumps({'content':base64.b64encode(open(f,'rb').read()).decode(),'encoding':'base64'})
+              r=subprocess.run(['gh','api','-X','POST',f"repos/{os.environ['GITHUB_REPOSITORY']}/git/blobs",'--input','-'],input=body,capture_output=True,text=True)
+              lines.append(os.path.basename(f)+' '+(json.loads(r.stdout).get('sha','?') if r.stdout else r.stderr[:200]))
+          text='\n'.join(lines)+'\n'+open('/tmp/out.txt',errors='replace').read()[-2500:]
+          print('::notice title=shots::'+text.replace('%','%25').replace('\n','%0A'))
+          PY
