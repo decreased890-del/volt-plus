@@ -87,7 +87,7 @@ jobs:
         run: |
           mkdir -p crates/horizon-client-render/examples; cp .github/tmp/volt_shots_legacy.rs crates/horizon-client-render/examples/volt_shots.rs
           ok=0
-          cargo build --locked -p horizon-client-render --example volt_shots --message-format=json > $RUNNER_TEMP/m.json 2>/tmp/e.txt || ok=1
+          cargo build -p horizon-client-render --example volt_shots --message-format=json > $RUNNER_TEMP/m.json 2>/tmp/e.txt || ok=1
           [ $ok = 0 ] || python3 -c "print('::error title=stderr::'+open('/tmp/e.txt').read()[-2500:].replace('%','%25').replace('\n','%0A'))"
           python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json error
           python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json warning | grep -v 'title=count' | sed 's/^::error/::warning/' || true
@@ -101,10 +101,10 @@ jobs:
       - name: Test
         run: |
           ok=0
-          cargo test --locked -p horizon-client-render --lib --no-run --message-format=json > $RUNNER_TEMP/m.json || ok=1
+          cargo test -p horizon-client-render --lib --no-run --message-format=json > $RUNNER_TEMP/m.json || ok=1
           python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json error
           [ $ok = 0 ] || exit 1
-          cargo test --locked -p horizon-client-render --lib --no-fail-fast > /tmp/t.txt 2>&1 || ok=1
+          cargo test -p horizon-client-render --lib --no-fail-fast > /tmp/t.txt 2>&1 || ok=1
           python3 -c "
           t=open('/tmp/t.txt',errors='replace').read(); i=t.rfind('\nfailures:\n'); e=lambda t:t.replace('%','%25').replace('\n','%0A')
           print('::notice title=tests::'+e(t[i:][:3500] if i>=0 else t[-600:]))
