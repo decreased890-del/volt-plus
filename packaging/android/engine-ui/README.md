@@ -1,21 +1,21 @@
-# Volt UI on Starling v0.9.1
+# Volt UI on Starling v0.9.3
 
 `volt-ui.patch` applies to pinned Starling source commit
-`8eb271b31629aa7941618596b70ca93fc576fcb5` (v0.9.1).
+`e8f7d1528fd3384287110e52b62f770e0bae0df6` (v0.9.3).
 
 The builder (`tools/volt_engine_ui.py`) verifies the source archive SHA-256 and
 patch applicability, copies `assets/volt-mark.rgba` to
 `crates/sunrise-client/assets/volt/volt-mark.rgba`, and builds
-`libsunrise_android.so` using v0.9.1's `build_apk.py` TLS, `build-std`,
+`libsunrise_android.so` using v0.9.3's `build_apk.py` TLS, `build-std`,
 compiler-runtime, and 16 KB page-alignment flags (requiring `rust-src`). The
 self-contained static engine replaces the stock `libsunrise_android.so`; hashed
-stock Rust dylibs and `libemutls.so` are removed, while the official v0.9.1
+stock Rust dylibs and `libemutls.so` are removed, while the official v0.9.3
 APK's assets and Java/GPU helper libraries remain intact. Private native debug
 symbols are saved under `.local/android/native-symbols/sunrise/<abi>`. A custom
 `SUNRISE_GAME_BUILD_ID` prevents loading native mods compiled against the
 unmodified stock engine.
 
-## Reviewed patch summary (107 files)
+## Reviewed patch summary (106 files)
 
 - **Volt settings look, Liquid Glass on Black (`sunrise_look.rs`, `graphics_style.rs`,
   `settings_shell.rs`, `options_ui/draw.rs`)**: every settings screen sits on a flat `#000000`

@@ -1,4 +1,4 @@
-"""Tests for bundling prebuilt Starling v0.9.1 into Volt Plus as `rust` and direct-play handoff."""
+"""Tests for bundling prebuilt Starling v0.9.3 into Volt Plus as `rust` and direct-play handoff."""
 
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def _make_fixture_starling_apk(apk_path: Path, abi: str) -> None:
         for inner_zip in ("assets/prepare-kit.zip", "assets/lowbudget.zip", "assets/StarlingVisuals.zip"):
             buf_path = apk_path.parent / Path(inner_zip).name
             with zipfile.ZipFile(buf_path, "w") as nested:
-                nested.writestr("manifest.json", '{"version": "0.9.1"}')
+                nested.writestr("manifest.json", '{"version": "0.9.3"}')
             zf.write(buf_path, inner_zip)
             buf_path.unlink()
         zf.writestr("assets/diagnostic-fonts/Geist-Regular.ttf", b"\x00\x01\x00\x00font")
@@ -60,15 +60,15 @@ def _make_fixture_starling_apk(apk_path: Path, abi: str) -> None:
 
 
 class AndroidRustBundleTests(unittest.TestCase):
-    def test_pinned_starling_v091_digests_are_complete(self) -> None:
-        self.assertEqual(fetch_starling_apk.RELEASE_TAG, "v0.9.1")
+    def test_pinned_starling_v093_digests_are_complete(self) -> None:
+        self.assertEqual(fetch_starling_apk.RELEASE_TAG, "v0.9.3")
         for abi in ("arm64-v8a", "armeabi-v7a", "x86", "x86_64"):
             spec = fetch_starling_apk.PINNED_APKS[abi]
             self.assertEqual(len(spec["sha256"]), 64)
             self.assertTrue(all(c in "0123456789abcdef" for c in spec["sha256"]))
             self.assertGreater(spec["size"], 50_000_000)
 
-    def test_build_uses_v091_ui_engine_with_coherent_native_libraries(self) -> None:
+    def test_build_uses_v093_ui_engine_with_coherent_native_libraries(self) -> None:
         build = (ROOT / "tools/android_build.py").read_text(encoding="utf-8")
         self.assertIn("fetch_starling_apk.fetch_and_stage(", build)
         self.assertIn("volt_engine_ui.build(", build)
@@ -79,17 +79,17 @@ class AndroidRustBundleTests(unittest.TestCase):
         self.assertTrue((ROOT / "packaging/android/engine-ui/assets/volt-mark.rgba").is_file())
         self.assertEqual(
             fetch_starling_apk.RELEASE_BASE_URL,
-            "https://github.com/starling-client/starling/releases/download/v0.9.1",
+            "https://github.com/starling-client/starling/releases/download/v0.9.3",
         )
         self.assertEqual(
             fetch_starling_apk.PINNED_APKS["arm64-v8a"]["sha256"],
-            "80e89b49419097390dc481e032faaaed467a53fb681b8de5a5c721dd263aaf2f",
+            "e0c75d72345c82e03b412dd7cb60d5faee79915ddc4b6b6e08260ec544df6cb8",
         )
 
     def test_fixture_apk_unpacks_all_native_libs_including_dylibs_and_passes_release_audit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
-            fixture_apk = tmp / "starling-0.9.1-arm64-v8a.apk"
+            fixture_apk = tmp / "starling-0.9.3-arm64-v8a.apk"
             _make_fixture_starling_apk(fixture_apk, "arm64-v8a")
 
             jni_dir = tmp / "jni" / "arm64-v8a"
@@ -234,11 +234,12 @@ class AndroidRustBundleTests(unittest.TestCase):
         self.assertIn('android:value="sunrise_android"', runtime_manifest)
         self.assertIn('android:value="starling_on_create"', runtime_manifest)
         self.assertIn('android:theme="@style/Starling.Game"', runtime_manifest)
-        self.assertNotIn('android:mimeType="application/json"', runtime_manifest)
+        # 0.9.3 opens other launchers' touch layouts (.json).
+        self.assertEqual(runtime_manifest.count('android:mimeType="application/json"'), 2)
         self.assertIn('android:process=":rust"', runtime_manifest)
         self.assertIn('android:name="dev.horizon.android.HorizonActivity"', app_manifest)
 
-        # The Android runtime is the official 0.9.1 Java host, staged as a dedicated library
+        # The Android runtime is the official 0.9.3 Java host, staged as a dedicated library
         # module; Volt Plus owns only the launcher and native-library staging glue.
         starling_pkg = ROOT / "packaging/android/starling-runtime/java/io/github/juanluci/starling"
         required_java = (
@@ -257,7 +258,7 @@ class AndroidRustBundleTests(unittest.TestCase):
         starling_activity = (starling_pkg / "StarlingActivity.java").read_text(encoding="utf-8")
         self.assertIn("public String versionName()", starling_activity)
         self.assertIn("getPackageInfo(getPackageName(), 0).versionName", starling_activity)
-        self.assertNotIn("void preferRefreshRate(final float hz)", starling_activity)
+        self.assertIn("void preferRefreshRate(final float hz)", starling_activity)
         self.assertNotIn("writeSealedAccountSecret", starling_activity)
         # Direct-game launch anchors Starling's bootstrap root to getFilesDir(), prepares
         # launcher-play before native startup, preserves EXTRA_GAME_FOLDER on restart, and
@@ -273,7 +274,7 @@ class AndroidRustBundleTests(unittest.TestCase):
         self.assertIn("protected void onNewIntent(Intent intent)", starling_activity)
 
         launcher_activity = (starling_pkg / "LauncherActivity.java").read_text(encoding="utf-8")
-        self.assertNotIn("private boolean alive(int pid)", launcher_activity)
+        self.assertIn("private boolean alive(int pid)", launcher_activity)
         self.assertIn('new File("/proc/" + after).exists()', launcher_activity)
         self.assertIn("StarlingActivity.consumeLauncherOpen(this)", launcher_activity)
         self.assertIn("StarlingActivity.openHostLauncher(this)", launcher_activity)
@@ -307,7 +308,7 @@ class AndroidRustBundleTests(unittest.TestCase):
         self.assertNotIn('home.join("Rust")', catalog)
         self.assertIn('lines.push("--game-dir".into());', handoff)
         self.assertIn("lines.push(handoff.game_home.to_string_lossy().into_owned());", handoff)
-        # Volt-only BackgroundMode values are normalized for Starling v0.9.1's Config::load
+        # Volt-only BackgroundMode values are normalized for Starling v0.9.3's Config::load
         # (so it does not unwrap_or_default to open_directly = false) and restored on reload.
         self.assertIn('"volt_background_mode"', handoff)
         self.assertIn('matches!(mode, "solid" | "gradient")', handoff)

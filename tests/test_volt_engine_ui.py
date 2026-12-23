@@ -44,7 +44,7 @@ class VoltUiTests(unittest.TestCase):
     def test_prepare_staging_for_engine_dual_engine_and_fallback(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            stock_entry = b'stock-v091-entry'
+            stock_entry = b'stock-v093-entry'
             for name in ['libhorizon_android.so', 'libemutls.so', 'libsunrise_mod_host.so',
                          'libstd-0123456789abcdef.so', 'libc++_shared.so']:
                 (root / name).write_bytes(b'x')
@@ -80,15 +80,15 @@ class VoltUiTests(unittest.TestCase):
 
     def test_patch_is_limited_to_reviewed_runtime_files(self):
         patch = ui.PATCH.read_text()
-        # 103 reviewed runtime files, plus `options_ui/draw.rs` for the Liquid Glass on Black
+        # 102 reviewed runtime files, plus `options_ui/draw.rs` for the Liquid Glass on Black
         # canvas the settings pages are painted on (the world is no longer drawn behind them).
-        self.assertEqual(patch.count('--- a/'), 104)
+        self.assertEqual(patch.count('--- a/'), 103)
         self.assertEqual(patch.count('--- /dev/null'), 3)
         self.assertIn('--- a/crates/sunrise-client-gameplay/src/game/interface/options/starling.rs', patch)
         for expected in ['cfg!(target_os = "android") || logs.is_empty()',
                          'CONTROL STUDIO',
                          'VOLT_STOCK_RUNTIME', 'VOLT_STOCK_RUNTIME_ACTIVE',
-                         '8eb271b31629aa7941618596b70ca93fc576fcb5',
+                         'e8f7d1528fd3384287110e52b62f770e0bae0df6',
                          'TRUST CHECK', 'Compile failed', 'draw_satin_bar', 'draw_step_row',
                          'android_satin_layout', 'draw_android_satin_screen',
                          'native_compile_progress', 'draw_satin_head', 'Retry sync',
@@ -203,7 +203,7 @@ class VoltUiTests(unittest.TestCase):
         self.assertIn('Os.unsetenv(GAME_LIBRARY);', starling_activity)
         self.assertIn('public static boolean isStockRuntimePending(Context context, String playerDir)', starling_activity)
         self.assertIn('public static void clearStockRuntime(Context context)', starling_activity)
-        self.assertIn('Running base Rust v0.9.1 for active native mods', starling_activity)
+        self.assertIn('Running base Rust v0.9.3 for active native mods', starling_activity)
 
         self.assertIn('public boolean isStockRuntimePending(final String playerFolder)', horizon_activity)
         self.assertIn('public void clearStockRuntime()', horizon_activity)

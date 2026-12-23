@@ -94,14 +94,14 @@ public class StarlingActivity extends NativeActivity {
 
     /** The build with native mods this game runs (loadGame), or null for the APK's own. */
     private File modBuild;
-    /** True when loadGame() booted the bundled unmodified Starling v0.9.1 runtime for mods. */
+    /** True when loadGame() booted the bundled unmodified Starling v0.9.3 runtime for mods. */
     private boolean stockRuntimeActive;
 
     /** The build with native mods loaded in place of the APK's library (android_lib.rs). */
     private static final String GAME_LIBRARY = "STARLING_GAME_LIBRARY";
     /** The patched Volt entry library dispatched by the thin `libsunrise_android.so` trampoline. */
     private static final String ENTRY_LIBRARY = "VOLT_ENTRY_LIBRARY";
-    /** Whether the bundled stock v0.9.1 dynamic runtime is available for Compile v2 native mods. */
+    /** Whether the bundled stock v0.9.3 dynamic runtime is available for Compile v2 native mods. */
     private static final String STOCK_RUNTIME = "VOLT_STOCK_RUNTIME";
     /** Set while handing `starling_on_create` over to the bundled stock runtime (cleared inside). */
     private static final String STOCK_RUNTIME_ACTIVE = "VOLT_STOCK_RUNTIME_ACTIVE";
@@ -234,7 +234,7 @@ public class StarlingActivity extends NativeActivity {
                 : null;
     }
 
-    /** Whether the next launch for `playerDir` would use the stock base v0.9.1 runtime. */
+    /** Whether the next launch for `playerDir` would use the stock base v0.9.3 runtime. */
     public static boolean isStockRuntimePending(Context context, String playerDir) {
         return NativeMods.stockLibrary(context) != null
                 && NativeMods.isStockRuntimePending(context, playerDir);
@@ -249,7 +249,7 @@ public class StarlingActivity extends NativeActivity {
         }
     }
 
-    /** Comma-separated active mixin mod IDs paused in Volt UI until the user opts into stock v0.9.1. */
+    /** Comma-separated active mixin mod IDs paused in Volt UI until the user opts into stock v0.9.3. */
     public static String pendingMixinMods(Context context, String playerDir) {
         if (NativeMods.voltLibrary(context) == null || NativeMods.stockLibrary(context) == null) {
             return "";
@@ -257,7 +257,7 @@ public class StarlingActivity extends NativeActivity {
         return NativeMods.pendingMixinOptInLabel(context, playerDir);
     }
 
-    /** Records explicit opt-in to the bundled base v0.9.1 runtime for active mixin mods. */
+    /** Records explicit opt-in to the bundled base v0.9.3 runtime for active mixin mods. */
     public static boolean enableCompatRuntime(Context context, String playerDir) {
         if (NativeMods.stockLibrary(context) == null) {
             return false;
@@ -390,7 +390,7 @@ public class StarlingActivity extends NativeActivity {
         if (stockRuntimeActive) {
             Toast.makeText(
                     this,
-                    "Running base Rust v0.9.1 for active native mods. Disable them or tap Return to Volt UI in the launcher.",
+                    "Running base Rust v0.9.3 for active native mods. Disable them or tap Return to Volt UI in the launcher.",
                     Toast.LENGTH_LONG).show();
         } else {
             String skippedMixins = pendingMixinMods(this, playerFolder(this));
@@ -1519,6 +1519,53 @@ public class StarlingActivity extends NativeActivity {
             }
         }
         return best;
+    }
+
+    /**
+     * The display mode of the screen's size whose refresh rate is the slowest at or above `hz`
+     * (the fastest when `hz` is 0 or none reaches it), asked of the window. ANativeWindow's frame
+     * rate vote alone left a OnePlus (#1346) at 60 Hz with the game drawing 200 frames a second;
+     * the window's preferred mode is what such phones follow.
+     */
+    @SuppressWarnings("deprecation")
+    public void preferRefreshRate(final float hz) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                android.view.Display display = Build.VERSION.SDK_INT >= 30
+                        ? getDisplay()
+                        : getWindowManager().getDefaultDisplay();
+                if (display == null || getWindow() == null) {
+                    return;
+                }
+                android.view.Display.Mode current = display.getMode();
+                android.view.Display.Mode fastest = null;
+                android.view.Display.Mode fitting = null;
+                for (android.view.Display.Mode mode : display.getSupportedModes()) {
+                    if (mode.getPhysicalWidth() != current.getPhysicalWidth()
+                            || mode.getPhysicalHeight() != current.getPhysicalHeight()) {
+                        continue;
+                    }
+                    float rate = mode.getRefreshRate();
+                    if (fastest == null || rate > fastest.getRefreshRate()) {
+                        fastest = mode;
+                    }
+                    if (hz > 0 && rate >= hz - 0.5f
+                            && (fitting == null || rate < fitting.getRefreshRate())) {
+                        fitting = mode;
+                    }
+                }
+                android.view.Display.Mode chosen = fitting != null ? fitting : fastest;
+                if (chosen == null) {
+                    return;
+                }
+                android.view.WindowManager.LayoutParams params = getWindow().getAttributes();
+                if (params.preferredDisplayModeId != chosen.getModeId()) {
+                    params.preferredDisplayModeId = chosen.getModeId();
+                    getWindow().setAttributes(params);
+                }
+            }
+        });
     }
 
     /** This APK's version (versionName), which the update prompt compares with the latest
