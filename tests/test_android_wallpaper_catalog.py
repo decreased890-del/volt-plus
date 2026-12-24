@@ -26,7 +26,7 @@ class WallpaperCatalogTest(unittest.TestCase):
         player = (ROOT / "packaging/android/java/dev/horizon/android/WallpaperPlayer.java").read_text()
         self.assertIn('m.setLooping(true)', player)
         self.assertIn('surfaceTexture.setDefaultBufferSize(srcW, srcH)', player)
-        self.assertIn('FRAME_INTERVAL_NANOS = 80_000_000L', player)
+        self.assertIn('frameIntervalNanos = Math.max(0, r.frameMillis - 8)', player)
         self.assertIn('frame_size([item.width, item.height], viewport)',
                       (ROOT / "crates/horizon-client/src/android/launcher.rs").read_text())
         self.assertIn('GLES20.glReadPixels(0, 0, width, height', player)

@@ -30,8 +30,8 @@ public final class HorizonActivity extends android.app.NativeActivity {
 
     // These methods may be called from the Rust render thread. All decoder/GL
     // operations are posted to WallpaperPlayer's dedicated looper.
-    public void startWallpaper(String path, int sourceWidth, int sourceHeight, int width, int height) {
-        WallpaperPlayer.get().start(path, sourceWidth, sourceHeight, width, height);
+    public void startWallpaper(String path, int sourceWidth, int sourceHeight, int width, int height, int frameMillis) {
+        WallpaperPlayer.get().start(path, sourceWidth, sourceHeight, width, height, frameMillis);
     }
     public void stopWallpaper() { WallpaperPlayer.get().stop(); }
     public int[] probeWallpaperSize(String path) { return WallpaperPlayer.probeSize(path); }

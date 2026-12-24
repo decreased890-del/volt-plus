@@ -58,3 +58,11 @@ updates back on immediately.
   boots Starling for `1.2.4` and the in-process engine for `1.1.4` (replays always use the
   in-process engine).
 - `crates/horizon-client/src/android/updater.rs`: `set_updates_enabled` and `updates_enabled`.
+
+## Pages of one version only
+
+The dashboard's Mods page (in Discover) and the Mods filter in Installed belong to the old Volt:
+their mods are for its engine (`VoltVersion::has_mods_page`). With the current Volt selected both
+are hidden, Discover opens on Resource packs, and the tour leaves its Mods step out. Mod files
+already in the current folder stay listed under Installed > All, so they can still be removed.
+Replays is likewise in the bottom bar only for the old Volt.

@@ -314,6 +314,8 @@ impl Default for DashboardTutorial {
 
 impl DashboardTutorial {
     pub const STEP_COUNT: usize = 14;
+    /// The step on Discover's Mods page, left out where there is none.
+    pub const MODS_STEP: usize = 4;
 
     pub fn is_animating(&self) -> bool {
         self.active
@@ -2061,15 +2063,18 @@ impl Launcher {
                 let side_top = 104.0_f32 + scene_shift;
                 let avail_h = (h - 18.0 - side_top).max(140.0);
                 let gap = 10.0_f32;
-                let btn_h = ((avail_h - gap * 3.0) / 4.0).clamp(38.0, 56.0);
-                let total_h = btn_h * 4.0 + gap * 3.0;
-                let start_y = side_top + ((avail_h - total_h) * 0.32).max(0.0);
                 let categories = [
                     (Page::Mods, Icon::Mods, "Mods"),
                     (Page::Packs, Icon::Packs, "Resource packs"),
                     (Page::Shaders, Icon::Shaders, "Shaders"),
                     (Page::Worlds, Icon::Folder, "Worlds"),
                 ];
+                let hidden = usize::from(!self.catalog.config.volt_version.has_mods_page());
+                let categories = &categories[hidden..];
+                let count = categories.len() as f32;
+                let btn_h = ((avail_h - gap * (count - 1.0)) / count).clamp(38.0, 56.0);
+                let total_h = btn_h * count + gap * (count - 1.0);
+                let start_y = side_top + ((avail_h - total_h) * 0.32).max(0.0);
                 let font_size = if side_w < 154.0 { 12.0 } else { 13.0 };
                 let icon_size = 16.5_f32;
                 for (i, (cat_page, icon, label)) in categories.iter().enumerate() {
@@ -5177,7 +5182,11 @@ impl Launcher {
                 34.0,
                 "",
                 &self.catalog.installed_query,
-                "Search installed mods, packs & shaders...",
+                if self.catalog.config.volt_version.has_mods_page() {
+                    "Search installed mods, packs & shaders..."
+                } else {
+                    "Search installed packs & shaders..."
+                },
                 self.catalog.editing == Some("installed_search"),
             );
             self.targets
@@ -5193,7 +5202,9 @@ impl Launcher {
                 false,
             );
 
+            let has_mods = self.catalog.config.volt_version.has_mods_page();
             let import_kind = match self.catalog.installed_filter {
+                InstalledFilter::All if !has_mods => Kind::Packs,
                 InstalledFilter::Mods | InstalledFilter::All => Kind::Mods,
                 InstalledFilter::Packs => Kind::Packs,
                 InstalledFilter::Shaders => Kind::Shaders,
@@ -5211,8 +5222,13 @@ impl Launcher {
             // Row 2: Category filter pills (All, Mods, Resource Packs, Shaders)
             let row2_y = 136.0 + slide_y;
             let pill_gap = 6.0;
-            let pill_w = ((content_w - pill_gap * 3.0) / 4.0).max(64.0);
-            for (i, filter) in InstalledFilter::ALL.into_iter().enumerate() {
+            let filters: Vec<_> = InstalledFilter::ALL
+                .into_iter()
+                .filter(|filter| has_mods || *filter != InstalledFilter::Mods)
+                .collect();
+            let pills = filters.len() as f32;
+            let pill_w = ((content_w - pill_gap * (pills - 1.0)) / pills).max(64.0);
+            for (i, filter) in filters.into_iter().enumerate() {
                 let count = self
                     .catalog
                     .local
@@ -5300,7 +5316,11 @@ impl Launcher {
                     content_x + 74.0,
                     top + 42.0,
                     (content_w - 92.0).max(80.0),
-                    "Import .hmod/.jar mods, .zip resource packs, or shader packs — or browse files in File Manager.",
+                    if has_mods {
+                        "Import .hmod/.jar mods, .zip resource packs, or shader packs — or browse files in File Manager."
+                    } else {
+                        "Import .zip resource packs or shader packs — or browse files in File Manager."
+                    },
                     my3_muted(),
                 );
                 let cta_y = top + card_h - 46.0;
@@ -5309,9 +5329,9 @@ impl Launcher {
                     ui,
                     &mut self.targets,
                     [content_x + 20.0, cta_y, cta_w, 34.0],
-                    "Import Mod",
-                    Action::Import(Kind::Mods),
-                    true,
+                    if has_mods { "Import Mod" } else { "Import Shader" },
+                    Action::Import(if has_mods { Kind::Mods } else { Kind::Shaders }),
+                    has_mods,
                 );
                 button(
                     ui,
@@ -5319,7 +5339,7 @@ impl Launcher {
                     [content_x + 28.0 + cta_w, cta_y, cta_w, 34.0],
                     "Import Pack",
                     Action::Import(Kind::Packs),
-                    false,
+                    !has_mods,
                 );
                 button(
                     ui,
@@ -11834,6 +11854,12 @@ impl Launcher {
             }
             Some(Action::LoginLink) => self.login.open_link(),
             Some(Action::Page(page)) => {
+                let version = self.catalog.config.volt_version;
+                let page = if page == Page::Mods && !version.has_mods_page() {
+                    version.first_discover_page()
+                } else {
+                    page
+                };
                 if page == Page::Skins {
                     self.wardrobe.open(
                         &self.catalog.config.name,
@@ -12408,7 +12434,15 @@ impl Launcher {
                     self.installed_cache = None;
                     self.stock_runtime_cache = None;
                     self.pending_mixins_cache = None;
+                    let page = self.catalog.page;
                     self.catalog.follow_game_home(&self.home);
+                    if self.catalog.page != page {
+                        self.catalog.scroll = 0.0;
+                        self.catalog.offset = 0;
+                        self.catalog.query.clear();
+                        self.catalog.project_modal = None;
+                        self.catalog.browse(&self.home);
+                    }
                     // The touch layout on the dashboard is this folder's too.
                     let _ = self.touch_settings();
                     self.discord_presence_enabled = self.game_settings().extras.discord_presence;
@@ -14105,6 +14139,11 @@ impl Launcher {
             return;
         }
         self.tutorial.step += 1;
+        if self.tutorial.step == DashboardTutorial::MODS_STEP
+            && !self.catalog.config.volt_version.has_mods_page()
+        {
+            self.tutorial.step += 1;
+        }
         self.tutorial.card_t = 0.0;
         self.tutorial.card_vel = 0.0;
         self.tutorial.last_tick = std::time::Instant::now();
@@ -14198,7 +14237,7 @@ impl Launcher {
             9 => (
                 Icon::Installed,
                 "Installed & File Manager",
-                "Toggle installed mods, packs, shaders, and bundled Volt+ extras, or manage files directly in the built-in File Manager.",
+                "Turn what you have installed on or off, or manage files directly in the built-in File Manager.",
                 content_rect,
             ),
             10 => (
@@ -14387,7 +14426,14 @@ impl Launcher {
         );
         ui.icon(icon, badge_r[0] + 7.5, badge_r[1] + 7.5, 17.0, color::with_alpha(accent, alpha));
 
-        let step_lbl = format!("TOUR  •  {} / {}", self.tutorial.step + 1, DashboardTutorial::STEP_COUNT);
+        // The step's place among those shown, and how many are shown.
+        let (step, total) = if self.catalog.config.volt_version.has_mods_page() {
+            (self.tutorial.step, DashboardTutorial::STEP_COUNT)
+        } else {
+            let after = usize::from(self.tutorial.step > DashboardTutorial::MODS_STEP);
+            (self.tutorial.step - after, DashboardTutorial::STEP_COUNT - 1)
+        };
+        let step_lbl = format!("TOUR  •  {} / {total}", step + 1);
         ui.text(Face::SemiBold, 10.5, card_x + 58.0, card_y + 22.0, color::with_alpha(accent, alpha), &step_lbl);
 
         let skip_w = 72.0_f32;
@@ -14429,11 +14475,10 @@ impl Launcher {
 
         // Animated progress dots + pulsing tap-anywhere footer.
         let footer_y = card_y + card_h - 32.0;
-        let total = DashboardTutorial::STEP_COUNT;
         let mut dot_x = card_x + 18.0;
         for i in 0..total {
-            let active = i == self.tutorial.step;
-            let passed = i < self.tutorial.step;
+            let active = i == step;
+            let passed = i < step;
             let dw = if active { 14.0 + 4.0 * card_ease } else { 5.0 };
             let col = if active {
                 color::with_alpha(accent, alpha)
@@ -14446,7 +14491,7 @@ impl Launcher {
             dot_x += dw + 4.0;
         }
 
-        let is_last = self.tutorial.step + 1 >= total;
+        let is_last = step + 1 >= total;
         let hint = if is_last {
             "Tap anywhere to finish"
         } else {

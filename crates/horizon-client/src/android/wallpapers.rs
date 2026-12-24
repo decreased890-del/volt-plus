@@ -480,17 +480,16 @@ pub fn download(home: &Path, index: usize) -> Result<String, String> {
 
 /// Keep 100% of every <=1080p wallpaper's native resolution so nothing is
 /// downsampled, while capping 4K sources at 1080p for universal GPU/MediaCodec stability.
-/// Low-RAM phones (<= 6 GiB) decode at most 960x540: a 1080p RGBA frame is
-/// 8 MiB copied through JNI and re-uploaded per frame, which starves their
-/// memory bandwidth and leaves the launcher apparently stuck.
+/// Phones with 4 GB or less get 720p at most and those with 2 GB 540p: a 1080p RGBA frame is
+/// 8 MiB copied through JNI and uploaded again each time. Nothing goes below that, since the
+/// picture is stretched over the whole screen.
 pub fn frame_size(source: [u32; 2], viewport: [u32; 2]) -> [u32; 2] {
     let size = frame_size_capped(source, viewport);
     let ram_mib = horizon_client::android_runtime::total_ram_mib();
-    // 32-bit ARMv7 and <= 4 GB phones stall when reading back 960x540 RGBA via glReadPixels.
-    if cfg!(target_pointer_width = "32") || (ram_mib > 0 && ram_mib <= 4_200) {
-        capped(size, [640, 360])
-    } else if horizon_client::android_runtime::is_low_ram_android() {
+    if ram_mib > 0 && ram_mib <= 2_200 {
         capped(size, [960, 540])
+    } else if cfg!(target_pointer_width = "32") || (ram_mib > 0 && ram_mib <= 4_200) {
+        capped(size, [1280, 720])
     } else {
         size
     }

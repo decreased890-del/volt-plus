@@ -98,6 +98,17 @@ impl VoltVersion {
     pub fn is_legacy(self) -> bool {
         matches!(self, Self::Legacy)
     }
+
+    /// Whether the dashboard has a Mods page: its mods are for the old Volt's engine. The current
+    /// Volt has its own in the game.
+    pub fn has_mods_page(self) -> bool {
+        self.is_legacy()
+    }
+
+    /// The page Discover opens on.
+    pub fn first_discover_page(self) -> Page {
+        if self.has_mods_page() { Page::Mods } else { Page::Packs }
+    }
 }
 
 /// Preference files copied between Volt versions when switching engines.
@@ -1449,6 +1460,7 @@ impl Catalog {
             local_icon_aliases: std::collections::HashMap::new(),
             searches: crate::search_queue::Queue::new(),
         };
+        result.discover_page = result.config.volt_version.first_discover_page();
         crate::updater::init_home(home);
         // The frozen old Volt (1.1.4) never updates; only the current build does.
         crate::updater::set_updates_enabled(result.config.volt_version.updates());
@@ -1736,6 +1748,11 @@ impl Catalog {
         if let Some(k) = kind {
             self.installed_sub_tab = InstalledSubTab::Library;
             self.installed_filter = match k {
+                horizon_client::content_files::Kind::Mods
+                    if !self.config.volt_version.has_mods_page() =>
+                {
+                    InstalledFilter::All
+                }
                 horizon_client::content_files::Kind::Mods => InstalledFilter::Mods,
                 horizon_client::content_files::Kind::Packs => InstalledFilter::Packs,
                 horizon_client::content_files::Kind::Shaders => InstalledFilter::Shaders,
@@ -1758,6 +1775,21 @@ impl Catalog {
         self.fm_selected.clear();
         self.fm_clipboard = None;
         self.world_inspection = None;
+        // Mods and Replays are pages of the old Volt only.
+        let version = self.config.volt_version;
+        self.discover_page = version.first_discover_page();
+        if !version.has_mods_page() {
+            for page in [&mut self.page, &mut self.skin_online_return_page] {
+                if *page == Page::Mods {
+                    *page = Page::Packs;
+                } else if *page == Page::Replays {
+                    *page = Page::Play;
+                }
+            }
+            if self.installed_filter == InstalledFilter::Mods {
+                self.installed_filter = InstalledFilter::All;
+            }
+        }
         self.refresh(home);
         self.refresh_worlds(home);
         self.refresh_screenshots(home);
@@ -1998,7 +2030,10 @@ impl Catalog {
         }
         // Include enabled built-in Horizon mods (ANDROID_BUNDLED) in Installed > Mods.
         for &(b_id, b_title, b_desc) in &horizon_client::mod_list::ANDROID_BUNDLED {
-            if on.enabled.contains(b_id) && !on.disabled.contains(b_id) {
+            if self.config.volt_version.has_mods_page()
+                && on.enabled.contains(b_id)
+                && !on.disabled.contains(b_id)
+            {
                 let b_file = format!("builtin:{b_id}");
                 if !self.local.iter().any(|item| item.file == b_file) {
                     self.local.push(LocalItem {

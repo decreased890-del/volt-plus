@@ -1021,14 +1021,15 @@ pub fn open_zalith_studio(path: &std::path::Path) -> bool {
 }
 
 /// Start or stop the wallpaper decoder; it performs GL/media work on its own looper.
-pub fn wallpaper_start(path: &std::path::Path, source: [u32; 2], output: [u32; 2]) -> Result<(), String> {
+/// `frame_ms`: the time between two pictures the launcher wants.
+pub fn wallpaper_start(path: &std::path::Path, source: [u32; 2], output: [u32; 2], frame_ms: u64) -> Result<(), String> {
     let ui = UI.get().ok_or("Android activity is not ready")?;
     let mut env = ui.vm.attach_current_thread().map_err(|e| e.to_string())?;
     let result = env.with_local_frame(8, |env| -> jni::errors::Result<()> {
         let path = JObject::from(env.new_string(path.to_string_lossy().as_ref())?);
-        env.call_method(&ui.activity, "startWallpaper", "(Ljava/lang/String;IIII)V",
+        env.call_method(&ui.activity, "startWallpaper", "(Ljava/lang/String;IIIII)V",
             &[JValue::Object(&path), JValue::Int(source[0] as i32), JValue::Int(source[1] as i32),
-              JValue::Int(output[0] as i32), JValue::Int(output[1] as i32)])?;
+              JValue::Int(output[0] as i32), JValue::Int(output[1] as i32), JValue::Int(frame_ms as i32)])?;
         Ok(())
     });
     if result.is_err() { let _ = env.exception_clear(); }

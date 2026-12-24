@@ -224,14 +224,25 @@ class FollowupContracts(unittest.TestCase):
         # Every phone plays its background video, at a size its memory bandwidth can carry.
         size = launcher.split('fn launcher_wallpaper_size(&self, size: [u32; 2], viewport: [u32; 2]) -> [u32; 2]', 1)[1]
         size = size.split('fn start_wallpaper(', 1)[0]
-        self.assertIn('if self.wallpaper_reduced {\n            return crate::wallpapers::capped(size, [640, 360]);', size)
-        self.assertIn('crate::wallpapers::capped(size, [960, 540])', size)
+        self.assertIn('if self.wallpaper_reduced {\n            crate::wallpapers::capped(size, [960, 540])', size)
+        self.assertIn('crate::wallpapers::capped(size, [1280, 720])', size)
         wallpapers = (ROOT / 'crates/horizon-client/src/android/wallpapers.rs').read_text()
-        self.assertIn('ram_mib <= 4_200) {\n        capped(size, [640, 360])', wallpapers)
+        self.assertIn('ram_mib <= 4_200) {\n        capped(size, [1280, 720])', wallpapers)
         self.assertIn('frame_size([item.width, item.height], viewport)', launcher)
         self.assertIn('launcher_opengl_fallback', launcher)
         self.assertIn('if current_cutout != 1 {', ime)
         self.assertIn('if (attrsChanged) {', activity)
+
+    def test_the_dashboard_has_a_mods_page_for_the_old_volt_only(self):
+        catalog = (ROOT / 'crates/horizon-client/src/android/catalog.rs').read_text()
+        pages = (ROOT / 'crates/horizon-client/src/android/launcher_pages.rs').read_text()
+        self.assertIn('pub fn has_mods_page(self) -> bool {\n        self.is_legacy()', catalog)
+        self.assertIn('result.discover_page = result.config.volt_version.first_discover_page();', catalog)
+        follow = catalog.split('pub fn follow_game_home(', 1)[1].split('\n    }\n', 1)[0]
+        self.assertIn('if *page == Page::Mods {\n                    *page = Page::Packs;', follow)
+        self.assertIn('let categories = &categories[hidden..];', pages)
+        self.assertIn('has_mods || *filter != InstalledFilter::Mods', pages)
+        self.assertIn('let page = if page == Page::Mods && !version.has_mods_page() {', pages)
 
     def test_v123_physical_keyboard_keybinds_and_control_studio_add(self):
         patch = (ROOT / 'packaging/android/engine-ui/volt-ui.patch').read_text(errors='ignore')

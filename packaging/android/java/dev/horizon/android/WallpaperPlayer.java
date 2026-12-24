@@ -35,13 +35,14 @@ final class WallpaperPlayer {
     /** What the launcher asked to play, kept until it asks for another or stops. */
     private static final class Request {
         final String path;
-        final int sourceWidth, sourceHeight, width, height;
+        final int sourceWidth, sourceHeight, width, height, frameMillis;
         /** Where to go on after a pause; the worker looper's own. */
         int position;
-        Request(String path, int sourceWidth, int sourceHeight, int width, int height) {
+        Request(String path, int sourceWidth, int sourceHeight, int width, int height, int frameMillis) {
             this.path = path;
             this.sourceWidth = sourceWidth; this.sourceHeight = sourceHeight;
             this.width = width; this.height = height;
+            this.frameMillis = frameMillis;
         }
     }
     private String status = "";
@@ -54,7 +55,8 @@ final class WallpaperPlayer {
     private int texture, program, width, height;
     private int locPos = -1, locUv = -1, locTexMatrix = -1, locTex = -1;
     private long lastFrameNanos;
-    private static final long FRAME_INTERVAL_NANOS = 80_000_000L; // ~12.5 uploads/sec to keep low-end GPUs responsive
+    /** The least time between two pictures read back: just under the launcher's own pace. */
+    private long frameIntervalNanos;
     private final float[] transform = new float[16];
     private final FloatBuffer quad = floats(new float[] {
             -1,-1, 0,1,  1,-1, 1,1,  -1,1, 0,0,  1,1, 1,0 });
@@ -129,8 +131,8 @@ final class WallpaperPlayer {
     }
 
     /** Plays `path` from its start. While the activity is paused it waits for {@link #onAppResume}. */
-    void start(String path, int sourceWidth, int sourceHeight, int w, int h) {
-        final Request r = new Request(path, sourceWidth, sourceHeight, w, h);
+    void start(String path, int sourceWidth, int sourceHeight, int w, int h, int frameMillis) {
+        final Request r = new Request(path, sourceWidth, sourceHeight, w, h, frameMillis);
         synchronized (lock) { request = r; }
         open(r, 0, 0);
     }
@@ -192,6 +194,7 @@ final class WallpaperPlayer {
                     srcH = probed[1];
                 }
                 width = r.width; height = r.height; lastFrameNanos = 0; arrived = 0;
+                frameIntervalNanos = Math.max(0, r.frameMillis - 8) * 1_000_000L;
                 initGl();
                 surfaceTexture = new SurfaceTexture(texture);
                 // Decode the untouched source; GL samples to the physical display + overscan.
@@ -291,7 +294,7 @@ final class WallpaperPlayer {
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
         int vs = shader(GLES20.GL_VERTEX_SHADER, "attribute vec2 p; attribute vec2 uv; uniform mat4 texMatrix; varying vec2 v; void main(){gl_Position=vec4(p,0.,1.); v=(texMatrix*vec4(uv,0.,1.)).xy;}");
-        int fs = shader(GLES20.GL_FRAGMENT_SHADER, "#extension GL_OES_EGL_image_external : require\nprecision mediump float; varying vec2 v; uniform samplerExternalOES tex; void main(){gl_FragColor=texture2D(tex,v);}");
+        int fs = shader(GLES20.GL_FRAGMENT_SHADER, "#extension GL_OES_EGL_image_external : require\n#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\nvarying vec2 v; uniform samplerExternalOES tex; void main(){gl_FragColor=texture2D(tex,v);}");
         program = GLES20.glCreateProgram(); GLES20.glAttachShader(program, vs); GLES20.glAttachShader(program, fs); GLES20.glLinkProgram(program);
         GLES20.glDeleteShader(vs); GLES20.glDeleteShader(fs);
         int[] ok = new int[1]; GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, ok, 0);
@@ -314,7 +317,7 @@ final class WallpaperPlayer {
             }
             if (target.capacity() < width * height * 4) return;
             long now = android.os.SystemClock.elapsedRealtimeNanos();
-            if (lastFrameNanos != 0 && now - lastFrameNanos < FRAME_INTERVAL_NANOS) return;
+            if (lastFrameNanos != 0 && now - lastFrameNanos < frameIntervalNanos) return;
             lastFrameNanos = now;
             surfaceTexture.getTransformMatrix(transform);
             GLES20.glViewport(0, 0, width, height);

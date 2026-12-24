@@ -284,15 +284,12 @@ impl Launcher {
         mixins
     }
 
-    /// Whether a new wallpaper video frame should be pulled this redraw.
-    /// Pulling a frame copies a full-screen RGBA image through JNI and
-    /// re-uploads it as a texture, which saturates the memory bandwidth of
-    /// low-RAM phones (2–4 GiB, e.g. Infinix Hot 8) and makes the launcher
-    /// look stuck; there the video updates at 10 fps instead of 60, reusing
-    /// the last uploaded frame in between.
+    /// Whether a new wallpaper video frame should be pulled this redraw: pulling one copies a whole
+    /// picture and uploads it again, so it keeps to the video's own pace (`wallpaper_frame_ms`)
+    /// however fast the page around it is drawn.
     pub(super) fn wallpaper_pull_due(&mut self) -> bool {
-        if horizon_client::android_runtime::is_low_ram_android()
-            && self.wallpaper_last_pull.elapsed() < Duration::from_millis(75)
+        if self.wallpaper_last_pull.elapsed()
+            < Duration::from_millis(self.wallpaper_frame_ms() * 3 / 4)
         {
             return false;
         }
@@ -300,22 +297,31 @@ impl Launcher {
         true
     }
 
-    /// The size a wallpaper video is read back at. Every phone plays it: the weak ones get a
-    /// smaller picture (`wallpapers::frame_size`) at about 10 fps instead of a still one, as does
-    /// a phone whose graphics driver just stalled (`wallpaper_reduced`).
-    fn launcher_wallpaper_size(&self, size: [u32; 2], viewport: [u32; 2]) -> [u32; 2] {
-        if self.wallpaper_reduced {
-            return crate::wallpapers::capped(size, [640, 360]);
-        }
-        // 720p-class phones with 8 GB RAM (e.g. Unisoc T606 / Mali-G57 MP1)
-        // bypass is_low_ram_android() yet still stall when reading back full
-        // 1080p RGBA (8.3 MiB/frame) via glReadPixels; cap to 960x540 (2 MiB).
-        let short_edge = viewport[0].min(viewport[1]);
-        if cfg!(target_os = "android")
-            && short_edge > 0
-            && short_edge <= 720
+    /// The time between two pictures of the wallpaper video, in ms: 30 a second where a small
+    /// picture meets a strong phone, else 15, and 10 where the phone is to be spared.
+    fn wallpaper_frame_ms(&self) -> u64 {
+        let [w, h] = self.wallpaper_frame_size;
+        if self.wallpaper_reduced || self.catalog.config.battery_perf_mode {
+            100
+        } else if cfg!(target_pointer_width = "32")
+            || horizon_client::android_runtime::is_low_ram_android()
+            || w * h > 1280 * 720
         {
+            66
+        } else {
+            33
+        }
+    }
+
+    /// The size a wallpaper video is read back at, close to the video's own: a smaller one is
+    /// stretched over the whole screen and shows it. A phone whose graphics driver just stalled
+    /// (`wallpaper_reduced`) and a 720p screen get less.
+    fn launcher_wallpaper_size(&self, size: [u32; 2], viewport: [u32; 2]) -> [u32; 2] {
+        let short_edge = viewport[0].min(viewport[1]);
+        if self.wallpaper_reduced {
             crate::wallpapers::capped(size, [960, 540])
+        } else if cfg!(target_os = "android") && short_edge > 0 && short_edge <= 720 {
+            crate::wallpapers::capped(size, [1280, 720])
         } else {
             size
         }
@@ -347,7 +353,7 @@ impl Launcher {
                         viewport,
                     );
                     if let Err(e) =
-                        crate::native_ime::wallpaper_start(&path, src, self.wallpaper_frame_size)
+                        crate::native_ime::wallpaper_start(&path, src, self.wallpaper_frame_size, self.wallpaper_frame_ms())
                     {
                         self.wallpaper_status = format!("Video unavailable: {e}");
                     }
@@ -418,7 +424,7 @@ impl Launcher {
                     crate::wallpapers::frame_size([item.width, item.height], viewport),
                     viewport,
                 );
-                if let Err(e) = crate::native_ime::wallpaper_start(&path, [item.width, item.height], self.wallpaper_frame_size) {
+                if let Err(e) = crate::native_ime::wallpaper_start(&path, [item.width, item.height], self.wallpaper_frame_size, self.wallpaper_frame_ms()) {
                     self.wallpaper_status = format!("Video unavailable: {e}");
                 }
             } else {
@@ -2810,7 +2816,7 @@ impl ApplicationHandler for Launcher {
             let frame_ms = if active_ui {
                 if low_ram || self.catalog.config.battery_perf_mode { 33 } else { 16 }
             } else if live_wallpaper {
-                100
+                self.wallpaper_frame_ms()
             } else if self.login.pending() {
                 120
             } else if low_ram {
