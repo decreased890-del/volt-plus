@@ -1,0 +1,348 @@
+name: Temporary engine check
+on:
+  push:
+    branches: [arena/cc234975-volt-plus]
+    paths: ['.github/workflows/tmp-engine-check.yml', '.github/tmp/**', 'packaging/android/engine-ui/**', 'crates/**']
+permissions:
+  contents: write
+concurrency:
+  group: tmp-engine-check
+  cancel-in-progress: true
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RUSTC_BOOTSTRAP: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.local/check-target
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with: { persist-credentials: false }
+      - run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --no-self-update
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: c
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-engine-${{ github.sha }}
+          restore-keys: tmp-engine-
+      - name: Check
+        run: |
+          python3 - <<'PY'
+          import sys; sys.path.insert(0,'tools')
+          import volt_engine_ui as v
+          from pathlib import Path
+          print(v.prepare_source(Path('.local/src').resolve()))
+          PY
+          src=$(echo .local/src/starling-*/); echo "SRC=$PWD/$src" >> "$GITHUB_ENV"
+          cd $src; cp $GITHUB_WORKSPACE/.github/tmp/volt_shots.rs crates/sunrise-client-render/examples/
+          sed -i 's/pub(crate) const NONE: Self/pub const NONE: Self/' crates/sunrise-client-render/src/gfx/output.rs
+          ok=0
+          cargo +1.99.1 build --locked -p sunrise-client-render --example volt_shots --message-format=json > $RUNNER_TEMP/m.json || ok=1
+          python3 $GITHUB_WORKSPACE/.github/tmp/annotate.py $RUNNER_TEMP/m.json error
+          python3 $GITHUB_WORKSPACE/.github/tmp/annotate.py $RUNNER_TEMP/m.json warning | grep -v 'title=count' | sed 's/^::error/::warning/' || true
+          exit $ok
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-engine-${{ github.sha }}
+      - name: Draw
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          python3 .github/tmp/jar.py
+          mkdir -p /tmp/shots; cd $SRC
+          $CARGO_TARGET_DIR/debug/examples/volt_shots /tmp/res /tmp/shots > /tmp/out.txt 2>&1 || true
+          python3 $GITHUB_WORKSPACE/.github/tmp/post.py
+      - name: Test
+        run: |
+          cd $SRC
+          ok=0
+          cargo +1.99.1 test --locked -p sunrise-client-render --lib --no-run --message-format=json > $RUNNER_TEMP/m.json || ok=1
+          python3 $GITHUB_WORKSPACE/.github/tmp/annotate.py $RUNNER_TEMP/m.json error
+          [ $ok = 0 ] || exit 1
+          cargo +1.99.1 test --locked -p sunrise-client-render --lib --no-fail-fast > /tmp/t.txt 2>&1 || ok=1
+          python3 -c "
+          t=open('/tmp/t.txt',errors='replace').read(); i=t.rfind('\nfailures:\n'); e=lambda t:t.replace('%','%25').replace('\n','%0A')
+          T=t[i:] if i>=0 else t[-600:]; [print('::notice title=tests::'+e(T[k:k+3500])) for k in range(0,min(len(T),10500),3500)]
+          j=t.find('\nfailures:\n')
+          import re
+          P=('\n'.join([x[:260] for x in re.findall(r'panicked at .*\n.*(?:\n .*)*',t) if 'NotFound {' not in x])[:14000])
+          [print('::notice title=panics::'+e(P[k:k+3500])) for k in range(0,len(P),3500)]"
+  legacy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.local/check-target
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with: { persist-credentials: false }
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev && rustup show
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-legacy-${{ github.sha }}
+          restore-keys: tmp-legacy-
+      - name: Check
+        run: |
+          mkdir -p crates/horizon-client-render/examples; cp .github/tmp/volt_shots_legacy.rs crates/horizon-client-render/examples/volt_shots.rs
+          ok=0
+          cargo build -p horizon-client-render --example volt_shots --message-format=json > $RUNNER_TEMP/m.json 2>/tmp/e.txt || ok=1
+          [ $ok = 0 ] || python3 -c "print('::error title=stderr::'+open('/tmp/e.txt').read()[-2500:].replace('%','%25').replace('\n','%0A'))"
+          python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json error
+          python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json warning | grep -v 'title=count' | sed 's/^::error/::warning/' || true
+          exit $ok
+      - name: Draw
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          python3 .github/tmp/jar.py; mkdir -p /tmp/shots
+          $CARGO_TARGET_DIR/debug/examples/volt_shots /tmp/res /tmp/shots > /tmp/out.txt 2>&1 || true
+          python3 .github/tmp/post.py
+      - name: Test
+        run: |
+          ok=0
+          cargo test -p horizon-client-render --lib --no-run --message-format=json > $RUNNER_TEMP/m.json || ok=1
+          python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json error
+          [ $ok = 0 ] || exit 1
+          cargo test -p horizon-client-render --lib --no-fail-fast > /tmp/t.txt 2>&1 || ok=1
+          python3 -c "
+          t=open('/tmp/t.txt',errors='replace').read(); i=t.rfind('\nfailures:\n'); e=lambda t:t.replace('%','%25').replace('\n','%0A')
+          T=t[i:] if i>=0 else t[-600:]; [print('::notice title=tests::'+e(T[k:k+3500])) for k in range(0,min(len(T),10500),3500)]
+          j=t.find('\nfailures:\n')
+          import re
+          P=('\n'.join([x[:260] for x in re.findall(r'panicked at .*\n.*(?:\n .*)*',t) if 'NotFound {' not in x])[:14000])
+          [print('::notice title=panics::'+e(P[k:k+3500])) for k in range(0,len(P),3500)]"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-legacy-${{ github.sha }}
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.local/check-target
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with: { distribution: temurin, java-version: '25' }
+      - run: |
+          s="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          [ -x "$s" ] || s=$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)
+          "$s" --sdk_root="$ANDROID_HOME" 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' > /dev/null
+          rustup show; rustup target add aarch64-linux-android
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-android-${{ github.sha }}
+          restore-keys: tmp-android-
+      - name: Java
+        run: |
+          mkdir -p /tmp/cls; R=packaging/android/starling-runtime/java/io/github/juanluci/starling
+          javac -proc:none -Xmaxerrs 40 -cp $ANDROID_HOME/platforms/android-36/android.jar -sourcepath packaging/android/starling-runtime/java -d /tmp/cls $R/GameFolderProvider.java > /tmp/j.txt 2>&1 || true
+          python3 -c "
+          t=open('/tmp/j.txt').read(); t='\n'.join(l for l in t.splitlines() if ': error:' in l and 'package R does' not in l)
+          print('::notice title=java::'+(t[-3400:] or 'ok').replace('%','%25').replace('\n','%0A'))"
+      - name: Check
+        run: |
+          python3 tools/android_prepare.py --java-home "$JAVA_HOME" > /tmp/p.txt 2>&1 || { python3 -c "print('::error title=prepare::'+open('/tmp/p.txt').read()[-2500:].replace('%','%25').replace('\n','%0A'))"; exit 1; }
+          sed -i "s/'clippy' if args.clippy else 'check', /&'--message-format=json', /" tools/android_build.py
+          ok=0
+          python3 tools/android_build.py --check --debug-apk --sdk "$ANDROID_HOME" --java-home "$JAVA_HOME" --ndk-version 28.2.13676358 --build-tools-version 35.0.0 > $RUNNER_TEMP/m.json 2>/tmp/e.txt || ok=1
+          python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json error
+          python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json warning | grep -v 'title=count' | sed 's/^::error/::warning/' || true
+          [ $ok = 0 ] || python3 -c "print('::error title=stderr::'+open('/tmp/e.txt').read()[-2500:].replace('%','%25').replace('\n','%0A'))"
+          exit $ok
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-android-${{ github.sha }}
+  engine-before:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RUSTC_BOOTSTRAP: '1'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.local/check-target
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with: { persist-credentials: false, fetch-depth: 40 }
+      - run: git checkout 9598b872 -- packaging/android/engine-ui tools
+      - run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --no-self-update
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: c
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-enginebase-${{ github.sha }}
+          restore-keys: tmp-engine-
+      - name: Check
+        run: |
+          python3 - <<'PY'
+          import sys; sys.path.insert(0,'tools')
+          import volt_engine_ui as v
+          from pathlib import Path
+          print(v.prepare_source(Path('.local/src').resolve()))
+          PY
+          src=$(echo .local/src/starling-*/); echo "SRC=$PWD/$src" >> "$GITHUB_ENV"
+          cd $src; true
+          sed -i 's/pub(crate) const NONE: Self/pub const NONE: Self/' crates/sunrise-client-render/src/gfx/output.rs
+          ok=0
+          cargo +1.99.1 build --locked -p sunrise-client-render --lib --message-format=json > $RUNNER_TEMP/m.json || ok=1
+          python3 $GITHUB_WORKSPACE/.github/tmp/annotate.py $RUNNER_TEMP/m.json error
+          python3 $GITHUB_WORKSPACE/.github/tmp/annotate.py $RUNNER_TEMP/m.json warning | grep -v 'title=count' | sed 's/^::error/::warning/' || true
+          exit $ok
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-enginebase-${{ github.sha }}
+      - name: Test
+        run: |
+          cd $SRC
+          ok=0
+          cargo +1.99.1 test --locked -p sunrise-client-render --lib --no-run --message-format=json > $RUNNER_TEMP/m.json || ok=1
+          python3 $GITHUB_WORKSPACE/.github/tmp/annotate.py $RUNNER_TEMP/m.json error
+          [ $ok = 0 ] || exit 1
+          cargo +1.99.1 test --locked -p sunrise-client-render --lib --no-fail-fast > /tmp/t.txt 2>&1 || ok=1
+          python3 -c "
+          t=open('/tmp/t.txt',errors='replace').read(); i=t.rfind('\nfailures:\n'); e=lambda t:t.replace('%','%25').replace('\n','%0A')
+          T=t[i:] if i>=0 else t[-600:]; [print('::notice title=tests::'+e(T[k:k+3500])) for k in range(0,min(len(T),10500),3500)]
+          j=t.find('\nfailures:\n')
+          import re
+          P=('\n'.join([x[:260] for x in re.findall(r'panicked at .*\n.*(?:\n .*)*',t) if 'NotFound {' not in x])[:14000])
+          [print('::notice title=panics::'+e(P[k:k+3500])) for k in range(0,len(P),3500)]"
+  legacy-before:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.local/check-target
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with: { persist-credentials: false, fetch-depth: 40 }
+      - run: rm -rf crates && git checkout cbde6109 -- crates Cargo.toml Cargo.lock
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev && rustup show
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-legacybase-${{ github.sha }}
+          restore-keys: tmp-legacy-
+      - name: Test
+        run: |
+          ok=0
+          cargo test -p horizon-client-render --lib --no-run --message-format=json > $RUNNER_TEMP/m.json || ok=1
+          python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json error
+          [ $ok = 0 ] || exit 1
+          cargo test -p horizon-client-render --lib --no-fail-fast > /tmp/t.txt 2>&1 || ok=1
+          python3 -c "
+          t=open('/tmp/t.txt',errors='replace').read(); i=t.rfind('\nfailures:\n'); e=lambda t:t.replace('%','%25').replace('\n','%0A')
+          T=t[i:] if i>=0 else t[-600:]; [print('::notice title=tests::'+e(T[k:k+3500])) for k in range(0,min(len(T),10500),3500)]
+          j=t.find('\nfailures:\n')
+          import re
+          P=('\n'.join([x[:260] for x in re.findall(r'panicked at .*\n.*(?:\n .*)*',t) if 'NotFound {' not in x])[:14000])
+          [print('::notice title=panics::'+e(P[k:k+3500])) for k in range(0,len(P),3500)]"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-legacybase-${{ github.sha }}
+  hub:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.local/check-target
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        with: { persist-credentials: false }
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev && rustup show
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-hub-${{ github.sha }}
+          restore-keys: tmp-hub-
+      - name: Draw
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          cp .github/tmp/hub_shots.rs crates/horizon-client/examples/hub_shots.rs
+          ok=0
+          cargo build -p horizon-client --example hub_shots --message-format=json > $RUNNER_TEMP/m.json 2>/tmp/e.txt || ok=1
+          python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json error
+          [ $ok = 0 ] || python3 -c "print('::error title=stderr::'+open('/tmp/e.txt').read()[-2500:].replace('%','%25').replace('\n','%0A'))"
+          [ $ok = 0 ] || exit 1
+          python3 .github/tmp/jar.py; mkdir -p /tmp/shots
+          $CARGO_TARGET_DIR/debug/examples/hub_shots /tmp/res /tmp/shots > /tmp/out.txt 2>&1 || true
+          python3 .github/tmp/post.py
+      - name: Test
+        run: |
+          ok=0
+          cargo test -p horizon-client --lib --no-run --message-format=json > $RUNNER_TEMP/m.json || ok=1
+          python3 .github/tmp/annotate.py $RUNNER_TEMP/m.json error
+          [ $ok = 0 ] || exit 1
+          cargo test -p horizon-client --lib --no-fail-fast touch_ui:: > /tmp/t.txt 2>&1 || ok=1
+          python3 -c "
+          t=open('/tmp/t.txt',errors='replace').read(); i=t.rfind('\nfailures:\n'); e=lambda t:t.replace('%','%25').replace('\n','%0A')
+          T=t[i:] if i>=0 else t[-600:]; [print('::notice title=tests::'+e(T[k:k+3500])) for k in range(0,min(len(T),10500),3500)]
+          j=t.find('\nfailures:\n')
+          import re
+          P=('\n'.join([x[:260] for x in re.findall(r'panicked at .*\n.*(?:\n .*)*',t) if 'NotFound {' not in x])[:14000])
+          [print('::notice title=panics::'+e(P[k:k+3500])) for k in range(0,len(P),3500)]"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .local/check-target
+          key: tmp-hub-${{ github.sha }}

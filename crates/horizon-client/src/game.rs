@@ -15636,16 +15636,8 @@ impl Game<'_> {
                 }
                 // The overlay button belongs to the menus by default, and also responds to
                 // the Overlay Menu settings (hide completely, hide in menus, show in gameplay).
-                // Horizon's own settings screens carry their mark, their search field and their
-                // page list in the top-left corner, exactly where the floating button sits: over
-                // them it covered the mark and the search box, so it stays off there (Back still
-                // leaves the screen).
-                let shell_settings = matches!(
-                    self.ui.options.page(),
-                    horizon_client::options_ui::Page::Video | horizon_client::options_ui::Page::Horizon
-                );
+                // Volt Settings and Video Settings keep their name clear of it.
                 if self.replay.is_none()
-                    && !shell_settings
                     && self.pad.touch_ui.overlay_button_visible(
                     &self.pad.touch.settings,
                     self.pad_in_menu(),

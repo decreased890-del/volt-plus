@@ -12488,7 +12488,7 @@ index b4a075da..0821eed7 100644
              for (file, e) in sunrise_hooks::settings::engine::save_own(
                  dir,
 diff --git a/crates/sunrise-client-render/src/settings_shell.rs b/crates/sunrise-client-render/src/settings_shell.rs
-index a7fa05f5..67ac7981 100644
+index a7fa05f5..3ec68d09 100644
 --- a/crates/sunrise-client-render/src/settings_shell.rs
 +++ b/crates/sunrise-client-render/src/settings_shell.rs
 @@ -21,21 +21,39 @@ use crate::{
@@ -12579,7 +12579,7 @@ index a7fa05f5..67ac7981 100644
 +const STEPPER_W: f32 = 112.0;
 +const STEPPER_BACK: f32 = 26.0;
 +/// A quick switch's size, and the gap between two.
-+const PILL: [f32; 2] = [50.0, 15.0];
++const PILL: [f32; 2] = [56.0, 15.0];
 +const PILL_GAP: f32 = 4.0;
 +
 +/// How wide vanilla's font draws `text`, near enough to place a tab: the tabs are laid out where no
@@ -13190,7 +13190,7 @@ index a7fa05f5..67ac7981 100644
 +        let dot = [x + 5.0, y + ((h - 4.0) / 2.0).floor(), 4.0, 4.0];
 +        let color = if lit { style::accent() } else { style::muted() };
 +        style::fill(batch, atlas, dot, color);
-+        let text = style::fit(atlas, label, w - 14.0);
++        let text = style::fit(atlas, label, w - 13.0);
 +        batch.text_styled(
 +            atlas,
 +            &Text::literal(text),

@@ -9,6 +9,7 @@ use crate::{
     text::Text,
     ui, widgets,
 };
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// How a screen shows its settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -327,6 +328,25 @@ pub(crate) fn place<T>(
     (out, content)
 }
 
+/// The floating button's rectangle in GUI pixels as it was last drawn over a screen, as
+/// `f32` bits. [`mark`] takes it, so it lasts only while the button keeps being drawn.
+static BUTTON: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+
+/// Says where a button floats over the screens, so that their name starts beside it.
+pub fn keep_clear(rect: [f32; 4]) {
+    for (kept, v) in BUTTON.iter().zip(rect) {
+        kept.store(v.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// How far right the name in the top bar `head` starts to clear `button`: nothing while the
+/// button is off the bar's left end.
+fn clear_of([x, y, w, h]: [f32; 4], [bx, by, bw, bh]: [f32; 4]) -> f32 {
+    let beside = bx + bw + 6.0 - x;
+    let on_bar = bw > 0.0 && by < y + h && by + bh > y;
+    if on_bar && bx < x + w * 0.25 && beside > 0.0 { beside.ceil() } else { 0.0 }
+}
+
 /// The screen's name at the top left: large on Video Settings, where it has the room.
 pub(crate) fn mark(
     batch: &mut HudBatch,
@@ -336,6 +356,9 @@ pub(crate) fn mark(
     room: f32,
 ) {
     let [x, y, _, h] = cols.head;
+    let button = BUTTON.each_ref().map(|v| f32::from_bits(v.swap(0, Ordering::Relaxed)));
+    let aside = clear_of(cols.head, button);
+    let (x, room) = (x + aside, room - aside);
     let wide = atlas.font.width(title);
     if cols.look == Look::Panel && wide * 2.0 <= room {
         let title = Text::literal(title);
@@ -1255,6 +1278,15 @@ mod tests {
                 assert!(cols.bar_x() + style::SCROLLER_W <= size.0);
             }
         }
+    }
+
+    #[test]
+    fn the_name_starts_beside_a_button_floating_over_it() {
+        let head = [6.0, 6.0, 522.0, 18.0];
+        assert_eq!(clear_of(head, [0.0; 4]), 0.0, "none is drawn");
+        assert_eq!(clear_of(head, [10.0, 7.0, 30.0, 24.0]), 40.0);
+        assert_eq!(clear_of(head, [10.0, 120.0, 30.0, 24.0]), 0.0, "below the bar");
+        assert_eq!(clear_of(head, [230.0, 7.0, 30.0, 24.0]), 0.0, "past the name");
     }
 
     #[test]
