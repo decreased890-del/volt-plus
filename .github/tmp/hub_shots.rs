@@ -1,15 +1,18 @@
 //! Temporary: software-draws the 1.1.4 Volt overlay over its screens to PNG files.
 use horizon_client::{hud::*, lang, options_ui::*, settings::Settings, touch_ui::TouchUi};
-fn paint(batch: &HudBatch, atlas: &HudAtlas, w: usize, h: usize) -> Vec<u8> {
-    let mut px = atlas.pixels.clone();
-    let (aw, ah) = (atlas.width as usize, atlas.height as usize);
+fn upload(px: &mut [u8], batch: &HudBatch, atlas: &HudAtlas) {
+    let aw = atlas.width as usize;
     for p in &batch.patches {
+        if p.x == u32::MAX { continue; }
         for r in 0..p.height as usize {
             let at = ((p.y as usize + r) * aw + p.x as usize) * 4;
             let n = p.width as usize * 4;
             px[at..at + n].copy_from_slice(&p.rgba[r * n..(r + 1) * n]);
         }
     }
+}
+fn paint(px: &[u8], batch: &HudBatch, atlas: &HudAtlas, w: usize, h: usize) -> Vec<u8> {
+    let (aw, ah) = (atlas.width as usize, atlas.height as usize);
     // The world behind an in-game screen, roughly.
     let mut out: Vec<[f32; 3]> = vec![[0.35, 0.5, 0.35]; w * h];
     let s = batch.scale;
@@ -71,6 +74,8 @@ fn main() {
         shots.push((format!("hub-tab{tab}"), Page::Main, Some(tab)));
     }
     let (w, h) = (1600, 720);
+    // Glyphs are uploaded once, in the frame that first needs them.
+    let mut px = atlas.pixels.clone();
     for (name, page, tab) in shots {
         let mut ui = OptionsUi::default();
         ui.open_at(true, page);
@@ -85,9 +90,10 @@ fn main() {
             assert!(hub.overlay_button_visible(&touch, true, false));
             hub.sync_volt_extras(&s.extras.volt);
             hub.draw_floating_menu(&mut batch, &atlas, &touch);
+            upload(&mut px, &batch, &atlas);
             if pass == 29 {
                 println!("{name}: gui {:?} scale {}", (batch.width, batch.height), batch.scale);
-                let rgb = paint(&batch, &atlas, w as usize, h as usize);
+                let rgb = paint(&px, &batch, &atlas, w as usize, h as usize);
                 let file = std::fs::File::create(format!("{dir}/{name}.png")).unwrap();
                 let mut enc = png::Encoder::new(file, w, h);
                 enc.set_color(png::ColorType::Rgb);
