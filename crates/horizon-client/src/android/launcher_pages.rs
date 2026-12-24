@@ -1047,6 +1047,7 @@ fn page_icon(page: Page) -> Icon {
         Page::Shaders => Icon::Shaders,
         Page::Compiler => Icon::Terminal,
         Page::Installed => Icon::Installed,
+        Page::Replays => Icon::Play,
         Page::Settings => Icon::Settings,
         Page::Skins => Icon::Skins,
         Page::Music => Icon::Music,
@@ -2101,7 +2102,7 @@ impl Launcher {
             }
         }
 
-        let nav_pages = [
+        let mut nav_pages = vec![
             (Page::Play, false, "Play"),
             (self.catalog.discover_page, true, "Discover"),
             (Page::ControlsStudio, false, "Studio"),
@@ -2109,7 +2110,10 @@ impl Launcher {
             (Page::Skins, false, "Skins"),
             (Page::Settings, false, "Settings"),
         ];
-        let nav_w = (w - 24.0).min(640.0);
+        if self.catalog.config.volt_version.is_legacy() {
+            nav_pages.insert(4, (Page::Replays, false, "Replays"));
+        }
+        let nav_w = (w - 24.0).min(if nav_pages.len() > 6 { 740.0 } else { 640.0 });
         let nav_x = (w - nav_w) * 0.5;
         let nav_y = full_h - 49.0;
         let nav_h = 42.0;
@@ -2907,6 +2911,8 @@ impl Launcher {
             self.draw_compiler_page(&mut ui, content_x, content_w, h, compact, slide_y);
         } else if page == Page::Installed {
             self.draw_installed(&mut ui, content_x, content_w, h, compact, slide_y);
+        } else if page == Page::Replays {
+            self.draw_replays_page(&mut ui, content_x, content_w, h, compact, slide_y);
         } else {
             self.draw_settings_page(
                 &mut ui, content_x, content_w, h, compact, slide_y, ime_top_dp,
@@ -3971,7 +3977,6 @@ impl Launcher {
         ui.set_clip(None);
     }
 
-    #[allow(dead_code)]
     fn draw_replays_page(
         &mut self,
         ui: &mut Ui,
@@ -11860,6 +11865,8 @@ impl Launcher {
                 } else if page == Page::Inventory {
                     self.catalog.refresh_worlds(&self.home);
                     self.catalog.refresh_screenshots(&self.home);
+                } else if page == Page::Replays {
+                    self.catalog.refresh_replays(&self.home);
                 }
                 self.catalog.browse(&self.home);
                 self.sync_discord_presence();

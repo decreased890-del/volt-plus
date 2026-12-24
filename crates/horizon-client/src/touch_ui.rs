@@ -4174,7 +4174,7 @@ impl TouchUi {
         let db = sb_rects.done_btn;
         ui.rounded(db[0], db[1], db[2], db[3], 9.0, accent);
         ui.fill(db[0] + 4.0, db[1], (db[2] - 8.0).max(8.0), 1.2, accent_edge);
-        ui.centered_fit(Face::SemiBold, 11.2, db, accent_fg, "✓ Done");
+        ui.centered_fit(Face::SemiBold, 11.2, db, accent_fg, "Done");
 
         // Top Header Bar (Right Panel): Active Category Title + Mode Badge + Quick Close '×'
         let active_tab = tabs[(self.hub_tab as usize).min(tabs.len() - 1)];

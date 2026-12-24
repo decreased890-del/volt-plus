@@ -26,6 +26,9 @@ Android's Files app lists both as places of their own, "Volt Plus 1.2.3" and "Vo
 screenshots, replays, mods, packs, the file manager, the settings and the touch layout are read
 again from the selected version's folder (`Catalog::follow_game_home`).
 
+The dashboard's **Replays** page is in the bottom bar while 1.1.4 is selected: only its engine records
+and plays `.mcpr` replays.
+
 Memory is shared: the launcher is a single process, so the account, the launcher configuration,
 the skin cache and the prepared engine inputs under `.local/horizon-client/` are one copy for both
 versions, and only one engine is ever resident at a time. Switching versions releases nothing and

@@ -1461,6 +1461,7 @@ impl Launcher {
             Page::Packs => LauncherSection::Resources,
             Page::Skins | Page::SkinOnline => LauncherSection::Account,
             Page::Music => LauncherSection::Music,
+            Page::Replays => LauncherSection::Replays,
             Page::Settings => match self.catalog.settings_category {
                 crate::catalog::SettingsCategory::Diagnostics => LauncherSection::Performance,
                 crate::catalog::SettingsCategory::Account => LauncherSection::Account,

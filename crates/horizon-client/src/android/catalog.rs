@@ -866,13 +866,15 @@ pub enum Page {
     Shaders,
     Compiler,
     Installed,
+    /// Recorded games, which only Volt 1.1.4's engine makes and plays.
+    Replays,
     Settings,
     Skins,
     Music,
     SkinOnline,
 }
 impl Page {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Play,
         Self::Worlds,
         Self::Mods,
@@ -880,6 +882,7 @@ impl Page {
         Self::ControlsStudio,
         Self::Shaders,
         Self::Installed,
+        Self::Replays,
         Self::Settings,
         Self::Skins,
     ];
@@ -894,6 +897,7 @@ impl Page {
             Page::Shaders => "Shaders",
             Page::Compiler => "Compiler",
             Page::Installed => "Installed",
+            Page::Replays => "Replays",
             Page::Settings => "Settings",
             Page::Skins => "Skins",
             Page::Music => "Musics",

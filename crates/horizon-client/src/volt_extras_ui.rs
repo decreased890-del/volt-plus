@@ -410,7 +410,7 @@ fn base_mod_setting_rows(v: &VoltExtras, idx: u8) -> Vec<SettingRow> {
             vec![
                 r_tog("Show HUD Counter", "Show total Totems in inventory/offhand", c.show_hud_badge),
                 r_tog("Low-HP Border Alert", "Flash red screen border at low HP", c.low_hp_alert),
-                r_val("Low-HP Threshold", "Hearts remaining to trigger alert", format!("{} ♥", c.low_hp_hearts)),
+                r_val("Low-HP Threshold", "Hearts remaining to trigger alert", format!("{} hearts", c.low_hp_hearts)),
                 r_tog("Warn When Empty", "Red alert when 0 totems remain", c.warn_when_empty),
                 r_val("HUD Corner", "Screen corner for badge", c.corner.label().to_owned()),
             ]
