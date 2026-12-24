@@ -15174,10 +15174,10 @@ index 4c5da162..2e8eb3ac 100644
          h,
 diff --git a/crates/sunrise-client-render/src/volt_video_ui.rs b/crates/sunrise-client-render/src/volt_video_ui.rs
 new file mode 100644
-index 00000000..981b290c
+index 00000000..b4ab60cd
 --- /dev/null
 +++ b/crates/sunrise-client-render/src/volt_video_ui.rs
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,207 @@
 +//! Volt's Video Settings: vanilla's own video options on the settings shell (`settings_shell`), as
 +//! one wide panel under a segmented bar of tabs, with the graphics presets a press away. The rows,
 +//! what they do and what Undo puts back are the graphics screen's (`graphics_ui`).
@@ -15300,8 +15300,15 @@ index 00000000..981b290c
 +        // VideoSettingsScreen.addTitle: a changed graphics API needs a restart.
 +        let restart = s.sunrise.api != s.startup_api;
 +        let sheet = |tab: Tab| {
++            // A phone has no list of fullscreen modes: the row would only say so.
++            let options: Vec<Opt> = tab
++                .options()
++                .iter()
++                .copied()
++                .filter(|opt| *opt != Opt::ExclusiveMode || !s.video_modes.is_empty())
++                .collect();
 +            let rows: Vec<Row<Item>> =
-+                graphics_ui::vanilla_rows(tab.options(), s, &self.graphics.output);
++                graphics_ui::vanilla_rows(&options, s, &self.graphics.output);
 +            let about = if restart {
 +                lang::get("options.restartRequired")
 +            } else {
