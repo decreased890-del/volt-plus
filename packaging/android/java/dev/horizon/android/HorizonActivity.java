@@ -98,7 +98,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
     }
 
     @Override protected void onPause() {
-        WallpaperPlayer.get().stop();
+        WallpaperPlayer.get().onAppPause();
         MusicPlayer.get().onAppPause();
         super.onPause();
     }
@@ -237,6 +237,7 @@ public final class HorizonActivity extends android.app.NativeActivity {
 
     @Override protected void onResume() {
         super.onResume();
+        WallpaperPlayer.get().onAppResume();
         MusicPlayer.get().onAppResume();
         applyKeepScreenOn(getWindow());
         applyHighRefreshRate(this, 0);

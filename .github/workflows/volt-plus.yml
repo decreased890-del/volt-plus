@@ -555,6 +555,7 @@ jobs:
               "- **New Volt Settings and Video Settings:** a new End-sky design in both versions, with tabs across the top and a search box.",
               "- **Cleaner settings screens:** the GUI, MOUSE and PRI buttons are gone. If GUI had hidden your touch controls, they are back.",
               "- **Options screens:** no more black backgrounds.",
+              "- **Background videos play on every phone:** phones with 4 GB of memory or less, and the 32-bit app, only showed a still picture. They now play a lighter version, and a video starts again after Android pauses the app.",
               "- **Engine:** the bundled Rust engine is updated to `v0.9.3`, with every Volt feature kept.",
               "- Includes everything from **1.2.3**.",
               "",

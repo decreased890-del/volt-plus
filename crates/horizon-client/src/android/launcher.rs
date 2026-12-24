@@ -164,7 +164,8 @@ pub(super) struct Launcher {
     launcher_vulkan_verified: bool,
     render_fallback_attempted: bool,
     opengl_reopen_attempted: bool,
-    wallpaper_fallback_disabled: bool,
+    /// The graphics driver stalled this session: the wallpaper video plays at its smallest size.
+    wallpaper_reduced: bool,
 }
 
 enum LauncherSaveJob {
@@ -291,7 +292,7 @@ impl Launcher {
     /// the last uploaded frame in between.
     pub(super) fn wallpaper_pull_due(&mut self) -> bool {
         if horizon_client::android_runtime::is_low_ram_android()
-            && self.wallpaper_last_pull.elapsed() < Duration::from_millis(100)
+            && self.wallpaper_last_pull.elapsed() < Duration::from_millis(75)
         {
             return false;
         }
@@ -299,13 +300,13 @@ impl Launcher {
         true
     }
 
-    fn live_wallpaper_disabled(&self) -> bool {
-        let ram_mib = horizon_client::android_runtime::total_ram_mib();
-        self.wallpaper_fallback_disabled
-            || cfg!(target_pointer_width = "32")
-            || (ram_mib > 0 && ram_mib <= 4_200)
-    }
-    fn launcher_wallpaper_size(size: [u32; 2], viewport: [u32; 2]) -> [u32; 2] {
+    /// The size a wallpaper video is read back at. Every phone plays it: the weak ones get a
+    /// smaller picture (`wallpapers::frame_size`) at about 10 fps instead of a still one, as does
+    /// a phone whose graphics driver just stalled (`wallpaper_reduced`).
+    fn launcher_wallpaper_size(&self, size: [u32; 2], viewport: [u32; 2]) -> [u32; 2] {
+        if self.wallpaper_reduced {
+            return crate::wallpapers::capped(size, [640, 360]);
+        }
         // 720p-class phones with 8 GB RAM (e.g. Unisoc T606 / Mali-G57 MP1)
         // bypass is_low_ram_android() yet still stall when reading back full
         // 1080p RGBA (8.3 MiB/frame) via glReadPixels; cap to 960x540 (2 MiB).
@@ -313,13 +314,8 @@ impl Launcher {
         if cfg!(target_os = "android")
             && short_edge > 0
             && short_edge <= 720
-            && (size[0] > 960 || size[1] > 540)
         {
-            let cap = (960.0 / size[0] as f64).min(540.0 / size[1] as f64);
-            [
-                ((size[0] as f64 * cap).floor() as u32 & !1).max(2),
-                ((size[1] as f64 * cap).floor() as u32 & !1).max(2),
-            ]
+            crate::wallpapers::capped(size, [960, 540])
         } else {
             size
         }
@@ -335,8 +331,7 @@ impl Launcher {
         if let Some(rel) = self.catalog.config.custom_wallpaper_path.clone() {
             let path = self.home.join(&rel);
             if path.is_file() {
-                let disable_live_video = self.live_wallpaper_disabled();
-                if self.catalog.config.custom_wallpaper_is_video && !disable_live_video {
+                if self.catalog.config.custom_wallpaper_is_video {
                     self.custom_photo_rgba = None;
                     self.custom_photo_loaded_path = None;
                     self.custom_photo_dirty = false;
@@ -347,7 +342,7 @@ impl Launcher {
                         .as_ref()
                         .map(|r| [r.config.width, r.config.height])
                         .unwrap_or(src);
-                    self.wallpaper_frame_size = Self::launcher_wallpaper_size(
+                    self.wallpaper_frame_size = self.launcher_wallpaper_size(
                         crate::wallpapers::frame_size(src, viewport),
                         viewport,
                     );
@@ -356,10 +351,6 @@ impl Launcher {
                     {
                         self.wallpaper_status = format!("Video unavailable: {e}");
                     }
-                    return;
-                } else if self.catalog.config.custom_wallpaper_is_video {
-                    crate::native_ime::wallpaper_stop();
-                    self.wallpaper_has_frame = false;
                     return;
                 } else {
                     crate::native_ime::wallpaper_stop();
@@ -411,14 +402,6 @@ impl Launcher {
             }
         }
         let i = crate::wallpapers::effective_index(self.catalog.config.wallpaper_index);
-        if self.live_wallpaper_disabled() {
-            // On 2-4 GB RAM phones (or after a Vulkan stall fallback), continuous
-            // MediaPlayer + EGL glReadPixels decoding saturates GPU/memory bandwidth
-            // and freezes the dashboard. Keep the crisp static poster background instead.
-            crate::native_ime::wallpaper_stop();
-            self.wallpaper_has_frame = false;
-            return;
-        }
         if i == crate::wallpapers::DEFAULT_INDEX
             && let Err(error) = crate::wallpapers::ensure_bundled_default(&self.home)
         {
@@ -431,7 +414,7 @@ impl Launcher {
             if std::fs::metadata(&path).is_ok_and(|m| m.len() == item.size) {
                 let viewport = self.renderer.as_ref().map(|r| [r.config.width, r.config.height])
                     .unwrap_or([item.width, item.height]);
-                self.wallpaper_frame_size = Self::launcher_wallpaper_size(
+                self.wallpaper_frame_size = self.launcher_wallpaper_size(
                     crate::wallpapers::frame_size([item.width, item.height], viewport),
                     viewport,
                 );
@@ -1186,7 +1169,7 @@ impl Launcher {
             launcher_vulkan_verified: false,
             render_fallback_attempted: false,
             opengl_reopen_attempted: false,
-            wallpaper_fallback_disabled: false,
+            wallpaper_reduced: false,
         }
     }
 
@@ -1548,7 +1531,7 @@ impl Launcher {
         }
         if should_fallback_to_gl {
             self.render_fallback_attempted = true;
-            self.wallpaper_fallback_disabled = true;
+            self.wallpaper_reduced = true;
             self.clear_vulkan_guard();
             log::warn!("Launcher Vulkan renderer failed/stalled ({reason}); switching to OpenGL ES");
             crate::diagnostics::heartbeat("launcher_opengl_fallback", || {
@@ -1587,6 +1570,7 @@ impl Launcher {
             Ok(()) => {
                 self.error = None;
                 self.request_immediate_redraw();
+                self.start_wallpaper();
             }
             Err(error) => {
                 self.fail(error);
@@ -2587,31 +2571,29 @@ impl ApplicationHandler for Launcher {
                     .as_ref()
                     .map(|r| [r.config.width, r.config.height])
                     .unwrap_or([size.width, size.height]);
-                if !self.live_wallpaper_disabled() {
-                    if self.catalog.config.custom_wallpaper_path.is_some()
-                        && self.catalog.config.custom_wallpaper_is_video
+                if self.catalog.config.custom_wallpaper_path.is_some()
+                    && self.catalog.config.custom_wallpaper_is_video
+                {
+                    let target = self.launcher_wallpaper_size(
+                        crate::wallpapers::frame_size(self.custom_video_source_size, viewport),
+                        viewport,
+                    );
+                    if size.width > 0 && size.height > 0 && target != self.wallpaper_frame_size
                     {
-                        let target = Self::launcher_wallpaper_size(
-                            crate::wallpapers::frame_size(self.custom_video_source_size, viewport),
-                            viewport,
-                        );
-                        if size.width > 0 && size.height > 0 && target != self.wallpaper_frame_size
-                        {
-                            self.start_wallpaper();
-                        }
-                    } else if self.catalog.config.custom_wallpaper_path.is_none()
-                        && let Some(item) = crate::wallpapers::WALLPAPERS.get(
-                            crate::wallpapers::effective_index(self.catalog.config.wallpaper_index),
-                        )
+                        self.start_wallpaper();
+                    }
+                } else if self.catalog.config.custom_wallpaper_path.is_none()
+                    && let Some(item) = crate::wallpapers::WALLPAPERS.get(
+                        crate::wallpapers::effective_index(self.catalog.config.wallpaper_index),
+                    )
+                {
+                    let target = self.launcher_wallpaper_size(
+                        crate::wallpapers::frame_size([item.width, item.height], viewport),
+                        viewport,
+                    );
+                    if size.width > 0 && size.height > 0 && target != self.wallpaper_frame_size
                     {
-                        let target = Self::launcher_wallpaper_size(
-                            crate::wallpapers::frame_size([item.width, item.height], viewport),
-                            viewport,
-                        );
-                        if size.width > 0 && size.height > 0 && target != self.wallpaper_frame_size
-                        {
-                            self.start_wallpaper();
-                        }
+                        self.start_wallpaper();
                     }
                 }
                 self.request_immediate_redraw();

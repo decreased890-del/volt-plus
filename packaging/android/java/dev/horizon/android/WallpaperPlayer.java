@@ -24,6 +24,26 @@ final class WallpaperPlayer {
     private ByteBuffer pixels;
     private boolean ready, reading;
     private int generation;
+    /** What was asked for, and what `player` has open (the worker looper's own). */
+    private Request request, opened;
+    private boolean foreground = true;
+    private static final int MAX_RETRIES = 3;
+    private static final long STALL_MILLIS = 6_000L;
+    /** Frames the decoder has delivered since the video opened; the worker looper's own. */
+    private int arrived;
+
+    /** What the launcher asked to play, kept until it asks for another or stops. */
+    private static final class Request {
+        final String path;
+        final int sourceWidth, sourceHeight, width, height;
+        /** Where to go on after a pause; the worker looper's own. */
+        int position;
+        Request(String path, int sourceWidth, int sourceHeight, int width, int height) {
+            this.path = path;
+            this.sourceWidth = sourceWidth; this.sourceHeight = sourceHeight;
+            this.width = width; this.height = height;
+        }
+    }
     private String status = "";
     private android.opengl.EGLDisplay display = EGL14.EGL_NO_DISPLAY;
     private android.opengl.EGLContext context = EGL14.EGL_NO_CONTEXT;
@@ -108,22 +128,70 @@ final class WallpaperPlayer {
         }
     }
 
+    /** Plays `path` from its start. While the activity is paused it waits for {@link #onAppResume}. */
     void start(String path, int sourceWidth, int sourceHeight, int w, int h) {
-        final int id;
-        synchronized (lock) { id = ++generation; ready = false; status = "Preparing wallpaper..."; }
+        final Request r = new Request(path, sourceWidth, sourceHeight, w, h);
+        synchronized (lock) { request = r; }
+        open(r, 0, 0);
+    }
+    void stop() {
+        synchronized (lock) { request = null; ++generation; ready = false; status = ""; }
+        handler.post(this::releaseOnThread);
+    }
+    /** The activity is out of sight: free the decoder, but keep what was playing. Android can pause
+     * and resume an activity without destroying its window (a permission dialog, split screen), and
+     * the launcher hears nothing of it then, so the video has to come back from here. */
+    void onAppPause() {
+        final Request r;
+        synchronized (lock) { foreground = false; r = request; ++generation; ready = false; }
         handler.post(() -> {
+            try { if (player != null && r != null && opened == r) r.position = player.getCurrentPosition(); } catch (Throwable ignored) {}
             releaseOnThread();
+        });
+    }
+    void onAppResume() {
+        final Request r;
+        synchronized (lock) {
+            if (foreground) return;
+            foreground = true;
+            r = request;
+        }
+        if (r != null) open(r, 0, 0);
+    }
+    /** A decoder can be refused for a moment while others are in use (previews, another app). */
+    private void retry(Request r, int id, int attempt, String why) {
+        releaseOnThread();
+        synchronized (lock) {
+            if (id != generation || r != request) return;
+            status = why;
+        }
+        android.util.Log.w("VoltWallpaper", why + ", attempt " + (attempt + 1));
+        if (attempt >= MAX_RETRIES) return;
+        handler.postDelayed(() -> {
+            synchronized (lock) { if (id != generation || r != request) return; }
+            open(r, attempt + 1, id);
+        }, 1_000L * (attempt + 1));
+    }
+    /** `expected`: the generation a retry belongs to, 0 for a new request. */
+    private void open(Request r, int attempt, int expected) {
+        final int id;
+        synchronized (lock) {
+            if (r != request || !foreground || expected != 0 && expected != generation) return;
+            id = ++generation; ready = false; status = "Preparing wallpaper...";
+        }
+        handler.post(() -> {
             synchronized (lock) { if (id != generation) return; }
+            releaseOnThread();
             try {
-                if (w <= 0 || h <= 0 || (long) w * h * 4 > 40_000_000L) throw new IllegalArgumentException("Unsupported video size");
-                int srcW = sourceWidth;
-                int srcH = sourceHeight;
+                if (r.width <= 0 || r.height <= 0 || (long) r.width * r.height * 4 > 40_000_000L) throw new IllegalArgumentException("Unsupported video size");
+                int srcW = r.sourceWidth;
+                int srcH = r.sourceHeight;
                 if (srcW <= 0 || srcH <= 0) {
-                    int[] probed = probeSize(path);
+                    int[] probed = probeSize(r.path);
                     srcW = probed[0];
                     srcH = probed[1];
                 }
-                width = w; height = h; lastFrameNanos = 0;
+                width = r.width; height = r.height; lastFrameNanos = 0; arrived = 0;
                 initGl();
                 surfaceTexture = new SurfaceTexture(texture);
                 // Decode the untouched source; GL samples to the physical display + overscan.
@@ -132,7 +200,8 @@ final class WallpaperPlayer {
                 surfaceTexture.setOnFrameAvailableListener(st -> frame(id), handler);
                 MediaPlayer m = new MediaPlayer();
                 player = m;
-                m.setDataSource(path);
+                opened = r;
+                m.setDataSource(r.path);
                 m.setSurface(surface);
                 m.setVolume(0f, 0f);
                 m.setLooping(true);
@@ -146,29 +215,34 @@ final class WallpaperPlayer {
                 m.setOnPreparedListener(p -> {
                     synchronized (lock) { if (id != generation) return; status = ""; }
                     try {
+                        if (r.position > 0) p.seekTo(r.position);
                         p.start();
+                        watch(r, id, attempt, 0);
                     } catch (Throwable e) {
-                        synchronized (lock) {
-                            if (id == generation) status = "Wallpaper start failed: " + e.getClass().getSimpleName();
-                        }
-                        releaseOnThread();
+                        retry(r, id, attempt, "Wallpaper start failed: " + e.getClass().getSimpleName());
                     }
                 });
                 m.setOnErrorListener((p, what, extra) -> {
-                    synchronized (lock) { if (id == generation) status = "Wallpaper video playback failed (" + what + ")"; }
-                    releaseOnThread();
+                    retry(r, id, attempt, "Wallpaper video playback failed (" + what + ")");
                     return true;
                 });
                 m.prepareAsync();
             } catch (Throwable e) {
-                synchronized (lock) { if (id == generation) status = "Wallpaper video unavailable: " + e.getClass().getSimpleName(); }
-                releaseOnThread();
+                retry(r, id, attempt, "Wallpaper video unavailable: " + e.getClass().getSimpleName());
             }
         });
     }
-    void stop() {
-        synchronized (lock) { ++generation; ready = false; status = ""; }
-        handler.post(this::releaseOnThread);
+    /** Some decoders stop without an error: no new frame for a while opens the video again. */
+    private void watch(Request r, int id, int attempt, int seen) {
+        handler.postDelayed(() -> {
+            synchronized (lock) { if (id != generation || r != request) return; }
+            if (arrived == seen) {
+                retry(r, id, attempt, "Wallpaper video stopped");
+            } else {
+                // It plays, so a later stop starts counting afresh.
+                watch(r, id, 0, arrived);
+            }
+        }, STALL_MILLIS);
     }
     String status() { synchronized (lock) { return status; } }
     ByteBuffer acquire() {
@@ -232,6 +306,7 @@ final class WallpaperPlayer {
         synchronized (lock) { if (id != generation || surfaceTexture == null) return; }
         try {
             surfaceTexture.updateTexImage();
+            ++arrived;
             ByteBuffer target;
             synchronized (lock) {
                 if (ready || reading || id != generation || pixels == null) return;

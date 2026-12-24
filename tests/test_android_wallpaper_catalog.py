@@ -25,16 +25,31 @@ class WallpaperCatalogTest(unittest.TestCase):
         self.assertEqual(source.count('width: 1920, height: 1080'), 2)
         player = (ROOT / "packaging/android/java/dev/horizon/android/WallpaperPlayer.java").read_text()
         self.assertIn('m.setLooping(true)', player)
-        self.assertIn('surfaceTexture.setDefaultBufferSize(sourceWidth, sourceHeight)', player)
-        self.assertIn('FRAME_INTERVAL_NANOS = 60_000_000L', player)
+        self.assertIn('surfaceTexture.setDefaultBufferSize(srcW, srcH)', player)
+        self.assertIn('FRAME_INTERVAL_NANOS = 80_000_000L', player)
         self.assertIn('frame_size([item.width, item.height], viewport)',
                       (ROOT / "crates/horizon-client/src/android/launcher.rs").read_text())
         self.assertIn('GLES20.glReadPixels(0, 0, width, height', player)
         launcher = (ROOT / "crates/horizon-client/src/android/launcher.rs").read_text()
         self.assertIn('crate::native_ime::wallpaper_stop();', launcher)
         renderer = (ROOT / "crates/horizon-client-render/src/hud.rs").read_text()
-        self.assertIn('Blend::Video => &self.pipeline', renderer)
+        self.assertIn('Blend::Video | Blend::Linear => &self.pipeline', renderer)
         self.assertIn('label: Some("Launcher wallpaper video")', renderer)
+
+    def test_the_video_plays_on_every_phone_and_comes_back_after_a_pause(self):
+        launcher = (ROOT / "crates/horizon-client/src/android/launcher.rs").read_text()
+        start = launcher.split("fn start_wallpaper(", 1)[1].split("fn recycle_wallpaper_buffer(", 1)[0]
+        # No phone is left with a still picture for its memory or its 32-bit build.
+        for block in ("total_ram_mib", "target_pointer_width", "is_low_ram_android", "disabled"):
+            self.assertNotIn(block, start)
+        recover = launcher.split("fn recover_renderer(", 1)[1].split("fn handle_redraw_requested(", 1)[0]
+        self.assertIn("self.start_wallpaper();", recover)
+        java = ROOT / "packaging/android/java/dev/horizon/android"
+        activity = (java / "HorizonActivity.java").read_text()
+        pause = activity.split("void onPause()", 1)[1].split("}", 1)[0]
+        resume = activity.split("void onResume()", 1)[1].split("}", 1)[0]
+        self.assertIn("WallpaperPlayer.get().onAppPause();", pause)
+        self.assertIn("WallpaperPlayer.get().onAppResume();", resume)
 
     def test_no_unverified_or_partial_file_is_installed(self):
         source = (ROOT / "crates/horizon-client/src/android/wallpapers.rs").read_text()
