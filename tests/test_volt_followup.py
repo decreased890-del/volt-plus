@@ -221,7 +221,13 @@ class FollowupContracts(unittest.TestCase):
         self.assertIn('if elapsed >= interval {', launcher)
         self.assertIn('fn recover_renderer(&mut self, events: &ActiveEventLoop, reason: &str) -> bool', launcher)
         self.assertIn('fn sync_vulkan_guard(&mut self)', launcher)
-        self.assertIn('fn launcher_wallpaper_size(size: [u32; 2], viewport: [u32; 2]) -> [u32; 2]', launcher)
+        # Every phone plays its background video, at a size its memory bandwidth can carry.
+        size = launcher.split('fn launcher_wallpaper_size(&self, size: [u32; 2], viewport: [u32; 2]) -> [u32; 2]', 1)[1]
+        size = size.split('fn start_wallpaper(', 1)[0]
+        self.assertIn('if self.wallpaper_reduced {\n            return crate::wallpapers::capped(size, [640, 360]);', size)
+        self.assertIn('crate::wallpapers::capped(size, [960, 540])', size)
+        wallpapers = (ROOT / 'crates/horizon-client/src/android/wallpapers.rs').read_text()
+        self.assertIn('ram_mib <= 4_200) {\n        capped(size, [640, 360])', wallpapers)
         self.assertIn('frame_size([item.width, item.height], viewport)', launcher)
         self.assertIn('launcher_opengl_fallback', launcher)
         self.assertIn('if current_cutout != 1 {', ime)
