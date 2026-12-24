@@ -186,69 +186,6 @@ jobs:
             ~/.cargo/git
             .local/check-target
           key: tmp-android-${{ github.sha }}
-  engine-before:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    env:
-      RUSTC_BOOTSTRAP: '1'
-      CARGO_INCREMENTAL: '0'
-      CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_TARGET_DIR: ${{ github.workspace }}/.local/check-target
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
-        with: { persist-credentials: false, fetch-depth: 40 }
-      - run: git checkout 9598b872 -- packaging/android/engine-ui tools
-      - run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
-          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --no-self-update
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        id: c
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            .local/check-target
-          key: tmp-enginebase-${{ github.sha }}
-          restore-keys: tmp-engine-
-      - name: Check
-        run: |
-          python3 - <<'PY'
-          import sys; sys.path.insert(0,'tools')
-          import volt_engine_ui as v
-          from pathlib import Path
-          print(v.prepare_source(Path('.local/src').resolve()))
-          PY
-          src=$(echo .local/src/starling-*/); echo "SRC=$PWD/$src" >> "$GITHUB_ENV"
-          cd $src; true
-          sed -i 's/pub(crate) const NONE: Self/pub const NONE: Self/' crates/sunrise-client-render/src/gfx/output.rs
-          ok=0
-          cargo +1.99.1 build --locked -p sunrise-client-render --lib --message-format=json > $RUNNER_TEMP/m.json || ok=1
-          python3 $GITHUB_WORKSPACE/.github/tmp/annotate.py $RUNNER_TEMP/m.json error
-          python3 $GITHUB_WORKSPACE/.github/tmp/annotate.py $RUNNER_TEMP/m.json warning | grep -v 'title=count' | sed 's/^::error/::warning/' || true
-          exit $ok
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        if: always()
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            .local/check-target
-          key: tmp-enginebase-${{ github.sha }}
-      - name: Test
-        run: |
-          cd $SRC
-          ok=0
-          cargo +1.99.1 test --locked -p sunrise-client-render --lib --no-run --message-format=json > $RUNNER_TEMP/m.json || ok=1
-          python3 $GITHUB_WORKSPACE/.github/tmp/annotate.py $RUNNER_TEMP/m.json error
-          [ $ok = 0 ] || exit 1
-          cargo +1.99.1 test --locked -p sunrise-client-render --lib --no-fail-fast > /tmp/t.txt 2>&1 || ok=1
-          python3 -c "
-          t=open('/tmp/t.txt',errors='replace').read(); i=t.rfind('\nfailures:\n'); e=lambda t:t.replace('%','%25').replace('\n','%0A')
-          T=t[i:] if i>=0 else t[-600:]; [print('::notice title=tests::'+e(T[k:k+3500])) for k in range(0,min(len(T),10500),3500)]
-          j=t.find('\nfailures:\n')
-          import re
-          P=('\n'.join([x[:260] for x in re.findall(r'panicked at .*\n.*(?:\n .*)*',t) if 'NotFound {' not in x])[:14000])
-          [print('::notice title=panics::'+e(P[k:k+3500])) for k in range(0,len(P),3500)]"
   legacy-before:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -260,7 +197,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with: { persist-credentials: false, fetch-depth: 40 }
-      - run: rm -rf crates && git checkout cbde6109 -- crates Cargo.toml Cargo.lock
+      - run: rm -rf crates && git checkout cbde6109 -- crates Cargo.toml Cargo.lock && sed -i 's/^    Info {$/    Info { glass_group: Default::default(),/' crates/horizon-client-render/src/mesher/visibility_tests.rs
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev && rustup show
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -315,6 +252,7 @@ jobs:
       - name: Draw
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
+          sed -i '/^ureq = /s/\["tls"\]/["json", "tls"]/' crates/horizon-client/Cargo.toml
           cp .github/tmp/hub_shots.rs crates/horizon-client/examples/hub_shots.rs
           ok=0
           cargo build -p horizon-client --example hub_shots --message-format=json > $RUNNER_TEMP/m.json 2>/tmp/e.txt || ok=1
