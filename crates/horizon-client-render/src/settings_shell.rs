@@ -1,7 +1,7 @@
 //! What Volt Settings and Video Settings share: where everything on the screen is, and how it is
 //! drawn. The screens (`volt_video_ui`, `volt_pages_ui`) say which settings there are and what they do. Drawing
 //! and pressing read the same [`Columns`] and the same placed rows, so a press lands on what is
-//! under the finger. 1.2.3's screens have the same layout and look.
+//! under the finger. 1.2.4's screens have the same layout and look.
 use crate::{
     graphics_style as style,
     hud::{HudAtlas, HudBatch},

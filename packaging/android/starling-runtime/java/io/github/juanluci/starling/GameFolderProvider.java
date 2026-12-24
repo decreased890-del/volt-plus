@@ -82,7 +82,7 @@ public final class GameFolderProvider extends DocumentsProvider {
     private String title(String id) {
         Context context = getContext();
         return context.getApplicationInfo().loadLabel(context.getPackageManager())
-                + (legacy(id) ? " 1.1.4" : " 1.2.3");
+                + (legacy(id) ? " 1.1.4" : " 1.2.4");
     }
 
     private void changed(String folderId) {

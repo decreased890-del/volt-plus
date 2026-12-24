@@ -1,5 +1,5 @@
 //! Video Settings (`Page::Video`) on the settings shell (`settings_shell`): one wide panel of
-//! ruled rows under a segmented bar of tabs, with vanilla's graphics presets a press away. 1.2.3's
+//! ruled rows under a segmented bar of tabs, with vanilla's graphics presets a press away. 1.2.4's
 //! screen has the same layout.
 use crate::{
     graphics_style::{self as style, Cost},

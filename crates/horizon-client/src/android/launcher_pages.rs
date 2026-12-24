@@ -1814,7 +1814,7 @@ impl Launcher {
 
     }
 
-    /// The Volt version switch: current Starling (1.2.3, follows new releases)
+    /// The Volt version switch: current Starling (1.2.4, follows new releases)
     /// or the frozen old Volt (1.1.4). Each keeps its own game directory; both
     /// share the same process memory, so only one engine runs at a time.
     fn draw_volt_version_switch(&mut self, ui: &mut Ui, rect: [f32; 4]) {
@@ -2015,7 +2015,7 @@ impl Launcher {
         }
 
         // Volt version switch at the top of the dashboard: the current Starling
-        // build (1.2.3, follows new releases) or the frozen old Volt (1.1.4).
+        // build (1.2.4, follows new releases) or the frozen old Volt (1.1.4).
         // Each keeps its own game directory; both share the same process memory.
         let volt_switch_w = 172.0_f32;
         let header_free = w - 378.0 - 218.0 - 8.0;
@@ -12420,9 +12420,9 @@ impl Launcher {
                             "Old Volt 1.1.4 selected (frozen, never updates).".into()
                         }
                     } else if was_preparing {
-                        "Volt 1.2.3 selected (follows new releases). The other version's preparation was stopped; what it downloaded is kept.".into()
+                        "Volt 1.2.4 selected (follows new releases). The other version's preparation was stopped; what it downloaded is kept.".into()
                     } else {
-                        "Volt 1.2.3 selected (follows new releases).".into()
+                        "Volt 1.2.4 selected (follows new releases).".into()
                     };
                 }
             }

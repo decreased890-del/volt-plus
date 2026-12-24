@@ -59,7 +59,7 @@ impl RendererMode {
 
 /// Which Volt engine the launcher boots from the dashboard switch.
 ///
-/// `Current` is the bundled Starling build (1.2.3): it follows the latest
+/// `Current` is the bundled Starling build (1.2.4): it follows the latest
 /// release and the in-app updater stays on. `Legacy` is the old Volt build
 /// (1.1.4): it is frozen, never updates, and keeps its own directory so its
 /// worlds, mods and packs never mix with the current build's. Both engines
@@ -76,7 +76,7 @@ impl VoltVersion {
     /// The Volt version number this selection represents.
     pub fn version(self) -> &'static str {
         match self {
-            Self::Current => "1.2.3",
+            Self::Current => "1.2.4",
             Self::Legacy => "1.1.4",
         }
     }
@@ -84,7 +84,7 @@ impl VoltVersion {
     /// Short switch label shown on the dashboard.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Current => "1.2.3",
+            Self::Current => "1.2.4",
             Self::Legacy => "1.1.4",
         }
     }
@@ -205,7 +205,7 @@ pub struct Config {
     /// distance are turned down here, and the remember-to-press switch is on.
     #[serde(default)]
     pub discord_overlay_mode: bool,
-    /// Which Volt engine the dashboard boots: current Starling (1.2.3, updating)
+    /// Which Volt engine the dashboard boots: current Starling (1.2.4, updating)
     /// or the frozen old Volt (1.1.4). Each keeps its own game directory.
     #[serde(default)]
     pub volt_version: VoltVersion,

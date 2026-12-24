@@ -1935,7 +1935,7 @@ impl Launcher {
         crate::device_runtime::configure(self.catalog.config.device);
         let replay_for_volt = self.pending_replay.is_some();
         // The dashboard switch picks the engine: the current Starling build
-        // (1.2.3) boots through the bundled `rust` activity, while the frozen
+        // (1.2.4) boots through the bundled `rust` activity, while the frozen
         // old Volt (1.1.4) boots the in-process engine below. Replays always
         // use the old Volt engine.
         let use_legacy = self.catalog.config.volt_version.is_legacy();

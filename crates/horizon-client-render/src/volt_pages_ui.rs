@@ -1,5 +1,5 @@
 //! Volt Settings (`Page::Horizon`) and the Mods list (`Page::Mods`) on the settings shell
-//! (`settings_shell`): two columns of cards on the sky under a row of tabs with icons. 1.2.3's
+//! (`settings_shell`): two columns of cards on the sky under a row of tabs with icons. 1.2.4's
 //! Volt Settings has the same layout.
 use crate::{
     extras::Item as ExtraItem,

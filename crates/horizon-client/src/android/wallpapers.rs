@@ -408,7 +408,7 @@ pub fn download(home: &Path, index: usize) -> Result<String, String> {
     ];
     let agent = ureq::AgentBuilder::new()
         .resolver(PreferIpv4Resolver)
-        .user_agent("VoltPlus-Android/1.2.3")
+        .user_agent("VoltPlus-Android/1.2.4")
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(Duration::from_secs(120))
         .build();

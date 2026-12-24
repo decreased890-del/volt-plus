@@ -26,10 +26,7 @@ unmodified stock engine.
   name at the top left, the search field, Undo and Done at the top right, the page tabs across and
   the settings under them, with the description strip at the foot. Volt Settings has a tab with an
   icon for each page and two columns of cards; Video Settings has five tabs in one bar, the Fast,
-  Fancy, Fabulous and Custom presets under it and one panel of ruled rows. At the strip's right are
-  the three quick switches: `GUI` takes every on-screen control off the display and back
-  (`android_controls::Settings::gui_hidden`), `MOUSE` toggles the virtual pointer and `PRI`
-  animation-free priority mode.
+  Fancy, Fabulous and Custom presets under it and one panel of ruled rows.
 - **Options root (`options_ui/layout.rs`, `options_ui.rs`)**: the Credits & Attribution button is
   gone from the options list, and the settings page is reachable as `Volt Settings...` (the two
   slots vanilla gives Telemetry and Credits hold Volt Settings and Mods).

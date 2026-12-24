@@ -302,7 +302,7 @@ pub fn faded(color: u32, by: f32) -> u32 {
     let alpha = ((color >> 24) as f32 * by.clamp(0.0, 1.0)).round() as u32;
     (color & 0x00ff_ffff) | alpha << 24
 }
-/// The End sky, as 1.2.3's screens have it: flat, slightly see-through violet sheets over a starry indigo picture (never
+/// The End sky, as 1.2.4's screens have it: flat, slightly see-through violet sheets over a starry indigo picture (never
 /// black), lavender for whatever is open, on or pointed at, and end stone cream for values.
 /// A setting's card.
 pub fn card() -> u32 {

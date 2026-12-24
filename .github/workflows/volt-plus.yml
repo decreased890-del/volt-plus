@@ -37,7 +37,7 @@ concurrency:
 jobs:
   build:
     # Only trusted branches can use the permanent signing identity; never PRs.
-    if: (github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/e973ac10-volt-plus' || github.ref == 'refs/heads/arena/d4e71eda-volt-plus' || github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus' || github.ref == 'refs/heads/arena/327a4b2b-volt-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: (github.ref == 'refs/heads/android' || github.ref == 'refs/heads/arena/e973ac10-volt-plus' || github.ref == 'refs/heads/arena/d4e71eda-volt-plus' || github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus' || github.ref == 'refs/heads/arena/327a4b2b-volt-plus' || github.ref == 'refs/heads/arena/cc234975-volt-plus') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -158,7 +158,7 @@ jobs:
             test "$ok" -eq 1
           fi
       - name: Compare signing identity and version with a previous APK
-        if: github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus' || github.ref == 'refs/heads/arena/327a4b2b-volt-plus'
+        if: github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus' || github.ref == 'refs/heads/arena/327a4b2b-volt-plus' || github.ref == 'refs/heads/arena/cc234975-volt-plus'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -263,7 +263,7 @@ jobs:
             --ndk-version 28.2.13676358 --build-tools-version 35.0.0 \
             --release-version-code "$((2026112100 + GITHUB_RUN_NUMBER))" 2>&1 | tee "$RUNNER_TEMP/volt-build.log"
       - name: Verify APK signing certificate
-        if: github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus' || github.ref == 'refs/heads/arena/327a4b2b-volt-plus'
+        if: github.ref == 'refs/heads/arena/8ca21133-volt-plus' || github.ref == 'refs/heads/arena/16c8aaea-volt-plus' || github.ref == 'refs/heads/arena/327a4b2b-volt-plus' || github.ref == 'refs/heads/arena/cc234975-volt-plus'
         env:
           ABI: ${{ matrix.abi }}
         run: |
@@ -550,10 +550,13 @@ jobs:
               "Official signed Android Release (`vp.net.voltplus`) for **Minecraft: Java Edition 26.3**, powered by the bundled **Rust** engine (`v0.9.3`).",
               "",
               "### What's New in 1.2.4",
-              "- **Volt Cosmetics (local-only):** Adds 18 appearance categories, built-in collections, three saveable loadouts, color palettes, animation/reduced-effects controls, and a first-person visibility toggle. Lightweight avatar accents and armor tint are rendered client-side; selections stay in `volt-cosmetics.json` and are not sent to multiplayer servers or used to change gameplay.",
-              "- **Settings dashboard:** Adds searchable category tabs, contextual setting details, and scoped reset-to-defaults controls while preserving the existing options save flow.",
-              "- **Skin and Cape panels:** Adds responsive Android wardrobe panels with real skin-head thumbnails, local cape controls, touch/wheel scrolling, sync progress, and retry feedback.",
-              "- Includes all previously published **1.2.3** renderer recovery, launcher, controls, touch, and stability improvements.",
+              "- **Two versions in one app:** choose **1.2.4** or the classic **1.1.4** at the top of the dashboard. Each has its own folder, shown as its own place in Android Files, and the dashboard follows the one you choose.",
+              "- **Classic 1.1.4 is complete:** the in-game V+ button and its Control Hub (screen recorder, replays, music, HUD editor and 77 built-in mods), the Replays page, and the original look with no resource packs turned on.",
+              "- **New Volt Settings and Video Settings:** a new End-sky design in both versions, with tabs across the top and a search box.",
+              "- **Cleaner settings screens:** the GUI, MOUSE and PRI buttons are gone. If GUI had hidden your touch controls, they are back.",
+              "- **Options screens:** no more black backgrounds.",
+              "- **Engine:** the bundled Rust engine is updated to `v0.9.3`, with every Volt feature kept.",
+              "- Includes everything from **1.2.3**.",
               "",
               "### Downloads",
               "- **`Volt-Plus-arm64-v8a.apk`** — Recommended for modern 64-bit Android devices",

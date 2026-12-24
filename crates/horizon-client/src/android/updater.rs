@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-pub const CURRENT_VERSION: &str = "1.2.3";
+pub const CURRENT_VERSION: &str = "1.2.4";
 pub const REPO: &str = "decreased890-del/volt-plus";
 pub const OWNER_GITHUB_URL: &str = "https://github.com/decreased890-del";
 pub const WEBSITE_DOWNLOADS_URL: &str = "https://decreased890-del.github.io/volt-plus/#downloads";
@@ -57,7 +57,7 @@ static AUTO_CHECK_STARTED: AtomicBool = AtomicBool::new(false);
 static AUTO_PROMPT_ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAST_CHECK_UP_TO_DATE: AtomicBool = AtomicBool::new(false);
 /// Whether this build follows new releases. The frozen old Volt (1.1.4) turns
-/// updates off entirely; the current build (1.2.3) keeps them on.
+/// updates off entirely; the current build (1.2.4) keeps them on.
 static UPDATES_ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// Enables or disables release updates for the selected Volt version.
